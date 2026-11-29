@@ -42,11 +42,20 @@ def apply(win, kind: str):
     if sys.platform != 'win32':
         return
     try:
+        from PyQt5.QtGui import QGuiApplication
+        if QGuiApplication.platformName() != 'windows':   # 화면 없는 시험(offscreen) 등: 진짜 창 핸들이 아님
+            return
+        import ctypes
+        hwnd = int(win.winId())
+        if not hwnd or not ctypes.windll.user32.IsWindow(hwnd):
+            return
+        import pythoncom
         from win32comext.propsys import propsys, pscon
-        store = propsys.SHGetPropertyStoreForWindow(int(win.winId()), propsys.IID_IPropertyStore)
-        store.SetValue(pscon.PKEY_AppUserModel_ID, propsys.PROPVARIANTType(APP_IDS[kind]))
+        store = propsys.SHGetPropertyStoreForWindow(hwnd, propsys.IID_IPropertyStore)
+        store.SetValue(pscon.PKEY_AppUserModel_ID, propsys.PROPVARIANTType(APP_IDS[kind], pythoncom.VT_LPWSTR))
         if os.path.exists(path):
-            store.SetValue(pscon.PKEY_AppUserModel_RelaunchIconResource, propsys.PROPVARIANTType(path + ',0'))
+            store.SetValue(pscon.PKEY_AppUserModel_RelaunchIconResource,
+                           propsys.PROPVARIANTType(path + ',0', pythoncom.VT_LPWSTR))
         store.Commit()
     except Exception:
         pass
