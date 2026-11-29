@@ -19,3 +19,40 @@ def test_tray_icon_bundled():
     assert os.path.exists(os.path.join(root, 'assets', 'tray.ico'))
     spec = open(os.path.join(root, 'SSNnote.spec'), encoding='utf-8').read()
     assert "('assets/tray.ico', 'assets')" in spec
+
+
+def test_doc_and_budget_window_icons(tmp_path, monkeypatch):
+    """공문 작성 · 예산 창은 자기 아이콘(ㄱㅁ · ㅇㅅ, 투명 바탕)을 쓰고, 설치 파일에도 들어감."""
+    import os
+    from unittest import mock
+    sys.modules.setdefault('winreg', mock.MagicMock())
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    import db
+    monkeypatch.setenv('APPDATA', str(tmp_path))
+    monkeypatch.setattr(db, 'DB_DIR', str(tmp_path))
+    monkeypatch.setattr(db, 'DB_PATH', str(tmp_path / 'ssnnote.db'))
+    db.init_db()
+    from PyQt5.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from PyQt5.QtGui import QIcon
+    from ui import win_identity
+    from PIL import Image
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = open(os.path.join(root, 'SSNnote.spec'), encoding='utf-8').read()
+    for kind in ('doc', 'budget'):
+        path = win_identity.icon_path(kind)
+        assert os.path.exists(path) and f"('assets/icon_{kind}.ico', 'assets')" in spec
+        im = Image.open(path)
+        assert {(16, 16), (32, 32), (256, 256)} <= set(im.info.get('sizes', ()))
+        png = Image.open(os.path.join(root, 'assets', f'icon_{kind}.png')).convert('RGBA')
+        assert png.getpixel((2, 2))[3] == 0                                   # 바탕은 투명
+    import budget
+    monkeypatch.setattr(budget, '_STATE_FILE', str(tmp_path / 'b.json'))
+    w = budget.BudgetWindow()
+    assert len(w.windowIcon().availableSizes()) >= 4
+    w.close()
+    from document_editor import DocumentEditorWindow
+    ed = DocumentEditorWindow()
+    assert len(ed.windowIcon().availableSizes()) >= 4
+    DocumentEditorWindow._instance = None
+    ed.close()

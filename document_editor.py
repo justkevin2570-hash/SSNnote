@@ -1178,6 +1178,8 @@ class DocumentEditorWindow(QMainWindow):
             self.winId()                                # 창 핸들을 지금 만든다 (아직 안 보임)
             _setup_native_frame(self)
             self._frame_ready = True
+        from ui import win_identity
+        win_identity.apply(self, 'doc')                 # 작업 표시줄 아이콘 ㄱㅁ (예산 · 업무창과 따로)
 
     def init_ui(self):
         self.setWindowTitle("공문 작성")

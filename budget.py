@@ -1348,6 +1348,8 @@ class BudgetWindow(QMainWindow):
             from ui.native_frame import setup_native_frame
             self.winId()
             setup_native_frame(self)
+        from ui import win_identity
+        win_identity.apply(self, 'budget')         # 작업 표시줄 아이콘 ㅇㅅ (공문 · 업무창과 따로)
 
     # ── Windows 제목표시줄 숨기기 (ui/native_frame) ─────────────────
     def nativeEvent(self, event_type, message):
