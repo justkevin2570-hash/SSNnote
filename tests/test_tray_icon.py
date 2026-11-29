@@ -56,3 +56,24 @@ def test_doc_and_budget_window_icons(tmp_path, monkeypatch):
     assert len(ed.windowIcon().availableSizes()) >= 4
     DocumentEditorWindow._instance = None
     ed.close()
+
+
+def test_dark_taskbar_uses_white_icons(monkeypatch):
+    """어두운 작업 표시줄이면 흰 글자 아이콘 (모양은 밝은 것과 똑같고 색만 흰색)."""
+    import os
+    from ui import win_identity
+    from PIL import Image
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = open(os.path.join(root, 'SSNnote.spec'), encoding='utf-8').read()
+    for kind in ('doc', 'budget'):
+        dark, light = win_identity.icon_path(kind, dark=True), win_identity.icon_path(kind, dark=False)
+        assert dark.endswith(f'icon_{kind}_dark.ico') and light.endswith(f'icon_{kind}.ico')
+        assert f"('assets/icon_{kind}_dark.ico', 'assets')" in spec
+        w = Image.open(os.path.join(root, 'assets', f'icon_{kind}_dark.png')).convert('RGBA')
+        b = Image.open(os.path.join(root, 'assets', f'icon_{kind}.png')).convert('RGBA')
+        assert w.split()[3].tobytes() == b.split()[3].tobytes()            # 모양 같음
+        bx = w.split()[3].getbbox()
+        px = next(w.getpixel((x, y)) for y in range(bx[1], bx[3]) for x in range(bx[0], bx[2]) if w.getpixel((x, y))[3] == 255)
+        assert px[:3] == (255, 255, 255)
+    monkeypatch.setattr(win_identity, 'dark_taskbar', lambda: True)
+    assert win_identity.icon_path('doc').endswith('icon_doc_dark.ico')

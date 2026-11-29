@@ -19,6 +19,8 @@ a = Analysis(
         ('assets/tray.ico', 'assets'),
         ('assets/icon_doc.ico', 'assets'),
         ('assets/icon_budget.ico', 'assets'),
+        ('assets/icon_doc_dark.ico', 'assets'),
+        ('assets/icon_budget_dark.ico', 'assets'),
         ('assets/font/FluentSystemIcons-Regular.ttf', 'assets/font'),
         ('assets/font/FluentSystemIcons-Filled.ttf', 'assets/font'),
         ('assets/font/MaterialIcons-Regular.ttf', 'assets/font'),
