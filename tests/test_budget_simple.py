@@ -275,3 +275,28 @@ def test_leftover_dialog_lists_and_acts(win, monkeypatch):
     assert [dlg.table.item(r, 1).text() for r in range(dlg.table.rowCount())] == ['조금 남음']
     assert '남았어요' in dlg.lbl_days.text()
     assert w.btn_leftover.text() == '남은 돈 정리'
+
+
+# ── Esc · 크림 디자인 ─────────────────────────────────────────────
+def test_esc_clears_search_then_closes(win):
+    w, db, budget, app = win
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtCore import Qt
+    w._apply_import(CATS, 'append')
+    w.show()
+    app.processEvents()
+    w.search.setText('교재')
+    QTest.keyClick(w, Qt.Key_Escape)                    # 찾기 글자부터 지움
+    assert w.search.text() == '' and w.isVisible()
+    QTest.keyClick(w, Qt.Key_Escape)                    # 한 번 더 → 닫힘 (예산은 늘 저장돼 있음)
+    app.processEvents()
+    assert not w.isVisible() and len(db.get_budget_items()) == 3
+
+
+def test_cream_design_colors(win):
+    w, db, budget, app = win
+    C = budget.C
+    assert C.BG == '#FFFDF8' and C.PRIMARY == '#2F3437' and C.SIDE_BG == '#FFF7E6'
+    assert f'background: {C.PRIMARY}' in budget.STYLE                     # 주 단추는 먹색
+    assert 'fa5s.' not in open(budget.__file__, encoding='utf-8').read()   # 아이콘은 모두 선 아이콘(Phosphor)
+    assert hasattr(w, '_header') and w._header.isAncestorOf(w.btn_import)

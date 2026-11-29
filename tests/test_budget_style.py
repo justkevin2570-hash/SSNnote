@@ -57,10 +57,11 @@ def test_no_text_smaller_than_10pt():
     assert sizes and min(sizes) >= 10.0       # 힌팅 없는 Pretendard는 12px 안팎에서 가장 흐려 보인다
 
 
-def test_budget_window_uses_malgun_gothic_first():
+def test_budget_window_uses_pretendard_like_other_windows():
     import budget
-    assert budget._UI_FONTS[0] == 'Malgun Gothic' and 'Pretendard' in budget._UI_FONTS     # 없는 PC는 Pretendard로
-    assert "font-family: 'Malgun Gothic', 'Pretendard'" in budget.STYLE
+    assert budget._UI_FONTS[0] == 'Pretendard' and 'Malgun Gothic' in budget._UI_FONTS     # 다른 창과 같은 글꼴
+    assert "font-family: 'Pretendard', 'Malgun Gothic'" in budget.STYLE
+    assert f'font-size: {budget._pt(10.5)}pt' in budget.STYLE                            # 흐림을 막으려 조금 크게
 
 
 def test_budget_widgets_get_the_font(tmp_path, monkeypatch):

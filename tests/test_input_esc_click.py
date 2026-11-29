@@ -201,3 +201,34 @@ def test_pending_fold_after_close_no_crash(win):
     w.deleteLater()
     app.sendPostedEvents(None, QEvent.DeferredDelete)
     _pump(app, 200)                                      # 타이머가 창과 함께 사라져 불리지 않음
+
+
+def test_doc_editor_esc_minimizes_when_written(tmp_path, monkeypatch):
+    """공문 작성 창 Esc: 쓴 내용이 있으면 지우지 않고 내려 두기, 비어 있으면 닫기."""
+    import os, sys
+    from unittest import mock
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    sys.modules.setdefault('winreg', mock.MagicMock())
+    import db
+    monkeypatch.setenv('APPDATA', str(tmp_path))
+    monkeypatch.setattr(db, 'DB_DIR', str(tmp_path))
+    monkeypatch.setattr(db, 'DB_PATH', str(tmp_path / 'ssnnote.db'))
+    db.init_db()
+    from PyQt5.QtWidgets import QApplication
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtCore import Qt
+    app = QApplication.instance() or QApplication([])
+    from document_editor import DocumentEditorWindow
+    ed = DocumentEditorWindow()
+    ed.show()
+    app.processEvents()
+    calls = []
+    monkeypatch.setattr(ed, 'showMinimized', lambda: calls.append('min'))
+    monkeypatch.setattr(ed, 'close', lambda: calls.append('close'))
+    ed.title_input.setText('겨울방학 방과후 운영 계획')
+    QTest.keyClick(ed, Qt.Key_Escape)
+    assert calls == ['min'] and ed.title_input.text() == '겨울방학 방과후 운영 계획'   # 내용 그대로
+    ed.title_input.clear()
+    QTest.keyClick(ed, Qt.Key_Escape)
+    assert calls == ['min', 'close']
+    DocumentEditorWindow._instance = None

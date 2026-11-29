@@ -60,7 +60,7 @@ def test_switch_keeps_layout_and_is_remembered(win):
     assert budget.current_design() == 'office'
     w.set_design('base')
     _flush()
-    assert not budget.C.OFFICE and budget.C.ACCENT == '#4F46E5'
+    assert not budget.C.OFFICE and budget.C.ACCENT == '#7A4A00' and budget.C.BG == '#FFFDF8'
     main = next(t for t in w.findChildren(_BudgetTable) if t.row_items)
     assert not main.showGrid() and not main.tint_rows
 

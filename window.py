@@ -1662,6 +1662,8 @@ class MemoWindow(QMainWindow):
     @staticmethod
     def _doc_has_text(ed):
         try:
+            if hasattr(ed, 'has_text'):
+                return ed.has_text()                 # 제목 · 관련 번호 · 본문
             return bool(ed.editor.toPlainText().strip() or ed.title_input.text().strip())
         except Exception:
             return True

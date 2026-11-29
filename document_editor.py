@@ -2597,7 +2597,10 @@ class DocumentEditorWindow(QMainWindow):
                 self._cancel_polish()          # 다듬기 중이면 본문은 건드리지 않고 멈추기만
             elif self.ai_thread and self.ai_thread.isRunning():
                 self._cancel_ai()          # AI가 쓰는 중이면 먼저 멈추기만
-            elif self._confirm_discard():
+            elif self.has_text():
+                self.showMinimized()       # 쓰던 공문은 지우지 않고 작업 표시줄로 내려 둠 (다시 열면 그대로)
+                self._focus_memo_window()
+            else:
                 self.close()
         elif event.key() == Qt.Key_X and event.modifiers() == (Qt.ControlModifier | Qt.ShiftModifier):
             self._start_capture()
@@ -2847,6 +2850,25 @@ class DocumentEditorWindow(QMainWindow):
         self._later(1000, lambda: self.statusBar().showMessage(''))
 
         return True
+
+    def has_text(self) -> bool:
+        """제목 · 관련 번호 · 본문 중 하나라도 적었는지."""
+        try:
+            return bool(self.editor.toPlainText().strip() or self.title_input.text().strip()
+                        or self.ref_input.text().strip())
+        except RuntimeError:
+            return False
+
+    def _focus_memo_window(self):
+        """내려 둔 뒤 업무창으로 돌아가기 (다른 프로그램으로 넘어가지 않게)."""
+        try:
+            for w in QApplication.topLevelWidgets():
+                if type(w).__name__ == 'MemoWindow' and w.isVisible() and not w.isMinimized():
+                    w.raise_()
+                    w.activateWindow()
+                    return
+        except Exception:
+            pass
 
     def _confirm_discard(self) -> bool:
         """Esc로 닫을 때: 본문에 쓴 내용이 있으면 한 번 묻는다 (Esc를 한 번 더 누르면 취소)."""

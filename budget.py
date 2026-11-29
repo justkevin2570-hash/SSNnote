@@ -41,7 +41,7 @@ from ui.common import px
 # 예산 창은 작은 글자가 많아서 Windows에서 글자를 픽셀에 맞춰 또렷하게 그려 주는(힌팅된) 맑은 고딕을 쓴다.
 # 번들 Pretendard는 힌팅 정보가 없어 12px 안팎에서 흐려 보였다. 맑은 고딕이 없는 PC에서만 Pretendard로 보인다.
 # (되돌리려면 이 목록의 순서를 'Pretendard', 'Malgun Gothic'으로 바꾸면 됨)
-_UI_FONTS = ('Malgun Gothic', 'Pretendard', 'Apple SD Gothic Neo')
+_UI_FONTS = ('Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo')   # 다른 창과 같은 Pretendard (글자는 10.5pt로 조금 키움)
 _UI_FONT_QSS = ', '.join(f"'{f}'" for f in _UI_FONTS)
 
 
@@ -73,42 +73,48 @@ def _load_pretendard():
 
 # ── 색 (공문 작성 창과 같은 결: 회색 바탕 + 포인트 색 하나) ─────────────
 class C:
-    BG          = '#F6F7F9'
+    # 크림 디자인 (달력 · 업무창과 같은 결): 크림 바탕 · 흰 카드 · 베이지 선 · 먹색 주 단추
+    BG          = '#FFFDF8'
     SURFACE     = '#FFFFFF'
-    BORDER      = '#E3E6EB'
-    BORDER_HI   = '#CBD2DC'
-    LINE        = '#EEF0F3'    # 표 줄 구분
-    TEXT        = '#1E293B'
-    BODY        = '#334155'
-    MUTED       = '#4F5F76'    # 보조 글 (흰 바탕 대비 6.5:1)
-    FAINT       = '#64748B'    # 흐린 글·완료 항목 (4.8:1 — 예전 #94A3B8은 2.6:1이라 흐려 보였음)
-    HOVER       = '#F1F3F6'
-    ACCENT      = '#4F46E5'
-    ACCENT_HI   = '#4338CA'
-    ACCENT_SOFT = '#EEF0FD'
-    ACCENT_LINE = '#C7CCF7'
-    NEG         = '#BE123C'
+    BORDER      = '#F0E5D0'
+    BORDER_HI   = '#E2C98F'
+    LINE        = '#F6EFE2'    # 표 줄 구분
+    TEXT        = '#2B2A27'
+    BODY        = '#37352F'
+    MUTED       = '#625B4C'    # 보조 글 (흰 바탕 대비 6.7:1)
+    FAINT       = '#7A715F'    # 흐린 글·완료 항목 (4.8:1)
+    HOVER       = '#FFF7E6'
+    ACCENT      = '#7A4A00'    # 켜진 토글 · 지출 추가 글자 (금갈색)
+    ACCENT_HI   = '#5A3E00'
+    ACCENT_SOFT = '#FFF1D6'
+    ACCENT_LINE = '#EAD7AE'
+    FOCUS       = '#C8A45C'    # 입력 칸을 눌렀을 때 테두리
+    PRIMARY, PRIMARY_HI, PRIMARY_OFF = '#2F3437', '#1F2224', '#C9C3B6'   # 주 단추 (업무창 · 공문과 같은 먹색)
+    AI          = '#6D28D9'    # AI 표시 (앱 전체 같은 보라)
+    NEG         = '#B91C1C'
     WARN_BG     = '#FFF7E0'
-    NAV_ON      = '#EEF3FF'    # 왼쪽 목록에서 고른 줄 바탕
+    NAV_ON      = '#FFFFFF'    # 왼쪽 목록에서 고른 줄 바탕 (+ 금색 테두리)
+    NAV_SEL     = '#E2C98F'
+    SIDE_BG, SIDE_LINE = '#FFF7E6', '#F2E6CC'    # 왼쪽 세부항목 목록 (달력 옆 패널과 같은 크림)
     # 집행 상태 색 (의미 하나에 색 하나): 진행 파랑 · 90% 이상 주황 · 초과 빨강 · 완료 회색
-    OK_BAR, OK_TEXT, OK_SOFT       = '#3B6EF0', '#2F5BD3', '#EEF3FF'
-    WARN_BAR, WARN_TEXT, WARN_SOFT = '#F0A040', '#A85A08', '#FFF4E5'
-    OVER_BAR, OVER_TEXT, OVER_SOFT = '#E5484D', '#BE123C', '#FDECEC'
-    DONE_BAR                       = '#C9CED6'
-    TAG_BG      = '#F2F4F7'    # 산출내역 옆 비목 꼬리표
-    TOTAL_BG    = '#FAFBFC'    # 합계 줄 · 표 머리
-    SPEND_BG, SPEND_LINE = '#F5F8FF', '#C9D6F7'   # [쓴 돈 추가] 단추
-    HEAD_BG, HEAD_TEXT = '#FAFBFC', '#64748B'     # 표 머리줄
+    OK_BAR, OK_TEXT, OK_SOFT       = '#4A86E8', '#2F6FDB', '#EEF4FD'
+    WARN_BAR, WARN_TEXT, WARN_SOFT = '#F59E0B', '#B45309', '#FFF4E5'
+    OVER_BAR, OVER_TEXT, OVER_SOFT = '#E5484D', '#B91C1C', '#FDECEC'
+    DONE_BAR                       = '#DDD5C4'
+    TAG_BG      = '#F5F1E8'    # 산출내역 옆 비목 꼬리표
+    TOTAL_BG    = '#FFFCF5'    # 합계 줄 · 표 머리
+    SPEND_BG, SPEND_LINE = '#FFF1D6', '#EAD7AE'   # [지출 추가] 단추
+    HEAD_BG, HEAD_TEXT = '#FFFCF5', '#7A715F'     # 표 머리줄
     # 모서리 둥글기 (px)
-    R_CARD, R_BTN, R_ROW, R_ICON, R_PILL, R_TAG, R_BAR = 12, 8, 7, 6, 11, 4, 3
+    R_CARD, R_BTN, R_ROW, R_ICON, R_PILL, R_TAG, R_BAR = 12, 9, 8, 6, 11, 4, 3
     # 사무형 디자인에서만 켜는 모양
     OFFICE = False             # 왼쪽 목록 진한 바탕 · 표 격자선 · 90% 이상 줄 바탕 · 요약 칸 세로선
     NAV_BG, NAV_TEXT, NAV_MUTED = '#1F2925', '#D9E0DB', '#9FB0A7'
     NAV_ON_BG, NAV_HOVER, NAV_MARK, NAV_TRACK = '#2E3F37', '#2A3832', '#6FCF97', '#3B4B44'
     NAV_OK, NAV_WARN, NAV_OVER, NAV_DONE = '#6FCF97', '#F2C46D', '#FF9C8F', '#5C6B64'
     GRID        = '#E1E3DE'    # 사무형 표 격자선
-    NAV_ALL_BG, NAV_ALL_LINE = '#F3F5F9', '#E3E7EE'   # 왼쪽 목록 「전체」 카드
-    NAV_GUIDE   = '#DDE2EA'    # 그룹 안 세부항목 왼쪽 안내선
+    NAV_ALL_BG, NAV_ALL_LINE = '#FFFFFF', '#F2E6CC'   # 왼쪽 목록 「전체」 카드
+    NAV_GUIDE   = '#EADFC8'    # 그룹 안 세부항목 왼쪽 안내선
     NAV_ALL_BG_D, NAV_GUIDE_D = '#2A3832', '#3B4B44'  # 사무형(진한 바탕)용
 
 
@@ -202,11 +208,17 @@ def _build_style():
 def _BASE_QSS():
     return f"""
     QMainWindow, QDialog {{ background: {C.BG}; }}
-    QWidget {{ font-family: {_UI_FONT_QSS}; font-size: {_pt(10)}pt; color: {C.TEXT}; }}
+    QWidget {{ font-family: {_UI_FONT_QSS}; font-size: {_pt(10.5)}pt; color: {C.TEXT}; }}
     QLabel {{ background: transparent; }}
     QScrollArea {{ border: none; background: transparent; }}
     QScrollArea > QWidget > QWidget {{ background: transparent; }}
     QFrame#Card {{ background: {C.SURFACE}; border: 1px solid {C.BORDER}; border-radius: {C.R_CARD}px; }}
+    QFrame#Card[nav="true"] {{ background: {C.SIDE_BG}; border: 1px solid {C.SIDE_LINE}; }}
+    QWidget#Header {{ background: transparent; }}
+    QPushButton#Round {{ border-radius: {_sz(14)}px; padding: 4px 14px; border-color: {C.ACCENT_LINE}; }}
+    QPushButton#WinBtn {{ background: transparent; border: none; border-radius: 6px; padding: 0; }}
+    QPushButton#WinBtn:hover {{ background: {C.HOVER}; }}
+    QPushButton#WinBtn[close="true"]:hover {{ background: #E5484D; }}
     QFrame#VSep {{ background: {C.BORDER}; border: none; }}
     QLabel#Title {{ font-size: {_pt(16)}pt; font-weight: 800; }}
     QLabel#Meta {{ color: {C.MUTED}; font-size: {_pt(10)}pt; }}
@@ -215,12 +227,13 @@ def _BASE_QSS():
     QLabel#StatOf {{ color: {C.MUTED}; font-size: {_pt(10.5)}pt; padding-bottom: 2px; }}
     QLabel#StatPct {{ font-size: {_pt(12)}pt; font-weight: 800; }}
     QPushButton#Chip {{ border-radius: {_sz(13)}px; padding: 3px 11px; font-weight: 600; color: {C.BODY}; }}
-    QPushButton#SpendBtn {{ background: {C.ACCENT_SOFT}; color: {C.ACCENT}; border: 1px solid {C.ACCENT_LINE};
-                            border-radius: 7px; padding: 0 10px; font-weight: 700; }}
-    QPushButton#SpendBtn:hover {{ background: {C.ACCENT}; color: white; border-color: {C.ACCENT}; }}
-    QLineEdit#Search {{ border-radius: {_sz(15)}px; padding: 0 8px; background: {C.SURFACE}; }}
-    QPushButton#Toggle {{ border-radius: {_sz(14)}px; padding: 4px 12px; color: {C.MUTED}; font-weight: 600; }}
-    QPushButton#Toggle:checked {{ background: {C.ACCENT_SOFT}; color: {C.ACCENT}; border-color: {C.ACCENT_LINE}; }}
+    QPushButton#SpendBtn {{ background: {C.SPEND_BG}; color: {C.ACCENT_HI}; border: 1px solid {C.SPEND_LINE};
+                            border-radius: {C.R_ROW}px; padding: 0 10px; font-weight: 700; }}
+    QPushButton#SpendBtn:hover {{ background: #FFE6B3; border-color: {C.BORDER_HI}; }}
+    QLineEdit#Search {{ border-radius: {_sz(15)}px; padding: 0 8px; background: {C.SURFACE}; border-color: {C.ACCENT_LINE}; }}
+    QPushButton#Toggle {{ border-radius: {_sz(14)}px; padding: 4px 12px; color: {C.MUTED}; font-weight: 600;
+                          border-color: {C.ACCENT_LINE}; }}
+    QPushButton#Toggle:checked {{ background: {C.ACCENT_SOFT}; color: {C.ACCENT}; border-color: {C.BORDER_HI}; }}
     QLabel#SectionRem {{ color: {C.MUTED}; }}
     QLabel#SectionTitle {{ font-size: {_pt(12)}pt; font-weight: 800; }}
     QLabel#SectionMeta {{ color: {C.MUTED}; font-size: {_pt(10)}pt; }}
@@ -235,9 +248,9 @@ def _BASE_QSS():
     QPushButton:pressed {{ background: {C.BORDER}; }}
     QPushButton:disabled {{ color: {C.FAINT}; background: {C.SURFACE}; border-color: {C.BORDER}; }}
     QPushButton::menu-indicator {{ subcontrol-position: right center; right: 8px; width: 8px; }}
-    QPushButton#Primary {{ background: {C.ACCENT}; border: 1px solid {C.ACCENT}; color: white; font-weight: 700; }}
-    QPushButton#Primary:hover {{ background: {C.ACCENT_HI}; border-color: {C.ACCENT_HI}; }}
-    QPushButton#Primary:disabled {{ background: {C.ACCENT_LINE}; border-color: {C.ACCENT_LINE}; color: white; }}
+    QPushButton#Primary {{ background: {C.PRIMARY}; border: 1px solid {C.PRIMARY}; color: white; font-weight: 700; }}
+    QPushButton#Primary:hover {{ background: {C.PRIMARY_HI}; border-color: {C.PRIMARY_HI}; }}
+    QPushButton#Primary:disabled {{ background: {C.PRIMARY_OFF}; border-color: {C.PRIMARY_OFF}; color: white; }}
     QPushButton#IconBtn {{ background: transparent; border: none; border-radius: {C.R_ICON}px; padding: 0; }}
     QPushButton#IconBtn:hover {{ background: {C.HOVER}; }}
     QPushButton#IconBtn:disabled {{ background: transparent; }}
@@ -268,13 +281,13 @@ def _BASE_QSS():
     QFrame#Nav {{ background: transparent; border: none; border-radius: {C.R_BTN}px; }}
     QFrame#StatSep {{ background: transparent; border: none; }}
     QFrame#Nav:hover {{ background: {C.HOVER}; }}
-    QFrame#Nav[active="true"] {{ background: {C.NAV_ON}; }}
+    QFrame#Nav[active="true"] {{ background: {C.NAV_ON}; border: 1px solid {C.NAV_SEL}; }}
     QLabel#NavName {{ font-weight: 600; }}
     QLabel#NavMeta {{ color: {C.FAINT}; font-size: {_pt(10)}pt; }}
     QFrame#Nav[indent="true"] {{ margin-left: 14px; border-left: 2px solid {C.NAV_GUIDE};
         border-top-left-radius: 0; border-bottom-left-radius: 0; }}
     QFrame#Nav[kind="all"] {{ background: {C.NAV_ALL_BG}; border: 1px solid {C.NAV_ALL_LINE}; }}
-    QFrame#Nav[kind="all"][active="true"] {{ background: {C.NAV_ON}; border: 1px solid {C.ACCENT_LINE}; }}
+    QFrame#Nav[kind="all"][active="true"] {{ background: {C.NAV_ON}; border: 1px solid {C.NAV_SEL}; }}
     QFrame#Nav[kind="all"] QLabel#NavName {{ font-size: {_pt(12)}pt; font-weight: 800; }}
     QFrame#NavDivider {{ background: {C.BORDER}; border: none; }}
     QLabel#NavCount {{ background: {C.HOVER}; color: {C.FAINT}; border-radius: {C.R_TAG}px; padding: 0 5px;
@@ -293,7 +306,7 @@ def _BASE_QSS():
     }}
     QTableWidget::item {{ border-bottom: 1px solid {C.LINE}; padding: 0 10px; }}
     QTableWidget::item:selected {{ background: transparent; color: {C.TEXT}; }}
-    QTableWidget QLineEdit {{ border: 1px solid {C.ACCENT}; border-radius: 4px; padding: 2px 6px; }}
+    QTableWidget QLineEdit {{ border: 1px solid {C.FOCUS}; border-radius: 4px; padding: 2px 6px; }}
     QHeaderView::section {{
         background: {C.HEAD_BG}; color: {C.HEAD_TEXT}; padding: 6px 10px; border: none;
         border-top: 1px solid {C.LINE}; border-bottom: 1px solid {C.LINE}; font-weight: 500; font-size: {_pt(10)}pt;
@@ -309,7 +322,7 @@ def _BASE_QSS():
     QLineEdit, QComboBox {{
         background: {C.SURFACE}; border: 1px solid {C.BORDER}; border-radius: {C.R_BTN}px; padding: 6px 9px;
     }}
-    QLineEdit:focus, QComboBox:focus {{ border: 1px solid {C.ACCENT}; }}
+    QLineEdit:focus, QComboBox:focus {{ border: 1px solid {C.FOCUS}; }}
     QRadioButton {{ spacing: 8px; }}
     QProgressBar {{ background: {C.LINE}; border: none; border-radius: {C.R_BAR}px; }}
     QProgressBar::chunk {{ background: {C.ACCENT}; border-radius: {C.R_BAR}px; }}
@@ -320,11 +333,11 @@ def _BASE_QSS():
     QMenu::separator {{ height: 1px; background: {C.BORDER}; margin: 5px 6px; }}
     QToolTip {{ background: {C.TEXT}; color: white; border: none; padding: 5px 8px; border-radius: 4px; }}
     QScrollBar:vertical {{ width: 10px; background: transparent; margin: 2px; }}
-    QScrollBar::handle:vertical {{ background: {C.BORDER_HI}; border-radius: 4px; min-height: 24px; }}
+    QScrollBar::handle:vertical {{ background: #E8DCC3; border-radius: 4px; min-height: 24px; }}
     QScrollBar::handle:vertical:hover {{ background: {C.FAINT}; }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
     QScrollBar:horizontal {{ height: 10px; background: transparent; margin: 2px; }}
-    QScrollBar::handle:horizontal {{ background: {C.BORDER_HI}; border-radius: 4px; min-width: 24px; }}
+    QScrollBar::handle:horizontal {{ background: #E8DCC3; border-radius: 4px; min-width: 24px; }}
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
 """
 
@@ -1318,6 +1331,10 @@ class BudgetWindow(QMainWindow):
         self.design = apply_design('base')
         self._show_costs = self._load_show_costs()   # 원가통계비목 칩 (▦ 비목별 보기) — 기본 숨김
         self._undo = None                 # Ctrl+Z: 방금 넣은 · 지운 지출 하나
+        from ui.native_frame import CAPTION_HIDDEN
+        self._caption_hidden = CAPTION_HIDDEN      # Windows: 제목표시줄을 숨기고 머리줄이 대신 (달력 · 공문 작성과 같게)
+        if self._caption_hidden:
+            self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint)
         self._init_ui()
         from PyQt5.QtWidgets import QShortcut
         self._undo_key = QShortcut(QKeySequence.Undo, self, self._do_undo)   # 입력 칸 안에서는 그 칸의 되돌리기
@@ -1327,6 +1344,37 @@ class BudgetWindow(QMainWindow):
         ai_connect.on_change(self._on_ai_changed)   # 공문 작성 창에서 바꿔도 바로 맞춤
         self.refresh()
         keep_light(self)  # 예산 창은 라이트 전용 (다크 테마에서도 원래 모습 유지)
+        if self._caption_hidden:                   # 띄우기 전에 끝내야 기본 모양 창이 잠깐 보이지 않음
+            from ui.native_frame import setup_native_frame
+            self.winId()
+            setup_native_frame(self)
+
+    # ── Windows 제목표시줄 숨기기 (ui/native_frame) ─────────────────
+    def nativeEvent(self, event_type, message):
+        if getattr(self, '_caption_hidden', False) and event_type == b'windows_generic_MSG':
+            try:
+                from ui.native_frame import caption_native_event
+                r = caption_native_event(self, message)
+            except Exception:
+                r = None
+            if r is not None:
+                return True, r
+        return super().nativeEvent(event_type, message)
+
+    def _is_caption_point(self, pos) -> bool:
+        """머리줄 빈 곳(단추 · 글이 아닌 곳)이면 Windows 제목표시줄처럼 (끌기 · 더블클릭 최대화)."""
+        hdr = getattr(self, '_header', None)
+        if hdr is None or not hdr.isVisible():
+            return False
+        top = hdr.mapTo(self, hdr.rect().bottomLeft()).y()
+        if pos.y() > top:
+            return False
+        w = self.childAt(pos)
+        while w is not None and w is not self:
+            if isinstance(w, (QPushButton, QLineEdit)):
+                return False
+            w = w.parentWidget()
+        return True
 
     # ── UI 구성 ────────────────────────────────────────────────────
     def _init_ui(self):
@@ -1338,11 +1386,14 @@ class BudgetWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(24, 18, 24, 14)
+        root.setContentsMargins(22, 10 if self._caption_hidden else 16, 18 if self._caption_hidden else 22, 14)
         root.setSpacing(12)
 
-        # 머리: 제목 · 요약 글 | 가져오기 ▾ · 항목 추가 · ⋯
-        header = QHBoxLayout()
+        # 머리줄: 제목 · 요약 글 | [가져오기] [⋯] ─ ✕  (Windows 제목표시줄 대신 — 빈 곳을 끌어 옮기기)
+        self._header = QWidget()
+        self._header.setObjectName('Header')
+        header = QHBoxLayout(self._header)
+        header.setContentsMargins(0, 4, 0, 0)
         header.setSpacing(8)
         tb = QHBoxLayout()
         tb.setSpacing(10)
@@ -1356,18 +1407,18 @@ class BudgetWindow(QMainWindow):
         header.addStretch()
 
         self.btn_import = QPushButton('가져오기')
-        self.btn_import.setIcon(qta.icon('fa5s.file-import', color=C.MUTED))
+        self.btn_import.setIcon(qta.icon('ph.file-arrow-down', color=C.MUTED))
         self.btn_import.setIconSize(QSize(_isz(13), _isz(13)))
         self.btn_import.setToolTip('엑셀 파일, 엑셀에서 복사한 표, 예산 화면 캡처를 가져와 세부항목별로 정리')
         self.btn_import.clicked.connect(lambda: self._exec_menu(self._import_menu(), self.btn_import))
         self.btn_manage = QPushButton('세부항목 관리')
-        self.btn_manage.setIcon(qta.icon('fa5s.folder-open', color=C.MUTED))
+        self.btn_manage.setIcon(qta.icon('ph.folder-open', color=C.MUTED))
         self.btn_manage.setIconSize(QSize(_isz(11), _isz(11)))
         self.btn_manage.setToolTip('세부항목을 만들고 이름을 바꾸거나 지웁니다')
         self.btn_manage.clicked.connect(lambda: self._open_category_manager())
         self.btn_more = QPushButton()
         self.btn_more.setObjectName('IconBtn')
-        self.btn_more.setIcon(qta.icon('fa5s.ellipsis-h', color=C.MUTED))
+        self.btn_more.setIcon(qta.icon('ph.dots-three-bold', color=C.MUTED))
         self.btn_more.setFixedSize(_sz(34), _sz(34))
         self.btn_more.setToolTip('원가통계비목 목록 · 전체 지우기')
         self.btn_more.clicked.connect(lambda: self._exec_menu(self._more_menu(), self.btn_more))
@@ -1381,9 +1432,30 @@ class BudgetWindow(QMainWindow):
             b.setCursor(Qt.PointingHandCursor)
         self.btn_manage.setParent(self)              # 머리줄에서 뺌 → ⋯ 메뉴 「세부항목 관리…」
         self.btn_manage.hide()
+        self.btn_import.setObjectName('Round')
+        self.btn_more.setObjectName('Round')
+        self.btn_more.setStyleSheet('QPushButton { padding: 0; }')
+        self.btn_ai.setObjectName('Round')
         header.addWidget(self.btn_import)
         header.addWidget(self.btn_more)
-        root.addLayout(header)
+        self.win_btns = []
+        if self._caption_hidden:                     # ─ ✕ (Windows 제목표시줄을 숨겼을 때만)
+            header.addSpacing(6)
+            for icon, tip, slot, name in (('ph.minus', '최소화', self.showMinimized, 'WinBtn'),
+                                          ('ph.x', '닫기', self.close, 'WinClose')):
+                b = QPushButton()
+                b.setObjectName('WinBtn')
+                if name == 'WinClose':
+                    b.setProperty('close', True)
+                b.setIcon(qta.icon(icon, color=C.MUTED, color_active='white' if name == 'WinClose' else C.TEXT))
+                b.setIconSize(QSize(_isz(14), _isz(14)))
+                b.setFixedSize(_sz(32), _sz(28))
+                b.setToolTip(tip)
+                b.setCursor(Qt.PointingHandCursor)
+                b.clicked.connect(slot)
+                header.addWidget(b)
+                self.win_btns.append(b)
+        root.addWidget(self._header)
 
         # 요약 한 줄: 남은 돈(크게) / 예산 ……… 막대 ……… 66%  (집행액은 남은 돈에 마우스를 올리면)
         self.summary = QFrame()
@@ -1557,9 +1629,9 @@ class BudgetWindow(QMainWindow):
         row = QHBoxLayout()
         row.setSpacing(8)
         icon = QLabel()
-        icon.setPixmap(qta.icon('fa5s.comment-dots', color=C.ACCENT).pixmap(14, 14))
+        icon.setPixmap(qta.icon('ph.chat-circle-dots', color=C.AI).pixmap(14, 14))
         title = QLabel('AI에게 묻기')
-        title.setStyleSheet(f'color: {C.ACCENT}; font-weight: 700;')
+        title.setStyleSheet(f'color: {C.AI}; font-weight: 700;')
         self.quick_buttons = []           # 빠른 질문 버튼은 없앰 (AI 대화 창과 같게)
         self.ask_input = QLineEdit()
         self.ask_input.setFixedHeight(_sz(32))
@@ -1575,7 +1647,7 @@ class BudgetWindow(QMainWindow):
         self.btn_undo_apply.hide()
         self.ask_send = QPushButton()
         self.ask_send.setObjectName('Primary')
-        self.ask_send.setIcon(qta.icon('fa5s.paper-plane', color='white'))
+        self.ask_send.setIcon(qta.icon('ph.paper-plane-right', color='white'))
         self.ask_send.setFixedSize(_sz(36), _sz(30))
         self.ask_send.setToolTip('보내기 (Enter)')
         self.ask_send.setCursor(Qt.PointingHandCursor)
@@ -1605,13 +1677,13 @@ class BudgetWindow(QMainWindow):
             text, state = ai_connect.status()
         except Exception:
             text, state = 'AI 꺼짐 · 연결하기', 'off'
-        icon, color = {'on': ('fa5s.circle', '#16A34A'), 'legacy': ('fa5s.exclamation-circle', '#D97706')}.get(
-            state, ('fa5s.circle', C.FAINT))
+        icon, color = {'on': ('ph.circle-fill', '#16A34A'), 'legacy': ('ph.warning-circle-fill', '#D97706')}.get(
+            state, ('ph.circle-fill', C.FAINT))
         if state == 'off':                     # 꺼져 있으면 누를 수 있는 단추로 보이게
             self.btn_ai.setText('AI 연결하기')
-            self.btn_ai.setIcon(qta.icon('fa5s.magic', color=C.ACCENT))
+            self.btn_ai.setIcon(qta.icon('ph.sparkle', color=C.AI))
             self.btn_ai.setIconSize(QSize(_isz(12), _isz(12)))
-            self.btn_ai.setStyleSheet(f'QPushButton {{ color: {C.ACCENT}; }}')
+            self.btn_ai.setStyleSheet(f'QPushButton {{ color: {C.AI}; }}')
             return
         self.btn_ai.setStyleSheet('')
         self.btn_ai.setText(text)
@@ -1735,7 +1807,7 @@ class BudgetWindow(QMainWindow):
         v.setSpacing(10)
         v.addStretch()
         icon = QLabel()
-        icon.setPixmap(qta.icon('fa5s.file-import', color=C.BORDER_HI).pixmap(44, 44))
+        icon.setPixmap(qta.icon('ph.file-arrow-down', color=C.BORDER_HI).pixmap(44, 44))
         icon.setAlignment(Qt.AlignCenter)
         t = QLabel('예산 자료를 가져오세요')
         t.setObjectName('EmptyTitle')
@@ -1746,9 +1818,9 @@ class BudgetWindow(QMainWindow):
         s.setAlignment(Qt.AlignCenter)
         row = QHBoxLayout()
         row.addStretch()
-        for text, icon_name, fn in (('엑셀 파일 열기', 'fa5s.file-excel', lambda: self._choose_excel()),
-                                    ('붙여넣기', 'fa5s.paste', lambda: self._paste()),
-                                    ('직접 만들기', 'fa5s.folder-plus', lambda: self._open_category_manager())):
+        for text, icon_name, fn in (('엑셀 파일 열기', 'ph.file-arrow-up', lambda: self._choose_excel()),
+                                    ('붙여넣기', 'ph.clipboard-text', lambda: self._paste()),
+                                    ('직접 만들기', 'ph.folder-plus', lambda: self._open_category_manager())):
             b = QPushButton(text)
             b.setIcon(qta.icon(icon_name, color=C.MUTED))
             b.setIconSize(QSize(_isz(13), _isz(13)))
@@ -1775,17 +1847,17 @@ class BudgetWindow(QMainWindow):
 
     def _import_menu(self):
         m = self._menu()
-        m.addAction(qta.icon('fa5s.file-excel', color=C.MUTED), '엑셀 파일 열기…', lambda: self._choose_excel())
-        a = m.addAction(qta.icon('fa5s.paste', color=C.MUTED), '붙여넣기 — 엑셀 표 또는 캡처 이미지\tCtrl+V',
+        m.addAction(qta.icon('ph.file-arrow-up', color=C.MUTED), '엑셀 파일 열기…', lambda: self._choose_excel())
+        a = m.addAction(qta.icon('ph.clipboard-text', color=C.MUTED), '붙여넣기 — 엑셀 표 또는 캡처 이미지\tCtrl+V',
                         lambda: self._paste())
         a.setEnabled(self._clipboard_kind() is not None)
         return m
 
     def _more_menu(self):
         m = self._menu()
-        m.addAction(qta.icon('fa5s.folder-open', color=C.MUTED), '세부항목 관리…', lambda: self._open_category_manager())
+        m.addAction(qta.icon('ph.folder-open', color=C.MUTED), '세부항목 관리…', lambda: self._open_category_manager())
         m.addAction('원가통계비목 목록…', lambda: _CostTypeDialog(self).exec_())
-        a = m.addAction(qta.icon('fa5s.file-excel', color=C.MUTED), '엑셀로 내보내기…', lambda: self._export_excel())
+        a = m.addAction(qta.icon('ph.file-arrow-up', color=C.MUTED), '엑셀로 내보내기…', lambda: self._export_excel())
         a.setEnabled(bool(self.items))
         m.addSeparator()
         tm = m.addMenu('글자 크기')
@@ -2123,9 +2195,9 @@ class BudgetWindow(QMainWindow):
         over.setObjectName('Pill')
         chip = QLabel()
         chip.setObjectName('Pill')
-        add = _icon_btn('fa5s.plus', '이 세부항목에 항목 추가', color=C.MUTED, size=12)
+        add = _icon_btn('ph.plus-bold', '이 세부항목에 항목 추가', color=C.MUTED, size=12)
         add.clicked.connect(lambda _, cid=cat['id']: self._open_add_item(cid))
-        drop = _icon_btn('fa5s.trash-alt', '이 세부항목 지우기 (안의 항목과 사용 내역도 함께 지워요)',
+        drop = _icon_btn('ph.trash', '이 세부항목 지우기 (안의 항목과 사용 내역도 함께 지워요)',
                          color=C.FAINT, size=11)
         drop.clicked.connect(lambda _, cid=cat['id']: self._delete_category(cid))
         hl.addWidget(name)
@@ -2470,19 +2542,19 @@ class BudgetWindow(QMainWindow):
         m = QMenu(self)
         m.setStyleSheet(STYLE)
         if not item['completed']:
-            m.addAction(qta.icon('fa5s.plus', color=C.MUTED), '지출 추가', lambda: self._open_spend(item_id))
-        m.addAction(qta.icon('fa5s.pen', color=C.MUTED), '수정', lambda: self._open_edit_item(item_id))
+            m.addAction(qta.icon('ph.plus', color=C.MUTED), '지출 추가', lambda: self._open_spend(item_id))
+        m.addAction(qta.icon('ph.pencil-simple', color=C.MUTED), '수정', lambda: self._open_edit_item(item_id))
         if item['completed']:
-            m.addAction(qta.icon('fa5s.undo', color=C.MUTED), '완료 취소', lambda: self._toggle_complete(item_id))
+            m.addAction(qta.icon('ph.arrow-counter-clockwise', color=C.MUTED), '완료 취소', lambda: self._toggle_complete(item_id))
         else:
-            m.addAction(qta.icon('fa5s.check', color=C.MUTED), '완료', lambda: self._toggle_complete(item_id))
+            m.addAction(qta.icon('ph.check', color=C.MUTED), '완료', lambda: self._toggle_complete(item_id))
         m.addSeparator()
         cell = (self._row_refs.get(item_id) or {}).get('desc')
         if cell is not None and cell.lbl_name.hasSelectedText():
-            m.addAction(qta.icon('fa5s.copy', color=C.MUTED), '고른 글자 복사',
+            m.addAction(qta.icon('ph.copy', color=C.MUTED), '고른 글자 복사',
                         lambda: self._copy_desc(item_id, selected_only=True))
         m.addSeparator()
-        m.addAction(qta.icon('fa5s.trash-alt', color=C.NEG), '삭제', lambda: self._delete_item(item_id))
+        m.addAction(qta.icon('ph.trash', color=C.NEG), '삭제', lambda: self._delete_item(item_id))
         m.exec_(pos)
 
     def _delete_item(self, item_id):
@@ -3061,8 +3133,13 @@ class BudgetWindow(QMainWindow):
         event.ignore()
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape and QApplication.focusWidget() is self.search and self.search.text():
-            self.search.clear()                          # 찾기 칸에서 Esc → 지우기
+        if event.key() == Qt.Key_Escape:
+            if self.search.text():
+                self.search.clear()                      # 찾기 글자가 있으면 먼저 지우기만
+            elif self.ask_input.hasFocus() and self.ask_input.text():
+                self.ask_input.clear()
+            else:
+                self.close()                             # 예산은 늘 저장돼 있어 닫아도 그대로
             return
         if event.matches(QKeySequence.Paste) and self._can_paste_import():
             self._paste()
@@ -3302,7 +3379,7 @@ class _ImportChangesDialog(QDialog):
             none.setObjectName('Muted')
             none.setContentsMargins(0, 8, 0, 8)
             bl.addWidget(none)
-        color = {'up': C.ACCENT, 'budget': C.BODY, 'new': '#16A34A', 'gone': C.FAINT}
+        color = {'up': C.OK_TEXT, 'budget': C.BODY, 'new': '#16A34A', 'gone': C.FAINT}
         shown = changes[:12]
         for name, what, kind in shown:
             row = QHBoxLayout()
@@ -3921,7 +3998,7 @@ class _SpendDialog(QDialog):
         self.edit_spend_now.setPlaceholderText('0')
         self.edit_spend_now.setStyleSheet(
             f'QLineEdit {{ font-size: {_pt(16)}pt; font-weight: 700; padding: 8px 12px; border: 1px solid {C.ACCENT_LINE}; }}'
-            f'QLineEdit:focus {{ border: 1px solid {C.ACCENT}; }}')
+            f'QLineEdit:focus {{ border: 1px solid {C.FOCUS}; }}')
         _attach_amount_format(self.edit_spend_now)
         v.addWidget(self.edit_spend_now)
         # 빠른 금액: +1만 · +5만 · +10만 (적은 금액에 더함) · 남은 돈 전부
@@ -4101,7 +4178,7 @@ class _ItemDialog(QDialog):
         if item:                                          # 삭제는 표가 아니라 여기서 (실수로 누르지 않게)
             self.btn_delete = QPushButton('삭제')
             self.btn_delete.setObjectName('Danger')
-            self.btn_delete.setIcon(qta.icon('fa5s.trash-alt', color='#E11D48'))
+            self.btn_delete.setIcon(qta.icon('ph.trash', color='#E11D48'))
             self.btn_delete.setIconSize(QSize(_isz(11), _isz(11)))
             self.btn_delete.setCursor(Qt.PointingHandCursor)
             self.btn_delete.setAutoDefault(False)         # Enter로 삭제되는 일이 없게
@@ -4329,7 +4406,7 @@ class _CategoryManagerDialog(QDialog):
         btns = QHBoxLayout()
         self.btn_import = QPushButton('엑셀 가져오기')
         self.btn_import.setObjectName('Ghost')
-        self.btn_import.setIcon(qta.icon('fa5s.file-import', color=C.MUTED))
+        self.btn_import.setIcon(qta.icon('ph.file-arrow-down', color=C.MUTED))
         self.btn_import.setIconSize(QSize(_isz(14), _isz(14)))
         self.btn_import.setToolTip('사업관리카드(예산) 엑셀 파일(.xls/.xlsx)을 가져와 '
                                    '세부항목을 자동 생성합니다.')
@@ -4389,7 +4466,7 @@ class _CategoryManagerDialog(QDialog):
             chk.setToolTip('끄면 전체 합계(예산현액·집행액·잔액·집행률)에서 빠져요')
             chk.setChecked(not cat.get('excluded'))
             chk.toggled.connect(lambda on, cid=cat['id']: self._set_included(cid, on))
-            btn_del = _icon_btn('fa5s.trash-alt', '세부항목 삭제', color='#E11D48', size=13)
+            btn_del = _icon_btn('ph.trash', '세부항목 삭제', color='#E11D48', size=13)
             btn_del.clicked.connect(lambda _, cid=cat['id']: self._delete_category(cid))
             rl.addWidget(edit, stretch=1)
             rl.addWidget(combo)
@@ -4422,7 +4499,7 @@ class _CategoryManagerDialog(QDialog):
             n = sum(1 for c in cats if c.get('group_id') == g['id'])
             cnt = QLabel(f'세부항목 {n}개')
             cnt.setObjectName('Muted')
-            btn_del = _icon_btn('fa5s.times', '그룹 풀기 (세부항목은 그대로 남아요)', color=C.MUTED, size=13)
+            btn_del = _icon_btn('ph.x-bold', '그룹 풀기 (세부항목은 그대로 남아요)', color=C.MUTED, size=13)
             btn_del.clicked.connect(lambda _, gid=g['id']: self._delete_group(gid))
             rl.addWidget(edit, 1)
             rl.addWidget(cnt)
@@ -4589,7 +4666,7 @@ class _LeftoverDialog(QDialog):
         names = {c['id']: c['name'] for c in win.categories}
         total = sum(it['budget'] - it['spent'] for it in win._leftover_items())
         n_all = len(win._leftover_items())
-        self.lbl_sum.setText(f'다 쓰지 않은 돈 <b style="color:{C.ACCENT}">{_fmt(total)}원</b> · 항목 <b>{n_all}</b>개')
+        self.lbl_sum.setText(f'다 쓰지 않은 돈 <b style="color:{C.OK_TEXT}">{_fmt(total)}원</b> · 항목 <b>{n_all}</b>개')
         t = self.table
         t.setRowCount(len(items))
         self.rows = []
@@ -4598,7 +4675,7 @@ class _LeftoverDialog(QDialog):
             rem = it['budget'] - it['spent']
             left = 100 - _pct(it['spent'], it['budget']) if it['budget'] else 0
             vals = ((names.get(it['category_id'], ''), L, C.MUTED), (it['description'], L, C.TEXT),
-                    (_fmt(it['budget']), R, C.BODY), (_fmt(rem), R, C.ACCENT), (f'{left:.0f}%', R, C.BODY))
+                    (_fmt(it['budget']), R, C.BODY), (_fmt(rem), R, C.OK_TEXT), (f'{left:.0f}%', R, C.BODY))
             for c, (text, al, color) in enumerate(vals):
                 cell = QTableWidgetItem(text)
                 cell.setTextAlignment(al)
@@ -4703,7 +4780,7 @@ class _CostTypeDialog(QDialog):
             rl = QHBoxLayout(r)
             rl.setContentsMargins(8, 2, 2, 2)
             lb = QLabel(name)
-            b = _icon_btn('fa5s.trash-alt', '목록에서 빼기', color='#E11D48', size=12)
+            b = _icon_btn('ph.trash', '목록에서 빼기', color='#E11D48', size=12)
             b.clicked.connect(lambda _, n=name: self._remove(n))
             rl.addWidget(lb, 1)
             rl.addWidget(b)
