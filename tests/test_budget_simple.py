@@ -68,6 +68,13 @@ def test_spend_dialog_quick_amounts_and_suggestions(win):
             'completed': 0}
     dlg = budget._SpendDialog(item, [], w, suggestions=['4월 강사비', '3월 강사비', '4월 강사비', ''])
     assert dlg.windowTitle() == '지출 추가' and dlg.btn_save.text() == '저장'
+    dlg.show()
+    app.processEvents()
+    assert dlg.focusWidget() is dlg.edit_purpose                                  # 새 지출은 내역부터
+    labels = [lb.text() for lb in dlg.findChildren(budget.QLabel) if lb.text() in ('내역', '금액', '날짜')]
+    assert '내역' in labels and '쓴 곳' not in [lb.text() for lb in dlg.findChildren(budget.QLabel)]
+    assert dlg.edit_purpose.mapTo(dlg, dlg.edit_purpose.rect().topLeft()).y() < \
+        dlg.edit_spend_now.mapTo(dlg, dlg.edit_spend_now.rect().topLeft()).y()      # 내역이 금액보다 위
     dlg.quick_buttons['+5만'].click()
     dlg.quick_buttons['+1만'].click()
     assert dlg.edit_spend_now.text() == '60,000'

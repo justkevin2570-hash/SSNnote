@@ -464,5 +464,5 @@ def test_edit_dialog_labels(win):
             'budget': 1000, 'spent': 500, 'completed': 0}
     dlg = budget._SpendDialog(item, [], w, expense={'id': 3, 'amount': 500, 'purpose': '버스', 'spent_on': '2026-11-01'})
     texts = [lb.text() for lb in dlg.findChildren(QLabel)]
-    assert '사용 금액' in texts and '쓴 곳' in texts and '날짜' in texts and '쓴 곳 · 날짜' not in texts
+    assert '사용 금액' in texts and '내역' in texts and '날짜' in texts and '쓴 곳 · 날짜' not in texts
     dlg.close()

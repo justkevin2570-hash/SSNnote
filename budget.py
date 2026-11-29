@@ -3993,14 +3993,13 @@ class _SpendDialog(QDialog):
         v.addWidget(sub)
         v.addSpacing(6)
 
-        v.addWidget(_ItemDialog._label('금액' if expense is None else '사용 금액'))
+        amount_label = _ItemDialog._label('금액' if expense is None else '사용 금액')   # 내역 칸 아래에 놓음
         self.edit_spend_now = QLineEdit()                 # 왼쪽 정렬 (다른 칸과 같은 방향, 커서가 왼쪽에서 시작)
         self.edit_spend_now.setPlaceholderText('0')
         self.edit_spend_now.setStyleSheet(
             f'QLineEdit {{ font-size: {_pt(16)}pt; font-weight: 700; padding: 8px 12px; border: 1px solid {C.ACCENT_LINE}; }}'
             f'QLineEdit:focus {{ border: 1px solid {C.FOCUS}; }}')
         _attach_amount_format(self.edit_spend_now)
-        v.addWidget(self.edit_spend_now)
         # 빠른 금액: +1만 · +5만 · +10만 (적은 금액에 더함) · 남은 돈 전부
         quick = QHBoxLayout()
         quick.setSpacing(6)
@@ -4024,13 +4023,12 @@ class _SpendDialog(QDialog):
         quick.addWidget(b)
         self.quick_buttons['남은 돈 전부'] = b
         quick.addStretch(1)
-        v.addLayout(quick)
 
         v.addSpacing(4)
-        # 이름표: 왼쪽 「사용 내역」(쓴 곳 칸 위) · 오른쪽 「날짜」(날짜 칸 위에 맞춤)
+        # 맨 위: 왼쪽 「내역」 · 오른쪽 「날짜」 (그 아래 금액)
         labels = QHBoxLayout()
         labels.setSpacing(8)
-        labels.addWidget(_ItemDialog._label('쓴 곳'), 1)
+        labels.addWidget(_ItemDialog._label('내역'), 1)
         lbl_date = _ItemDialog._label('날짜')
         lbl_date.setFixedWidth(px(_sz(120)))
         labels.addWidget(lbl_date)
@@ -4057,6 +4055,10 @@ class _SpendDialog(QDialog):
         where.addWidget(self.edit_purpose, 1)
         where.addWidget(self.edit_spend_date)
         v.addLayout(where)
+        v.addSpacing(6)
+        v.addWidget(amount_label)                         # 맨 위 내역 · 날짜 → 그 아래 금액
+        v.addWidget(self.edit_spend_now)
+        v.addLayout(quick)
 
         self.lbl_spend_preview = QLabel()
         self.lbl_spend_preview.setTextFormat(Qt.RichText)
@@ -4110,7 +4112,9 @@ class _SpendDialog(QDialog):
 
         self.edit_spend_now.textChanged.connect(self._update_spend_preview)
         self._update_spend_preview()
-        self.edit_spend_now.setFocus()
+        QWidget.setTabOrder(self.edit_purpose, self.edit_spend_now)   # Tab: 내역 → 금액 → 날짜
+        QWidget.setTabOrder(self.edit_spend_now, self.edit_spend_date)
+        (self.edit_purpose if expense is None else self.edit_spend_now).setFocus()   # 새 지출은 내역부터
 
     def _add_amount(self, amount):
         self.edit_spend_now.setText(_fmt(_parse_amount(self.edit_spend_now.text()) + amount))
