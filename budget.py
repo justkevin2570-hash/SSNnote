@@ -1310,7 +1310,7 @@ class BudgetWindow(QMainWindow):
         self._nav_refs = {}
         self._show_done = set()           # 완료 항목을 펼쳐 둔 세부항목 (기본은 접음)
         self._cost_filter = {}            # 세부항목별로 골라 본 원가통계비목 (없으면 전부)
-        self._search = ''                 # 찾기 칸 글자 (산출내역 · 비목 · 쓴 곳)
+        self._search = ''                 # 찾기 칸 글자 (산출내역 · 비목 · 내역)
         self._quick = None                # 빠른 보기: None · 'warn'(거의 다 씀) · 'over'(초과)
         self._sort_rem = self._load_flag('budget_sort_rem')   # 남은 돈 많은 순
         self._overview_chips = {}
@@ -1542,7 +1542,7 @@ class BudgetWindow(QMainWindow):
         self.search = QLineEdit()
         self.search.setObjectName('Search')
         self.search.setPlaceholderText('찾기 (Ctrl+F)')
-        self.search.setToolTip('산출내역 · 비목 · 쓴 곳으로 찾기 (Esc로 지우기)')
+        self.search.setToolTip('산출내역 · 비목 · 내역으로 찾기 (Esc로 지우기)')
         self.search.setClearButtonEnabled(True)
         self.search.addAction(qta.icon('ph.magnifying-glass', color=C.FAINT), QLineEdit.LeadingPosition)
         self.search.setFixedWidth(px(_sz(190)))
@@ -2779,7 +2779,7 @@ class BudgetWindow(QMainWindow):
         self.refresh()
 
     def _purpose_names(self):
-        """전에 적은 쓴 곳 이름 (최근 날짜 먼저)."""
+        """전에 적은 내역 이름 (최근 날짜 먼저)."""
         all_ex = [e for es in self._expenses_by_item.values() for e in es]
         all_ex.sort(key=lambda e: (e.get('spent_on') or '', e.get('id') or 0), reverse=True)
         return [e.get('purpose') or '' for e in all_ex]
@@ -2815,7 +2815,7 @@ class BudgetWindow(QMainWindow):
         ex = next((e for es in self._expenses_by_item.values() for e in es if e['id'] == expense_id), None)
         if not ex:
             return
-        name = ex['purpose'] or '쓴 곳 미입력'
+        name = ex['purpose'] or '내역 미입력'
         ans = QMessageBox.question(self, '사용 내역 삭제',
                                    f"'{name}' {_fmt(ex['amount'])}원 기록을 지울까요?\n집행액도 그만큼 줄어듭니다.",
                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
@@ -3076,7 +3076,7 @@ class BudgetWindow(QMainWindow):
 
     # ── 엑셀로 내보내기 (정산 · 보고) ───────────────────────────────
     def _export_excel(self, path=None):
-        """시트 「예산」(세부항목별 항목 + 합계) · 「사용 내역」(날짜 · 쓴 곳 · 금액)을 .xlsx로 저장."""
+        """시트 「예산」(세부항목별 항목 + 합계) · 「사용 내역」(날짜 · 내역 · 금액)을 .xlsx로 저장."""
         from datetime import date
         if path is None:
             start = os.path.join(os.path.expanduser('~'), 'Documents', f'예산_{date.today().isoformat()}.xlsx')
@@ -3261,7 +3261,7 @@ class BudgetWindow(QMainWindow):
 # ── 가져오기 확인 (세부항목별로 보고 고친 뒤 가져오기) ───────────────
 def write_budget_xlsx(path, categories, items, expenses_by_item):
     """예산을 엑셀로: 「예산」 시트(세부항목 · 원가통계비목 · 산출내역 · 예산현액 · 집행액 · 잔액 · 집행률 · 완료,
-    세부항목마다 합계 줄, 맨 아래 전체 합계) + 「사용 내역」 시트(세부항목 · 산출내역 · 날짜 · 쓴 곳 · 금액)."""
+    세부항목마다 합계 줄, 맨 아래 전체 합계) + 「사용 내역」 시트(세부항목 · 산출내역 · 날짜 · 내역 · 금액)."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     wb = Workbook()
@@ -3309,7 +3309,7 @@ def write_budget_xlsx(path, categories, items, expenses_by_item):
     ws.freeze_panes = 'A2'
 
     ex = wb.create_sheet('사용 내역')
-    ex.append(('세부항목', '산출내역', '날짜', '쓴 곳', '금액'))
+    ex.append(('세부항목', '산출내역', '날짜', '내역', '금액'))
     for c in ex[1]:
         c.font = bold
         c.fill = fill
@@ -3884,8 +3884,8 @@ class _DescCell(QWidget):
             self._dv.addWidget(warn)
 
     def _entry_row(self, date, purpose, amount, eid=None, ex=None):
-        """사용 내역 한 줄: 날짜 · 쓴 곳 · [연필] [휴지통] ······ 금액.
-        단추는 쓴 곳 바로 오른쪽, 그 줄에 마우스를 올렸을 때만. 글자는 드래그해서 복사, 줄을 더블클릭하면 고치기."""
+        """사용 내역 한 줄: 날짜 · 내역 · [연필] [휴지통] ······ 금액.
+        단추는 내역 바로 오른쪽, 그 줄에 마우스를 올렸을 때만. 글자는 드래그해서 복사, 줄을 더블클릭하면 고치기."""
         row_w = _EntryRow()
         row = QHBoxLayout(row_w)
         row.setContentsMargins(0, 0, 0, 0)
@@ -3893,7 +3893,7 @@ class _DescCell(QWidget):
         d = QLabel(date)
         d.setFixedWidth(_sz(88))
         d.setStyleSheet(f'color: {C.MUTED}; font-size: {_pt(10)}pt; background: transparent;')
-        p = QLabel(purpose or ('(쓴 곳 미입력)' if eid is not None else purpose))
+        p = QLabel(purpose or ('(내역 미입력)' if eid is not None else purpose))
         p.setStyleSheet(f'color: {C.TEXT if purpose or eid is None else C.FAINT}; font-size: {_pt(10)}pt; background: transparent;')
         a = QLabel(f"{_fmt(amount)}원")
         a.setStyleSheet(f'color: {C.TEXT}; font-size: {_pt(10)}pt; font-weight: 700; background: transparent;')
@@ -3912,7 +3912,7 @@ class _DescCell(QWidget):
                 lb.installEventFilter(self)
                 lb.setProperty('expense', ex)
             e = _RowIconButton('ph.pencil-simple', C.ACCENT, C.ACCENT_SOFT,
-                               '쓴 곳 · 날짜 적기 (기록으로 남겨요)' if eid is None else '이 사용 내역 고치기')
+                               '내역 · 날짜 적기 (기록으로 남겨요)' if eid is None else '이 사용 내역 고치기')
             e.clicked.connect(lambda _, ex=ex: self._on_edit(ex))
             btns.addWidget(e)
             row_w.buttons.append(e)
@@ -3962,7 +3962,7 @@ class _DescCell(QWidget):
 
 
 class _SpendDialog(QDialog):
-    """[쓴 돈 추가]: 이번에 쓴 금액 · 쓴 곳 · 날짜만 적는 작은 창. 넣으면 집행액에 더하고 사용 내역에 남긴다.
+    """[쓴 돈 추가]: 이번에 쓴 금액 · 내역 · 날짜만 적는 작은 창. 넣으면 집행액에 더하고 사용 내역에 남긴다.
     expense를 주면 「사용 내역 수정」: 그 기록 값을 채워 열고, 금액 차이만큼 집행액이 바뀐다.
     (expense['id']가 None이면 「명목 없음」 금액을 기록으로 남기기)"""
     RECENT = 3
@@ -4037,7 +4037,7 @@ class _SpendDialog(QDialog):
         where.setSpacing(8)
         self.edit_purpose = QLineEdit()
         self.edit_purpose.setPlaceholderText('예: 11월 방과후 강사료')
-        names = []                                     # 전에 쓴 곳 이름을 이어 주기 (최근 것 먼저, 겹치지 않게)
+        names = []                                     # 전에 내역 이름을 이어 주기 (최근 것 먼저, 겹치지 않게)
         for n in suggestions:
             n = (n or '').strip()
             if n and n not in names:
@@ -4087,7 +4087,7 @@ class _SpendDialog(QDialog):
                 d = QLabel(ex.get('spent_on') or '-')
                 d.setFixedWidth(px(_sz(88)))
                 d.setStyleSheet(f'color: {C.FAINT}; font-size: {_pt(10)}pt;')
-                pu = QLabel(ex.get('purpose') or '(쓴 곳 미입력)')
+                pu = QLabel(ex.get('purpose') or '(내역 미입력)')
                 pu.setStyleSheet(f'color: {C.BODY}; font-size: {_pt(10)}pt;')
                 am = QLabel(f"{_fmt(ex['amount'])}원")
                 am.setStyleSheet(f'color: {C.BODY}; font-size: {_pt(10)}pt; font-weight: 600;')
