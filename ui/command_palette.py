@@ -190,6 +190,14 @@ class CommandPalette(QWidget):
                 return True
         return super().eventFilter(obj, event)
 
+    def closeEvent(self, event):
+        try:                                      # 튜토리얼: 빠른 찾기를 닫으면 다음 단계로
+            from ui import onboarding
+            onboarding.notify('palette_closed')
+        except Exception:
+            pass
+        super().closeEvent(event)
+
     def changeEvent(self, event):
         # 다른 곳을 누르면 닫힌다 (팝업처럼)
         if event.type() == QEvent.ActivationChange and not self.isActiveWindow():

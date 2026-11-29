@@ -2,7 +2,7 @@
 
 - 처음 켰을 때 한 번만 (db 설정 'onboarding_done'). 이미 업무 · 지난 기록이 있는 PC는 건너뜀.
   다시 보기: 「…」 → 도움말 → 사용법 다시 보기.
-- 6단계: 업무 추가 · 업무 다루기 · 파일 바로가기 · 아래 줄 버튼 · AI 연결 · 메뉴 → 클리어 화면.
+- 6단계: 업무 추가 · 업무 다루기 · 파일 바로가기 · 아래 줄 버튼 · 단축키 · AI 연결 → 클리어 화면.
   단계마다 할 일(퀘스트)을 직접 하면 ✓, 다 하면 「✓ 완료!」 뒤 다음 단계로. [다음] 단추는 없다.
 - 창을 어둡게 덮고 할 곳만 뚫어 빛나는 테두리로 (뚫린 곳은 그대로 누르고 · 쓰고 · 파일을 놓을 수 있음).
 - 「이 단계 건너뛰기」 · 「튜토리얼 끝내기(Esc)」. 연습으로 만든 업무는 그대로 둔다.
@@ -16,11 +16,11 @@ from PyQt5.QtGui import (QBrush, QColor, QFont, QKeySequence, QLinearGradient, Q
 from PyQt5.QtWidgets import QApplication, QMenu, QPushButton, QShortcut, QWidget
 
 DONE_KEY = 'onboarding_done'
-STEPS = ('add', 'row', 'file', 'bottom', 'keys', 'ai', 'menu')
+STEPS = ('add', 'row', 'file', 'bottom', 'keys', 'ai')     # 메뉴는 AI 단계에서 「…」 → 설정으로 열어 봄
 STEP_TITLES = {'add': '업무 추가하기', 'row': '업무 다루기', 'file': '파일 바로가기',
-               'bottom': '아래 줄 버튼', 'keys': '단축키', 'ai': 'AI 연결', 'menu': '메뉴'}
-BADGES = ('업무 추가', '업무 다루기', '파일 바로가기', '아래 줄 버튼', '단축키', 'AI 연결', '메뉴')
-YUJU = {'add': 6, 'row': 5, 'file': 1, 'bottom': 3, 'keys': 2, 'ai': 4, 'menu': 6, 'clear': 1}
+               'bottom': '아래 줄 버튼', 'keys': '단축키', 'ai': 'AI 연결'}
+BADGES = ('업무 추가', '업무 다루기', '파일 바로가기', '아래 줄 버튼', '단축키', 'AI 연결')
+YUJU = {'add': 6, 'row': 5, 'file': 1, 'bottom': 3, 'keys': 2, 'ai': 4, 'clear': 1}
 KEY_TIPS = (('Alt+N', '업무 추가 칸으로'), ('Alt+1~4', '아래 줄 버튼'),
             ('F2', '업무 이름 고치기'), ('Ctrl+Shift+F', '항상 위에 고정'),
             ('Ctrl+Shift+R', '업무창 접기'), ('Ctrl+1·2·3', '공문 창 복사'))
@@ -424,8 +424,6 @@ class TourOverlay(QWidget):
             if q == 'settings':
                 return self._rect(w.title_bar.btn_menu)
             return QRect()
-        if key == 'menu':
-            return self._rect(w.title_bar.btn_menu)
         return QRect()
 
     # ── 퀘스트 ────────────────────────────────────────────────
@@ -442,10 +440,9 @@ class TourOverlay(QWidget):
             return [f'Alt+1 눌러 {label} 창 열기', 'Alt+1 한 번 더 눌러 닫기']
         if key == 'keys':
             return ['Ctrl+Shift+X 눌러 캡처 화면 띄우기',
-                    '다른 창을 누른 뒤 Ctrl+Shift+E로 불러오기', 'Ctrl+K 눌러 빠른 찾기 열기']
-        if key == 'ai':
-            return [AI_QUESTS[q] for q in self._ai_quest_keys()]
-        return ['「…」 눌러 메뉴 열어 보기']
+                    '다른 창을 누른 뒤 Ctrl+Shift+E로 불러오기', 'Ctrl+K 눌러 빠른 찾기 열기',
+                    'Esc 눌러 빠른 찾기 닫기']
+        return [AI_QUESTS[q] for q in self._ai_quest_keys()]
 
     def _ai_quest_keys(self):
         """AI 단계 퀘스트: (연결된 PC만) 대화창 열기 → 「…」 → 설정 → AI 연결 → 안내 끝까지."""
@@ -497,12 +494,11 @@ class TourOverlay(QWidget):
         if key == 'keys':
             return ['Ctrl+Shift+X를 누르면 바로 캡처해요! (Esc로 닫아도 돼요)',
                     '다른 창을 누른 뒤 Ctrl+Shift+E! 어디서든 제가 바로 나와요.',
-                    'Ctrl+K를 누르면 기능 이름으로 바로 찾아 줘요.']
-        if key == 'ai':
-            if self._ai_page is not None:
-                return [AI_PAGES[self._ai_page]['say']]
-            return [AI_LINES[q] for q in self._ai_quest_keys()]
-        return ['마지막! 「…」을 눌러 메뉴를 열어 봐요.']
+                    'Ctrl+K를 누르면 기능 이름으로 바로 찾아 줘요.',
+                    '기능 이름을 치면 바로 찾아 줘요 (예: 「예산」). 다 봤으면 Esc로 닫아요!']
+        if self._ai_page is not None:
+            return [AI_PAGES[self._ai_page]['say']]
+        return [AI_LINES[q] for q in self._ai_quest_keys()]
 
     def _set_line(self, text):
         if text != self._line:
@@ -649,6 +645,8 @@ class TourOverlay(QWidget):
                 d[1] = True
             if d[1] and 'palette' in ev:
                 d[2] = True
+            if d[2] and 'palette_closed' in ev:              # 빠른 찾기 창을 닫아야 (Esc · 바깥 누르기) 다음으로
+                d[3] = True
         elif key == 'ai':
             if self._ai_page is not None:                        # 장점 카드는 [다음]으로 넘겨야
                 return
@@ -664,9 +662,6 @@ class TourOverlay(QWidget):
             if self._ai_opened and not self._ai_guided and self._ai_window_open():
                 self._set_line(AI_LINES['guide'])
                 return
-        elif key == 'menu':
-            if self._menu_seen:
-                d[0] = True
         if not all(d):
             self._update_line()
         else:
@@ -1412,7 +1407,8 @@ class TourOverlay(QWidget):
             p.drawText(r, Qt.AlignCenter, ('✓ ' if got else '') + name)
         p.setFont(_font(base, 8.5))
         p.setPen(QColor(199, 210, 254, 170))
-        p.drawText(QRectF(c.left(), by + 3 * px(34) - px(2), c.width(), px(18)), Qt.AlignCenter,
+        rows = (len(STEPS) + 2) // 3
+        p.drawText(QRectF(c.left(), by + rows * px(34) + px(4), c.width(), px(18)), Qt.AlignCenter,
                    '단축키는 빠른 찾기(Ctrl+K)에서도 볼 수 있어요')
 
     # ── 입력 ──────────────────────────────────────────────────
@@ -1424,7 +1420,7 @@ class TourOverlay(QWidget):
         if obj is self.win and t == QEvent.Resize:
             QTimer.singleShot(0, self._tick)
         elif t == QEvent.Show and isinstance(obj, QMenu) and not self.clear:
-            if self._key() in ('row', 'menu'):
+            if self._key() == 'row':
                 self._menu_seen = True
         elif t in (QEvent.Show, QEvent.Hide) and not self.clear and not self.intro and self._key() == 'ai' \
                 and isinstance(obj, QWidget) and obj.isWindow():

@@ -115,15 +115,19 @@ def test_full_tour(win, monkeypatch):
     assert t.done == [True, False]
     state['open'] = False
     _finish_step(t)
-    # 5 단축키: Ctrl+Shift+X → Ctrl+Shift+E → Ctrl+K (순서대로)
+    # 5 단축키: Ctrl+Shift+X → Ctrl+Shift+E → Ctrl+K → Esc로 닫기 (순서대로)
     assert t._key() == 'keys'
     onboarding.notify('restore')                                    # 순서가 앞서면 아직
     t._check()
-    assert t.done == [False, False, False]
+    assert t.done == [False, False, False, False]
     onboarding.notify('capture')
     t._check()
-    assert t.done == [True, True, False]                            # 앞서 누른 E도 이제 인정
+    assert t.done == [True, True, False, False]                     # 앞서 누른 E도 이제 인정
     onboarding.notify('palette')
+    t._check()
+    assert t.done == [True, True, True, False] and t._burst is None   # 열기만 해서는 안 넘어감
+    assert 'Esc' in t._line and '예산' in t._line                   # 열려 있는 동안 쓰는 법 설명
+    onboarding.notify('palette_closed')
     _finish_step(t)
     # 6 AI: 먼저 장점 카드 7장 → (연결된 PC) 대화창 열기 → 「…」 → 설정 → AI 연결 → 안내 끝까지
     import ai_client
@@ -152,11 +156,8 @@ def test_full_tour(win, monkeypatch):
     _pump(app)
     assert not dlg.isVisible()
     _finish_step(t)
-    # 6 메뉴 → 클리어
-    assert t._key() == 'menu'
-    t._menu_seen = True
-    _finish_step(t)
-    assert t.clear and t.btn_action.text() == '시작하기' and len(t.completed) == 7
+    # 메뉴 단계는 없음 (AI 단계에서 「…」 → 설정으로 열어 봄) → 바로 클리어
+    assert t.clear and t.btn_action.text() == '시작하기' and len(t.completed) == 6 == len(onboarding.STEPS)
     assert not onboarding.is_done()
     t.btn_action.click()
     _pump(app)
@@ -201,7 +202,7 @@ def test_skip_step_and_ai_later(win, monkeypatch):
     assert t._notes() == [onboarding.AI_NOTE] and t._info() == []
     assert t.quests() == [onboarding.AI_QUESTS['settings'], onboarding.AI_QUESTS['guide']]
     t.btn_later.click()
-    assert t._key() == 'menu'
+    assert t.clear                                                   # AI가 마지막 단계
 
 
 def test_hole_lets_clicks_through(win):
@@ -494,3 +495,17 @@ def test_ai_benefit_pages_paint(win, monkeypatch):
         assert t._card_height() > 0
         t.btn_action.click()
     assert len(seen) == len(onboarding.AI_PAGES) and t._ai_page is None
+
+
+def test_palette_close_notifies_tour(win, monkeypatch):
+    """빠른 찾기 창을 닫으면(Esc · 바깥 누르기) 튜토리얼에 알려 줌 → 단축키 단계 마지막 ✓."""
+    w, app = win
+    from ui import onboarding
+    from ui.command_palette import CommandPalette
+    got = []
+    monkeypatch.setattr(onboarding, 'notify', lambda ev: got.append(ev))
+    pal = CommandPalette([], parent=w)
+    pal.show()
+    app.processEvents()
+    pal.close()
+    assert got == ['palette_closed']
