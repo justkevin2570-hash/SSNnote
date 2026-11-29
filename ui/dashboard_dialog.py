@@ -4,10 +4,10 @@
 업무를 누르면 해당 메모 창에서 그 업무를 강조한다.
 """
 
-from datetime import date
+from datetime import date, datetime
 
 from PyQt5.QtCore import Qt, QRectF, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QPainter
+from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
     QVBoxLayout, QWidget,
@@ -76,6 +76,113 @@ def _style():
     QCheckBox::indicator:checked {{ background: {P.PRIMARY}; border-color: {P.PRIMARY};
         image: url({icon_png('ph.check-bold', P.PRIMARY_TEXT, 14)}); }}
 """
+
+
+# ── 유주 (상황마다 표정 · 말이 달라짐, 같은 상황이면 날마다 문장 · 그림을 번갈아) ──
+YUJU_LINES = {
+    'overdue': ('지난 마감이 <b>{n}개</b> 있어요 ㅠㅠ 이것부터 같이 끝내 봐요!',
+                '앗, 지난 마감 <b>{n}개</b>! 하나씩 차근차근 해 봐요.',
+                '지난 마감 <b>{n}개</b>가 기다려요. 오늘 정리해 볼까요?'),
+    'today': ('오늘 마감 <b>{n}개</b>! 끝내고 나면 마음이 가벼워요.',
+              '오늘 마감 <b>{n}개</b>, 할 수 있어요!',
+              '오늘 끝낼 일 <b>{n}개</b>. 유주가 응원할게요!'),
+    'week': ('이번 주 마감 <b>{n}개</b>. 가까운 것부터 미리 해 두면 편해요.',
+             '이번 주에 <b>{n}개</b>가 있어요. 오늘 하나만 먼저 해 볼까요?',
+             '이번 주 마감 <b>{n}개</b>, 미리 해 두면 금요일이 여유로워요.'),
+    'important': ('중요 표시한 업무 <b>{n}개</b>, 틈날 때 챙겨 봐요.',
+                  '마감은 없지만 중요한 일 <b>{n}개</b>가 있어요.'),
+    'free': ('급한 일이 하나도 없어요. 잠깐 쉬어 가도 괜찮아요 ☕',
+             '오늘은 여유로운 날이에요! 미뤄 둔 일을 해 봐도 좋아요.',
+             '급한 업무 끝! 오늘도 잘하고 있어요.'),
+}
+YUJU_IMAGES = {'overdue': ('teary',), 'today': ('fighting',), 'week': ('analyze', 'go'),
+               'important': ('analyze', 'go'), 'free': ('snap', 'hello')}
+
+
+def yuju_greeting(now: datetime = None) -> str:
+    h = (now or datetime.now()).hour
+    if 5 <= h < 11:
+        return '좋은 아침이에요!'
+    if 11 <= h < 17:
+        return '오후도 힘내요!'
+    return '오늘도 수고 많았어요!'
+
+
+def yuju_state(s: dict, now: datetime = None) -> dict:
+    """오늘 상황 → {'kind', 'image', 'greeting', 'line'}. 같은 상황이면 날짜에 따라 문장 · 그림을 번갈아."""
+    now = now or datetime.now()
+    day = now.date().toordinal()
+    for kind, key in (('overdue', 'overdue'), ('today', 'today'), ('week', 'week'), ('important', 'important')):
+        n = len(s.get(key) or [])
+        if n:
+            break
+    else:
+        kind, n = 'free', 0
+    lines, images = YUJU_LINES[kind], YUJU_IMAGES[kind]
+    return {'kind': kind, 'image': images[day % len(images)], 'greeting': yuju_greeting(now),
+            'line': lines[day % len(lines)].format(n=n)}
+
+
+def budget_yuju_text(pct: float) -> str:
+    """예산 카드 오른쪽 위 작은 유주 말 (90% 미만이면 없음)."""
+    if pct >= 100:
+        return '예산을 넘었어요'
+    if pct >= 90:
+        return '거의 다 썼어요'
+    return ''
+
+
+def yuju_pixmap(name: str, height: int, dpr: float = 1.0) -> QPixmap:
+    """assets/yuju/{name}.png를 화면 배율에 맞게 (없으면 빈 그림)."""
+    import os
+    from .common import _base_path
+    pm = QPixmap(os.path.join(_base_path(), 'assets', 'yuju', f'{name}.png'))
+    if pm.isNull():
+        return pm
+    pm = pm.scaledToHeight(int(height * dpr), Qt.SmoothTransformation)
+    pm.setDevicePixelRatio(dpr)
+    return pm
+
+
+class _Bubble(QWidget):
+    """유주 말풍선: 흰 바탕 · 보라 테두리 · 왼쪽 꼬리 (tail=False면 꼬리 없음)."""
+    EDGE = '#7C3AED'
+    TAIL = 10
+
+    def __init__(self, greeting: str, line: str, tail=True, parent=None):
+        super().__init__(parent)
+        self.tail = tail
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins((self.TAIL if tail else 0) + 14, 10, 14, 11)
+        lay.setSpacing(2)
+        self.lbl_hi = QLabel(greeting)
+        self.lbl_hi.setStyleSheet('color: #6D28D9; font-size: 9.5pt; font-weight: 700;')
+        self.lbl_line = QLabel(line)
+        self.lbl_line.setTextFormat(Qt.RichText)
+        self.lbl_line.setWordWrap(True)
+        self.lbl_line.setStyleSheet('font-size: 10.5pt;')
+        lay.addWidget(self.lbl_hi)
+        lay.addWidget(self.lbl_line)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        left = self.TAIL if self.tail else 1
+        r = QRectF(self.rect()).adjusted(left, 1, -1, -1)
+        path = QPainterPath()
+        path.addRoundedRect(r, 14, 14)
+        if self.tail:                                    # 꼬리: 유주 쪽(왼쪽 아래)
+            t = QPainterPath()
+            y = r.bottom() - 18
+            t.moveTo(r.left() + 1, y - 8)
+            t.lineTo(1, y + 2)
+            t.lineTo(r.left() + 1, y + 6)
+            t.closeSubpath()
+            path = path.united(t)
+        p.setPen(QPen(QColor(self.EDGE), 2))
+        p.setBrush(QColor('#FFFFFF'))
+        p.drawPath(path)
+        p.end()
 
 
 def should_show_on_start(today: date = None) -> bool:
@@ -174,8 +281,24 @@ class DashboardDialog(QDialog):
         hl.setWordWrap(True)
         head.addWidget(eyebrow)
         head.addWidget(title)
+        hl.hide()                                         # 한 줄 요약은 유주 말풍선이 대신
         head.addWidget(hl)
         root.addLayout(head)
+
+        # ── 유주 + 말풍선 (급한 업무가 없으면 큰 유주는 아래에, 여기는 말풍선만) ──
+        st = self.yuju = yuju_state(s)
+        dpr = self.devicePixelRatioF() or 1.0
+        yrow = QHBoxLayout()
+        yrow.setSpacing(4)
+        self.yuju_label = None
+        if st['kind'] != 'free':
+            self.yuju_label = QLabel()
+            self.yuju_label.setPixmap(yuju_pixmap(st['image'], px(96), dpr))
+            self.yuju_label.setAlignment(Qt.AlignBottom | Qt.AlignHCenter)
+            yrow.addWidget(self.yuju_label, 0, Qt.AlignBottom)
+        self.bubble = _Bubble(st['greeting'], st['line'], tail=st['kind'] != 'free')
+        yrow.addWidget(self.bubble, 1, Qt.AlignVCenter)
+        root.addLayout(yrow)
 
         # ── 숫자 세 칸 (둥근 타일, 글자는 각 칸의 가운데) ──
         stats = QHBoxLayout()
@@ -239,6 +362,25 @@ class DashboardDialog(QDialog):
             lbl = QLabel('예산 집행률')
             lbl.setObjectName('Section')
             lay.addWidget(lbl, 0, center)
+            self.budget_yuju = None
+            tip = budget_yuju_text(b['pct'])
+            if tip:                                       # 90% 이상: 오른쪽 위에 작은 유주 「거의 다 썼어요」
+                chip = QFrame(card)
+                chip.setObjectName('YujuChip')
+                over = b['pct'] >= 100
+                chip.setStyleSheet(f"QFrame#YujuChip {{ background: {'#FEF2F2' if over else '#FFF7ED'}; border-radius: 13px; }}")
+                cl = QHBoxLayout(chip)
+                cl.setContentsMargins(3, 2, 10, 2)
+                cl.setSpacing(4)
+                face = QLabel()
+                face.setPixmap(yuju_pixmap('wow', px(24), self.devicePixelRatioF() or 1.0))
+                txt = QLabel(tip)
+                txt.setStyleSheet(f"color: {P.DANGER if over else '#B45309'}; font-size: 9pt; font-weight: 700;")
+                cl.addWidget(face)
+                cl.addWidget(txt)
+                chip.adjustSize()
+                self.budget_yuju = chip
+                card.installEventFilter(self)
             val = QLabel(f"{b['pct']:.1f}%")
             val.setFont(_font(26, QFont.DemiBold))
             val.setAlignment(Qt.AlignCenter)
@@ -282,16 +424,25 @@ class DashboardDialog(QDialog):
         foot.addWidget(btn_close)
         root.addLayout(foot)
 
+    def eventFilter(self, obj, e):
+        from PyQt5.QtCore import QEvent
+        chip = getattr(self, 'budget_yuju', None)
+        if chip is not None and obj is chip.parentWidget() and e.type() in (QEvent.Resize, QEvent.Show):
+            chip.move(obj.width() - chip.width() - 12, 10)
+            chip.raise_()
+        return super().eventFilter(obj, e)
+
     def _empty_state(self) -> QWidget:
         from .calendar_view import P
-        import qtawesome as qta
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 18, 0, 18)
+        lay.setContentsMargins(0, 8, 0, 14)
         lay.setSpacing(6)
-        ic = QLabel()
-        ic.setPixmap(qta.icon('ph.check-circle', color=P.FAINT).pixmap(34, 34))
+        ic = QLabel()                                     # 큰 유주 (찰칵! / 반가워!)
+        st = getattr(self, 'yuju', None) or {'image': 'snap'}
+        ic.setPixmap(yuju_pixmap(st['image'], px(140), self.devicePixelRatioF() or 1.0))
         ic.setAlignment(Qt.AlignCenter)
+        self.empty_yuju = ic
         t = QLabel('급한 업무가 없어요')
         t.setFont(_font(11, QFont.DemiBold))
         t.setAlignment(Qt.AlignCenter)

@@ -85,3 +85,40 @@ def test_empty_day_and_no_budget(app):
     assert [t.value_label.text() for t in dlg.tiles] == ['0', '0', '0']
     assert dlg.rows == [] and not hasattr(dlg, 'budget_labels')
     dlg.close()
+
+
+# ── 유주 ─────────────────────────────────────────────────────────
+def test_yuju_state_picks_face_and_line():
+    from ui import dashboard_dialog as dd
+    morning, evening = datetime(2026, 11, 9, 8, 0), datetime(2026, 11, 9, 19, 0)
+    st = dd.yuju_state({'overdue': [1, 2], 'today': [1], 'week': [], 'important': []}, morning)
+    assert st['kind'] == 'overdue' and st['image'] == 'teary' and '<b>2개</b>' in st['line']
+    assert st['greeting'] == '좋은 아침이에요!'
+    st = dd.yuju_state({'overdue': [], 'today': [1], 'week': [1], 'important': []}, evening)
+    assert st['kind'] == 'today' and st['image'] == 'fighting' and st['greeting'] == '오늘도 수고 많았어요!'
+    week = [dd.yuju_state({'week': [1, 2, 3]}, datetime(2026, 11, d, 13, 0)) for d in (9, 10)]
+    assert {w['image'] for w in week} == {'analyze', 'go'} and week[0]['greeting'] == '오후도 힘내요!'   # 날마다 번갈아
+    assert dd.yuju_state({}, morning)['kind'] == 'free'
+    assert dd.yuju_state({'important': [1]}, morning)['kind'] == 'important'
+    assert dd.budget_yuju_text(85) == '' and dd.budget_yuju_text(92) == '거의 다 썼어요'
+    assert dd.budget_yuju_text(104) == '예산을 넘었어요'
+    import os
+    from ui.common import _base_path
+    for imgs in dd.YUJU_IMAGES.values():
+        for n in imgs:
+            assert os.path.exists(os.path.join(_base_path(), 'assets', 'yuju', f'{n}.png'))
+
+
+def test_yuju_in_dialog(app):
+    dlg = make(app, budget=[{'budget': 1000, 'spent': 950}])
+    assert dlg.yuju['kind'] == 'overdue' and dlg.yuju_label is not None
+    assert not dlg.yuju_label.pixmap().isNull() and dlg.bubble.isVisible()
+    assert '지난 마감' in dlg.bubble.lbl_line.text()
+    assert dlg.budget_yuju is not None and dlg.budget_yuju.isVisible()
+    card = dlg.budget_yuju.parentWidget()
+    assert card.rect().contains(dlg.budget_yuju.geometry())                 # 예산 카드 안 오른쪽 위
+    dlg.close()
+    empty = make(app, tasks=[], budget=[])
+    assert empty.yuju['kind'] == 'free' and empty.yuju_label is None        # 위에는 말풍선만
+    assert not empty.empty_yuju.pixmap().isNull() and empty.budget_yuju is None if hasattr(empty, 'budget_yuju') else True
+    empty.close()
