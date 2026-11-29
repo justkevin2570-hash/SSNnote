@@ -195,3 +195,28 @@ def test_long_task_names_wrap_two_lines_when_big(env):
     first, rest = split_two_lines('방과후 강사 계약서 품의', fm, fm.horizontalAdvance('방과후 강사 '))
     assert first == '방과후 강사' and rest == '계약서 품의'                    # 띄어쓰기에서 끊음
     cal.close()
+
+
+def test_calendar_not_in_taskbar(tmp_path, monkeypatch):
+    """달력은 업무창처럼 작업 표시줄 · Alt+Tab에 뜨지 않음 (Tool 창) — 고정 방식과 상관없이. 내리기(─) 단추 없음."""
+    import os
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    import db
+    monkeypatch.setenv('APPDATA', str(tmp_path))
+    monkeypatch.setattr(db, 'DB_DIR', str(tmp_path))
+    monkeypatch.setattr(db, 'DB_PATH', str(tmp_path / 'ssnnote.db'))
+    db.init_db()
+    from PyQt5.QtWidgets import QApplication
+    from PyQt5.QtCore import Qt
+    app = QApplication.instance() or QApplication([])
+    from ui.calendar_view import NativeCalendarDialog
+    dlg = NativeCalendarDialog([], None)
+    dlg.show()
+    app.processEvents()
+    for mode in ('none', 'top', 'desktop', 'none'):
+        dlg._apply_pin(mode, save=False)
+        app.processEvents()
+        assert (dlg.windowFlags() & Qt.Tool) == Qt.Tool, mode
+        assert not dlg.btn_win_min.isVisible()
+    assert not int(dlg.windowFlags() & Qt.WindowStaysOnTopHint)
+    dlg.close()

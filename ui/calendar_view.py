@@ -1164,6 +1164,7 @@ class NativeCalendarDialog(QDialog):
         self._panel.task_deleted.connect(self._on_task_changed)
         self.btn_win_min = _window_button('ph.minus', '내리기')
         self.btn_win_min.clicked.connect(self.showMinimized)
+        self.btn_win_min.hide()          # 작업 표시줄에 없는 창이라 내리기 대신 닫기만 (다시 열기: [달력] · Alt+숫자)
         self.btn_win_close = _window_button('ph.x', '닫기', danger=True)
         self.btn_win_close.clicked.connect(self.close)
         self._panel.top_bar.addWidget(self.btn_win_min)
@@ -1182,7 +1183,7 @@ class NativeCalendarDialog(QDialog):
             qss = (f"QPushButton {{ background: #FFFFFF; border: 1px solid {CR.BTN_LINE}; border-radius: {h // 2}px;"
                    f" padding: 0 {px(14)}px; color: {CR.TEXT2}; }} QPushButton:hover {{ background: {CR.HOVER}; }}")
         self.btn_pin.setStyleSheet(qss)
-        self.btn_win_min.setVisible(self._pin != 'desktop')     # 바탕화면 위젯은 내리지 않음
+        self.btn_win_min.setVisible(False)                       # 작업 표시줄에 없는 창: 내리기 없음 (✕로 닫기)
         self._header._place()
 
     def _show_pin_menu(self):
@@ -1249,13 +1250,14 @@ class NativeCalendarDialog(QDialog):
             from db import set_setting
             set_setting(PIN_KEY, mode)
         visible, geo = self.isVisible(), self.geometry()
-        flags = Qt.Window | Qt.WindowCloseButtonHint | Qt.WindowMinMaxButtonsHint
+        # Tool: 작업 표시줄 · Alt+Tab에 뜨지 않음 (업무창처럼 — 달력은 [달력] 단추 · Alt+숫자로 열고 닫음)
+        flags = Qt.Window | Qt.Tool | Qt.WindowCloseButtonHint | Qt.WindowMinMaxButtonsHint
         if self._caption_hidden:
             flags |= Qt.FramelessWindowHint
         if mode == 'top':
             flags |= Qt.WindowStaysOnTopHint
         elif mode == 'desktop':
-            flags |= Qt.WindowStaysOnBottomHint | Qt.Tool     # 작업 표시줄에서도 빠짐 (위젯처럼)
+            flags |= Qt.WindowStaysOnBottomHint               # 다른 창 아래 (위젯처럼)
         self._lock_frame = mode == 'desktop'
         if self.windowFlags() != flags:
             self.setWindowFlags(flags)
