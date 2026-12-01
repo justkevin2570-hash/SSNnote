@@ -796,3 +796,34 @@ def test_cost_badge_six_letters(win):
     assert cost_style('기간제교원법정부담금')[0] == '기간제부담금' and cost_style('기간제교원법정부담금')[2] == '#A21CAF'
     t = budget._CostTag('기간제교원법정부담금')
     assert t.text() == '기간제부담금' and not t.icon.isHidden() and t.toolTip() == '기간제교원법정부담금'
+
+
+# ── 금액 칸: 진짜 0 대신 흐린 0, 칸을 누르면 사라짐 ──
+
+def test_item_dialog_amounts_start_empty_with_zero_hint(win):
+    from PyQt5.QtTest import QTest
+    w, db, budget, app = win
+    dlg = budget._ItemDialog([{'id': 1, 'name': 'A'}], None, 1, w)
+    dlg.show()
+    app.processEvents()
+    for e in (dlg.edit_budget, dlg.edit_spent):
+        assert e.text() == '' and e.placeholderText() == '0'
+    dlg.edit_budget.setFocus()
+    app.processEvents()
+    assert dlg.edit_budget.placeholderText() == ''         # 누르면 0이 사라짐
+    QTest.keyClicks(dlg.edit_budget, '100')
+    assert dlg.edit_budget.text() == '100'                 # 1000이 아니라 100
+    dlg.edit_spent.setFocus()
+    app.processEvents()
+    assert dlg.edit_spent.placeholderText() == '' and dlg.edit_budget.placeholderText() == '0'
+    dlg.close()
+
+
+def test_item_dialog_zero_values_open_empty(win):
+    w, db, budget, app = win
+    dlg = budget._ItemDialog([{'id': 1, 'name': 'A'}], dict(_ITEM, spent=0), 1, w)
+    assert dlg.edit_budget.text() == '400,000' and dlg.edit_spent.text() == ''
+    dlg.edit_desc.setText('간식비')
+    dlg._save()
+    assert dlg.result_data['spent'] == 0 and dlg.result_data['budget'] == 400000
+    dlg.close()

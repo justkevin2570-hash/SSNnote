@@ -591,14 +591,18 @@ class PlainPasteDocEdit(QTextEdit):
             super().insertFromMimeData(source)
             return
         cursor = self.textCursor()
-        start = cursor.position()
+        start = cursor.selectionStart()                  # 붙여넣은 글 처음 (글꼴 맞추기용)
         cursor.insertText(source.text())
-        cursor.setPosition(start, QTextCursor.KeepAnchor)
+        end = cursor.position()
+        fmt_cur = QTextCursor(cursor)
+        fmt_cur.setPosition(start)
+        fmt_cur.setPosition(end, QTextCursor.KeepAnchor)
         char_fmt = QTextCharFormat()
         char_fmt.setFont(self.font())
-        cursor.mergeCharFormat(char_fmt)
-        cursor.clearSelection()
+        fmt_cur.mergeCharFormat(char_fmt)
+        cursor.setPosition(end)                          # 커서는 붙여넣은 글 맨 끝 (보통 프로그램처럼)
         self.setTextCursor(cursor)
+        self.ensureCursorVisible()
 
 
 class ApiKeyDialog(QDialog):

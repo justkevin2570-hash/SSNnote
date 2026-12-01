@@ -22,7 +22,7 @@ from PyQt5.QtWidgets import (
     QMenu, QRadioButton, QProgressDialog, QLayout, QCompleter, QTextBrowser,
     QInputDialog, QCheckBox, QSizePolicy
 )
-from PyQt5.QtCore import Qt, QEvent, QSize, QBuffer, QIODevice, QPoint, QRect, pyqtSignal
+from PyQt5.QtCore import Qt, QEvent, QObject, QSize, QBuffer, QIODevice, QPoint, QRect, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QFontDatabase, QKeySequence, QImage, QPixmap, QIcon
 
 from db import (get_budget_categories, add_budget_category, rename_budget_category,
@@ -479,6 +479,23 @@ def _attach_amount_format(edit):
             edit.blockSignals(False)
             edit.setCursorPosition(pos)
     edit.textChanged.connect(on_change)
+
+
+class _ZeroHint(QObject):
+    """빈 금액 칸에 흐린 안내 글자 「0」. 칸을 누르면(포커스) 사라지고, 비운 채 나가면 다시 보인다."""
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.FocusIn:
+            obj.setPlaceholderText('')
+        elif event.type() == QEvent.FocusOut:
+            obj.setPlaceholderText('0')
+        return False
+
+
+def _attach_zero_hint(edit):
+    edit.setPlaceholderText('' if edit.hasFocus() else '0')
+    hint = _ZeroHint(edit)
+    edit.installEventFilter(hint)
+    edit._zero_hint = hint
 
 
 def _make_strike_font(font):
@@ -3997,7 +4014,7 @@ class _SpendDialog(QDialog):
 
         amount_label = _ItemDialog._label('금액' if expense is None else '사용 금액')   # 내역 칸 아래에 놓음
         self.edit_spend_now = QLineEdit()                 # 왼쪽 정렬 (다른 칸과 같은 방향, 커서가 왼쪽에서 시작)
-        self.edit_spend_now.setPlaceholderText('0')
+        _attach_zero_hint(self.edit_spend_now)            # 흐린 0 · 칸을 누르면 사라짐
         self.edit_spend_now.setStyleSheet(
             f'QLineEdit {{ font-size: {_pt(16)}pt; font-weight: 700; padding: 8px 12px; border: 1px solid {C.ACCENT_LINE}; }}'
             f'QLineEdit:focus {{ border: 1px solid {C.FOCUS}; }}')
@@ -4226,16 +4243,18 @@ class _ItemDialog(QDialog):
         budget_col = QVBoxLayout()
         budget_col.setSpacing(4)
         budget_col.addWidget(self._label('예산현액 (원)'))
-        self.edit_budget = QLineEdit('0')
+        self.edit_budget = QLineEdit()                    # 비워 두고 흐린 0 (진짜 0이 있으면 앞에 숫자가 붙어 10 → 100)
         self.edit_budget.setAlignment(Qt.AlignRight)
         _attach_amount_format(self.edit_budget)
+        _attach_zero_hint(self.edit_budget)
         budget_col.addWidget(self.edit_budget)
         spent_col = QVBoxLayout()
         spent_col.setSpacing(4)
         spent_col.addWidget(self._label('집행액 (바로잡기)' if item else '집행액 (지출액)'))
-        self.edit_spent = QLineEdit('0')
+        self.edit_spent = QLineEdit()                    # 비워 두고 흐린 0 (진짜 0이 있으면 앞에 숫자가 붙어 10 → 100)
         self.edit_spent.setAlignment(Qt.AlignRight)
         _attach_amount_format(self.edit_spent)
+        _attach_zero_hint(self.edit_spent)
         spent_col.addWidget(self.edit_spent)
         amount_row.addLayout(budget_col)
         amount_row.addLayout(spent_col)
@@ -4264,8 +4283,8 @@ class _ItemDialog(QDialog):
 
         if item:
             self.edit_desc.setText(item['description'])
-            self.edit_budget.setText(f'{item["budget"]:,}')
-            self.edit_spent.setText(f'{item["spent"]:,}')
+            self.edit_budget.setText(f'{item["budget"]:,}' if item['budget'] else '')   # 0이면 빈칸 (흐린 0)
+            self.edit_spent.setText(f'{item["spent"]:,}' if item['spent'] else '')
         self.edit_desc.setFocus()
 
     def _final_spent(self):

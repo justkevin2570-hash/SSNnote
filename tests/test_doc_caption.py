@@ -101,3 +101,36 @@ def test_no_stray_tiny_windows_when_opening(tmp_path, monkeypatch):
         _APP.removeEventFilter(spy)
     assert shown == ['DocumentEditorWindow']
     w.close()
+
+
+# ── 붙여넣기: 커서는 붙여넣은 글 맨 끝 (보통 프로그램처럼) ──
+
+def test_paste_puts_cursor_at_end(ed):
+    from PyQt5.QtCore import QMimeData
+    w, de = ed
+    box = de.PlainPasteDocEdit()
+    box.setPlainText('앞 글 뒤 글')
+    c = box.textCursor()
+    c.setPosition(4)                                   # 「앞 글 」 다음
+    box.setTextCursor(c)
+    md = QMimeData()
+    md.setText('붙인 글\n둘째 줄 ')
+    box.insertFromMimeData(md)
+    assert box.toPlainText() == '앞 글 붙인 글\n둘째 줄 뒤 글'
+    assert box.textCursor().position() == 4 + len('붙인 글\n둘째 줄 ')
+    assert not box.textCursor().hasSelection()
+
+
+def test_paste_replaces_selection_cursor_at_end(ed):
+    from PyQt5.QtCore import QMimeData
+    w, de = ed
+    box = de.PlainPasteDocEdit()
+    box.setPlainText('ABCDEF')
+    c = box.textCursor()
+    c.setPosition(1)
+    c.setPosition(4, c.KeepAnchor)                    # BCD 선택
+    box.setTextCursor(c)
+    md = QMimeData()
+    md.setText('xy')
+    box.insertFromMimeData(md)
+    assert box.toPlainText() == 'AxyEF' and box.textCursor().position() == 3
