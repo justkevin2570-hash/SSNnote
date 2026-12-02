@@ -2610,6 +2610,7 @@ class BudgetWindow(QMainWindow):
                           self._expenses_by_item.get(item['id'], []), self._delete_expense, done,
                           on_edit=lambda ex, iid=item['id']: self._edit_expense(iid, ex),
                           actions={'spend': lambda iid=item['id']: self._open_spend(iid),
+                                   'edit': lambda iid=item['id']: self._open_edit_item(iid),
                                    'done': lambda iid=item['id']: self._toggle_complete(iid)})
         t.setCellWidget(r, 0, dcell)
         t.setSpan(r + 1, 0, 1, 3)                                  # 숨은 줄: 산출내역 ~ 잔액 칸을 하나로
@@ -3815,15 +3816,15 @@ class _DescCell(QWidget):
         name_row.addWidget(self.lbl_cost)
         name_row.addSpacing(6)
         name_row.addWidget(self.lbl_name)
-        # 이름 오른쪽: [+ 쓴 돈 추가] [✓ 완료] (완료한 항목은 [↺ 완료 취소]만)
-        # 수정 · 삭제는 우클릭 메뉴, 복사는 이름을 드래그(또는 더블클릭)한 뒤 Ctrl+C
+        # 이름 오른쪽: [✎ 수정] (완료한 항목은 [↺ 완료 취소]만)
+        # 완료 · 삭제는 우클릭 메뉴, 복사는 이름을 드래그(또는 더블클릭)한 뒤 Ctrl+C
         actions = actions or {}
         self.row_buttons = {}
         name_row.addSpacing(2)
         if done:
             specs = (('done', 'ph.arrow-counter-clockwise', C.ACCENT, C.ACCENT_SOFT, '완료 취소'),)
         else:
-            specs = (('done', 'ph.check', '#047857', '#E7F6EE', '완료'),)   # 지출 추가는 줄 끝 단추로
+            specs = (('edit', 'ph.pencil-simple', C.ACCENT, C.ACCENT_SOFT, '수정'),)   # 지출 추가는 줄 끝 단추로
         for key, icon, color, bg, tip in specs:
             if key not in actions:
                 continue

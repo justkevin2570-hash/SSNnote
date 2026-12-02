@@ -752,7 +752,7 @@ def test_amount_cursor_stays_where_you_edit(win):
     dlg.close()
 
 
-def test_row_icon_buttons_spend_and_done_only(win, monkeypatch):
+def test_row_icon_buttons_edit_and_undo_done(win, monkeypatch):
     w, db, budget, app = win
     w._apply_import(CATS, 'append')
     first = db.get_budget_items()[0]
@@ -762,16 +762,16 @@ def test_row_icon_buttons_spend_and_done_only(win, monkeypatch):
     app.processEvents()
     open_items = [i for i in db.get_budget_items() if not i['completed']]
     cell = w._row_refs[open_items[0]['id']]['desc']
-    assert list(cell.row_buttons) == ['done'] and not hasattr(cell, 'btn_copy')     # 지출 추가는 줄 끝 단추
-    assert cell.row_buttons['done'].toolTip() == '완료'
+    assert list(cell.row_buttons) == ['edit'] and not hasattr(cell, 'btn_copy')     # 지출 추가는 줄 끝 단추
+    assert cell.row_buttons['edit'].toolTip() == '수정'
     calls = []
     monkeypatch.setattr(w, '_open_spend', lambda iid: calls.append(('spend', iid)))
-    monkeypatch.setattr(w, '_toggle_complete', lambda iid: calls.append(('done', iid)))
+    monkeypatch.setattr(w, '_open_edit_item', lambda iid: calls.append(('edit', iid)))
     w.refresh()
     cell = w._row_refs[open_items[0]['id']]['desc']
     w._row_refs[open_items[0]['id']]['spend'].click()
-    cell.row_buttons['done'].click()
-    assert calls == [('spend', open_items[0]['id']), ('done', open_items[0]['id'])]
+    cell.row_buttons['edit'].click()
+    assert calls == [('spend', open_items[0]['id']), ('edit', open_items[0]['id'])]
     done_cell = w._row_refs[first['id']]['desc']
     assert list(done_cell.row_buttons) == ['done'] and done_cell.row_buttons['done'].toolTip() == '완료 취소'
 
