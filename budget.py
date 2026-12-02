@@ -2634,13 +2634,7 @@ class BudgetWindow(QMainWindow):
         pl.addWidget(bar)
         pl.addWidget(lbl)
         pl.addStretch()
-        # [＋ 지출 추가]: 늘 보이는 단추 (완료한 줄은 같은 폭의 빈 자리 → 막대가 나란히)
-        spend = _SpendButton()
-        spend.clicked.connect(lambda _, iid=item['id']: self._open_spend(iid))
-        if done:
-            spend.setEnabled(False)
-            spend.setStyleSheet('QPushButton { background: transparent; border: none; color: transparent; }')
-        pl.addWidget(spend)
+        spend = dcell.btn_spend                          # [＋ 지출 추가]는 산출내역 이름 옆 (완료한 줄은 None)
         t.setItem(r, _COL_PCT, cell('', R))
         t.setCellWidget(r, _COL_PCT, wrap)
         self._set_pct(bar, lbl, pct, done)
@@ -3816,7 +3810,7 @@ class _DescCell(QWidget):
         name_row.addWidget(self.lbl_cost)
         name_row.addSpacing(6)
         name_row.addWidget(self.lbl_name)
-        # 이름 오른쪽: [✎ 수정] (완료한 항목은 [↺ 완료 취소]만)
+        # 이름 오른쪽: [✎ 수정(마우스 올린 줄)] [＋ 지출 추가(늘)] (완료한 항목은 [↺ 완료 취소]만)
         # 완료 · 삭제는 우클릭 메뉴, 복사는 이름을 드래그(또는 더블클릭)한 뒤 Ctrl+C
         actions = actions or {}
         self.row_buttons = {}
@@ -3824,14 +3818,24 @@ class _DescCell(QWidget):
         if done:
             specs = (('done', 'ph.arrow-counter-clockwise', C.ACCENT, C.ACCENT_SOFT, '완료 취소'),)
         else:
-            specs = (('edit', 'ph.pencil-simple', C.ACCENT, C.ACCENT_SOFT, '수정'),)   # 지출 추가는 줄 끝 단추로
+            specs = (('edit', 'ph.pencil-simple', C.ACCENT, C.ACCENT_SOFT, '수정'),)
         for key, icon, color, bg, tip in specs:
             if key not in actions:
                 continue
             b = _RowIconButton(icon, color, bg, tip, icon_px=15, side=24)
             b.clicked.connect(lambda _, f=actions[key]: f())
+            keep = b.sizePolicy()
+            keep.setRetainSizeWhenHidden(True)         # 마우스를 올려 나타나도 옆 [지출 추가]가 움직이지 않게
+            b.setSizePolicy(keep)
             name_row.addWidget(b)
             self.row_buttons[key] = b
+        # [＋ 지출 추가]: 이름 바로 옆, 늘 보임 (줄 끝에 있으면 너무 멀었다). 완료한 줄에는 없음
+        self.btn_spend = None
+        if not done and 'spend' in actions:
+            self.btn_spend = _SpendButton()
+            self.btn_spend.clicked.connect(lambda _, f=actions['spend']: f())
+            name_row.addSpacing(4)
+            name_row.addWidget(self.btn_spend)
         name_row.addStretch(1)
         head.addLayout(name_row)
         head.addWidget(self.lbl_sum)
