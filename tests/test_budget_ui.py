@@ -762,8 +762,9 @@ def test_row_icon_buttons_edit_and_undo_done(win, monkeypatch):
     app.processEvents()
     open_items = [i for i in db.get_budget_items() if not i['completed']]
     cell = w._row_refs[open_items[0]['id']]['desc']
-    assert list(cell.row_buttons) == ['edit'] and not hasattr(cell, 'btn_copy')
-    assert cell.row_buttons['edit'].toolTip() == '수정' and cell.btn_spend is w._row_refs[open_items[0]['id']]['spend']
+    assert list(cell.row_buttons) == ['edit', 'spend'] and not hasattr(cell, 'btn_copy')
+    assert cell.row_buttons['edit'].toolTip() == '수정' and cell.row_buttons['spend'].toolTip() == '지출 추가'
+    assert cell.btn_spend is w._row_refs[open_items[0]['id']]['spend']
     calls = []
     monkeypatch.setattr(w, '_open_spend', lambda iid: calls.append(('spend', iid)))
     monkeypatch.setattr(w, '_open_edit_item', lambda iid: calls.append(('edit', iid)))

@@ -3810,7 +3810,7 @@ class _DescCell(QWidget):
         name_row.addWidget(self.lbl_cost)
         name_row.addSpacing(6)
         name_row.addWidget(self.lbl_name)
-        # 이름 오른쪽: [✎ 수정(마우스 올린 줄)] [＋ 지출 추가(늘)] (완료한 항목은 [↺ 완료 취소]만)
+        # 이름 오른쪽, 마우스를 올린 줄에만: [✎ 수정] [＋ 지출 추가] (완료한 항목은 [↺ 완료 취소]만)
         # 완료 · 삭제는 우클릭 메뉴, 복사는 이름을 드래그(또는 더블클릭)한 뒤 Ctrl+C
         actions = actions or {}
         self.row_buttons = {}
@@ -3818,24 +3818,16 @@ class _DescCell(QWidget):
         if done:
             specs = (('done', 'ph.arrow-counter-clockwise', C.ACCENT, C.ACCENT_SOFT, '완료 취소'),)
         else:
-            specs = (('edit', 'ph.pencil-simple', C.ACCENT, C.ACCENT_SOFT, '수정'),)
+            specs = (('edit', 'ph.pencil-simple', C.ACCENT, C.ACCENT_SOFT, '수정'),
+                     ('spend', 'ph.plus', '#2F6FDB', '#E8F0FD', '지출 추가'))
         for key, icon, color, bg, tip in specs:
             if key not in actions:
                 continue
             b = _RowIconButton(icon, color, bg, tip, icon_px=15, side=24)
             b.clicked.connect(lambda _, f=actions[key]: f())
-            keep = b.sizePolicy()
-            keep.setRetainSizeWhenHidden(True)         # 마우스를 올려 나타나도 옆 [지출 추가]가 움직이지 않게
-            b.setSizePolicy(keep)
             name_row.addWidget(b)
             self.row_buttons[key] = b
-        # [＋ 지출 추가]: 이름 바로 옆, 늘 보임 (줄 끝에 있으면 너무 멀었다). 완료한 줄에는 없음
-        self.btn_spend = None
-        if not done and 'spend' in actions:
-            self.btn_spend = _SpendButton()
-            self.btn_spend.clicked.connect(lambda _, f=actions['spend']: f())
-            name_row.addSpacing(4)
-            name_row.addWidget(self.btn_spend)
+        self.btn_spend = self.row_buttons.get('spend')   # 완료한 줄은 None
         name_row.addStretch(1)
         head.addLayout(name_row)
         head.addWidget(self.lbl_sum)

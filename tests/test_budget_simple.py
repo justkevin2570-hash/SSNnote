@@ -53,7 +53,7 @@ def test_spend_button_on_every_open_row(win, monkeypatch):
     app.processEvents()
     open_id, done_id = _item(db, '강사 수당')['id'], _item(db, '교재')['id']
     b = w._row_refs[open_id]['spend']
-    assert b.isVisible() and b.text() == '＋ 지출 추가' and b.isEnabled()        # 마우스를 안 올려도 보임
+    assert not b.isVisible() and b.toolTip() == '지출 추가'                      # + 아이콘, 마우스를 올린 줄에만
     assert w._row_refs[done_id]['spend'] is None                               # 완료한 줄에는 없음
     assert b.parent() is w._row_refs[open_id]['desc']                          # 산출내역 이름 옆
     calls = []
