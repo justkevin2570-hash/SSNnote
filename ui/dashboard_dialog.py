@@ -265,7 +265,7 @@ class _JellyTile(QFrame):
 
 
 class _Donut(QWidget):
-    """예산 도넛: 쓴 비율만큼 유자색 고리, 가운데 「66% / 썼어요」 (100% 넘으면 빨강 「넘었어요」)."""
+    """예산 도넛: 쓴 비율만큼 유자색 고리, 가운데 「66%」 (90% 이상 진한 주황 · 100% 넘으면 빨강)."""
 
     def __init__(self, pct: float, parent=None):
         super().__init__(parent)
@@ -291,12 +291,7 @@ class _Donut(QWidget):
         color = ring_color(self.pct) if self.pct >= 90 else '#D9480F'
         p.setPen(QColor(color))
         p.setFont(_font(17, QFont.ExtraBold))
-        w, mid = self.width(), self.height() / 2
-        p.drawText(QRectF(0, mid - px(30), w, px(32)), Qt.AlignHCenter | Qt.AlignBottom, f'{self.pct:.0f}%')
-        p.setPen(QColor(Y.WARM))
-        p.setFont(_font(8.5, QFont.Bold))
-        p.drawText(QRectF(0, mid + px(2), w, px(20)), Qt.AlignHCenter | Qt.AlignTop,
-                   '넘었어요' if self.pct > 100 else '썼어요')
+        p.drawText(QRectF(self.rect()), Qt.AlignCenter, f'{self.pct:.0f}%')
         p.end()
 
 
