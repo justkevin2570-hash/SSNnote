@@ -69,15 +69,31 @@ def test_rows_names_start_at_the_same_x(app):
     dlg.close()
 
 
-def test_budget_card_centered_and_level_color(app):
-    from PyQt5.QtCore import Qt
-    from ui.dashboard_dialog import _level_color
-    from ui.calendar_view import P
+def test_budget_donut_and_ring_color(app):
+    from ui.dashboard_dialog import ring_color, Y
     dlg = make(app)
-    for lb in dlg.budget_labels:
-        assert lb.alignment() & Qt.AlignHCenter
+    assert round(dlg.donut.pct) == 56 and dlg.budget_labels[0].text() == '440원'     # 남은 돈
+    assert '1,000원 중 560원 썼어요' == dlg.budget_labels[1].text()
     dlg.close()
-    assert _level_color(50) == P.PRIMARY and _level_color(80) == '#D97706' and _level_color(100) == P.DANGER
+    assert ring_color(50) == Y.RING and ring_color(92) == Y.RING_WARN and ring_color(104) == Y.RING_OVER
+    over = make(app, budget=[{'budget': 1000, 'spent': 1100}])
+    assert over.budget_labels[0].text() == '100원 넘었어요'
+    over.close()
+
+
+def test_frameless_cute_window(app):
+    from PyQt5.QtCore import Qt
+    from ui import dashboard_dialog as dd
+    dlg = make(app)
+    assert dlg.windowFlags() & Qt.FramelessWindowHint            # 제목표시줄 없음
+    assert dlg.btn_close.text() == '오늘도 화이팅!'
+    dlg.btn_close.click()
+    assert not dlg.isVisible()
+    assert dd.sky_kind(datetime(2026, 12, 3, 8)) == 'morning' and dd.sky_kind(datetime(2026, 12, 3, 13)) == 'day'
+    assert dd.sky_kind(datetime(2026, 12, 3, 18)) == 'sunset' and dd.sky_kind(datetime(2026, 12, 3, 23)) == 'night'
+    x = make(app)
+    x.btn_x.click()
+    assert not x.isVisible()
 
 
 def test_empty_day_and_no_budget(app):
@@ -100,8 +116,6 @@ def test_yuju_state_picks_face_and_line():
     assert {w['image'] for w in week} == {'analyze', 'go'} and week[0]['greeting'] == '오후도 힘내요!'   # 날마다 번갈아
     assert dd.yuju_state({}, morning)['kind'] == 'free'
     assert dd.yuju_state({'important': [1]}, morning)['kind'] == 'important'
-    assert dd.budget_yuju_text(85) == '' and dd.budget_yuju_text(92) == '거의 다 썼어요'
-    assert dd.budget_yuju_text(104) == '예산을 넘었어요'
     import os
     from ui.common import _base_path
     for imgs in dd.YUJU_IMAGES.values():
@@ -114,11 +128,8 @@ def test_yuju_in_dialog(app):
     assert dlg.yuju['kind'] == 'overdue' and dlg.yuju_label is not None
     assert not dlg.yuju_label.pixmap().isNull() and dlg.bubble.isVisible()
     assert '지난 마감' in dlg.bubble.lbl_line.text()
-    assert dlg.budget_yuju is not None and dlg.budget_yuju.isVisible()
-    card = dlg.budget_yuju.parentWidget()
-    assert card.rect().contains(dlg.budget_yuju.geometry())                 # 예산 카드 안 오른쪽 위
     dlg.close()
     empty = make(app, tasks=[], budget=[])
     assert empty.yuju['kind'] == 'free' and empty.yuju_label is None        # 위에는 말풍선만
-    assert not empty.empty_yuju.pixmap().isNull() and empty.budget_yuju is None if hasattr(empty, 'budget_yuju') else True
+    assert not empty.empty_yuju.pixmap().isNull()
     empty.close()

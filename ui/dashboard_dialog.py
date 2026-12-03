@@ -1,21 +1,22 @@
 """ui/dashboard_dialog.py — 「오늘 한눈에 보기」 창.
 
 지난 마감 / 오늘 마감 / 이번 주 개수, 급한 업무 목록, 예산 집행률을 한 장에 보여준다.
+「유자 젤리」 디자인: 제목표시줄 없는 둥근 창 · 시간대 하늘 · 말랑한 숫자 칸 · 도넛 예산.
 업무를 누르면 해당 메모 창에서 그 업무를 강조한다.
 """
 
 from datetime import date, datetime
 
-from PyQt5.QtCore import Qt, QRectF, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
+from PyQt5.QtCore import Qt, QPointF, QRectF, pyqtSignal
+from PyQt5.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import (
-    QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
+    QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
     QVBoxLayout, QWidget,
 )
 
 import dashboard
 from db import get_budget_items_in_total, get_open_tasks, get_setting, set_setting
-from .common import pr_font, px
+from .common import px
 
 SHOW_ON_START_KEY = 'dashboard_on_start'
 LAST_SHOWN_KEY = 'dashboard_last_shown'
@@ -34,47 +35,84 @@ def _font(pt, weight=QFont.Normal) -> QFont:
     return f
 
 
-def _level_color(pct: float) -> str:
-    """집행률 색 (예산 창과 같은 기준): 100% 이상 빨강 · 80% 이상 주황 · 그 밖은 기본 색."""
-    from .calendar_view import P
-    return P.DANGER if pct >= 100 else ('#D97706' if pct >= 80 else P.PRIMARY)
+# ── 색 (유자 젤리) ──
+class Y:
+    BG = '#FFFBEF'          # 창 바탕 (크림)
+    EDGE = '#F2DDB0'        # 창 테두리
+    TEXT = '#3B2F22'
+    SUB = '#7A6A55'
+    WARM = '#A0763A'        # 작은 제목 · 링크
+    LINE = '#FFF0CF'        # 흰 카드 테두리
+    LINE_HI = '#FFD58A'
+    ACCENT = '#FFB84D'      # 말풍선 테두리 · 체크 동그라미 · 화이팅 단추
+    ACCENT_DK = '#E0952A'
+    RING_BG = '#FFF1D6'
+    RING = '#FFB52E'
+    RING_WARN = '#F76707'
+    RING_OVER = '#E03131'
+
+
+# 숫자 칸 (바탕, 글자, 아이콘)
+TILES = (('지난 마감', 'overdue', '#FFE3E3', '#C92A2A', 'ph.fire-fill'),
+         ('오늘 마감', 'today', '#FFE8CC', '#D9480F', 'ph.alarm-fill'),
+         ('이번 주', 'week', '#E3F4E8', '#2B8A3E', 'ph.leaf-fill'))
+SECTIONS = (('지난 마감', 'overdue', '#E03131', 'ph.fire-fill'),
+            ('오늘', 'today', '#E8590C', 'ph.alarm-fill'),
+            ('이번 주', 'week', '#2B8A3E', 'ph.leaf-fill'),
+            ('중요 · 기한 없음', 'important', '#E8A317', 'ph.star-fill'))
+# D-day 알약 (바탕, 글자)
+BADGE = {'overdue': ('#E03131', '#FFFFFF'), 'today': ('#FF8A3D', '#FFFFFF'),
+         'soon': ('#FFE8CC', '#D9480F'), 'week': ('#FFF1D6', '#B0671A'), 'later': ('#F3EEE3', '#7A6A55')}
+
+
+def sky_kind(now: datetime = None) -> str:
+    """시간대 하늘: 아침(5~11시) · 낮(11~17시) · 노을(17~20시) · 밤."""
+    h = (now or datetime.now()).hour
+    if 5 <= h < 11:
+        return 'morning'
+    if 11 <= h < 17:
+        return 'day'
+    if 17 <= h < 20:
+        return 'sunset'
+    return 'night'
+
+
+SKY = {'morning': '#FFE7A8', 'day': '#FFEBC2', 'sunset': '#FFD2B8', 'night': '#DCD6F5'}
+
+
+def ring_color(pct: float) -> str:
+    """도넛 색: 90% 미만 유자색 · 90% 이상 진한 주황 · 100% 이상 빨강."""
+    return Y.RING_OVER if pct >= 100 else (Y.RING_WARN if pct >= 90 else Y.RING)
 
 
 def _style():
-    from .calendar_view import P
     from .common import icon_png
     return f"""
-    QDialog {{ background: {P.BG}; }}
-    QWidget {{ font-family: {_FONT_STACK}; }}
-    QLabel {{ color: {P.TEXT}; background: transparent; }}
-    QLabel#Eyebrow {{ color: {P.MUTED}; font-size: 9.5pt; font-weight: 600; }}
-    QLabel#Title {{ color: {P.TEXT}; font-size: 21pt; font-weight: 600; }}
-    QLabel#Headline {{ color: {P.TEXT2}; font-size: 10.5pt; }}
-    QLabel#Section {{ color: {P.MUTED}; font-size: 9pt; font-weight: 700; }}
-    QLabel#Count {{ color: {P.FAINT}; font-size: 9pt; font-weight: 600; }}
-    QLabel#Muted {{ color: {P.MUTED}; font-size: 9pt; }}
-    QLabel#StatLabel {{ color: {P.MUTED}; font-size: 9pt; font-weight: 500; }}
-    QFrame#Card {{ background: {P.BG}; border: 1px solid {P.LINE}; border-radius: 14px; }}
-    QFrame#Rule {{ background: {P.LINE}; border: none; }}
-    QPushButton#TaskRow {{ background: transparent; border: none; border-radius: 10px; text-align: left; padding: 0; }}
-    QPushButton#TaskRow:hover {{ background: {P.HOVER}; }}
-    QPushButton#Ghost {{
-        background: transparent; color: {P.TEXT}; border: 1px solid {P.LINE}; border-radius: 8px; padding: 6px 14px;
-        font-size: 10pt; font-weight: 600;
+    QWidget {{ font-family: {_FONT_STACK}; color: {Y.TEXT}; }}
+    QLabel {{ background: transparent; }}
+    QLabel#Eyebrow {{ color: {Y.WARM}; font-size: 9.5pt; font-weight: 600; }}
+    QLabel#Title {{ font-size: 20pt; font-weight: 800; }}
+    QLabel#Section {{ color: {Y.WARM}; font-size: 9.5pt; font-weight: 800; }}
+    QLabel#Count {{ color: #C9B48E; font-size: 9pt; font-weight: 700; }}
+    QLabel#Muted {{ color: {Y.SUB}; font-size: 9pt; }}
+    QFrame#Card {{ background: #FFFFFF; border: 2px solid {Y.LINE}; border-radius: 20px; }}
+    QPushButton#TaskRow {{ background: #FFFFFF; border: 2px solid {Y.LINE}; border-radius: 15px; text-align: left; padding: 0; }}
+    QPushButton#TaskRow:hover {{ border-color: {Y.LINE_HI}; background: #FFFDF6; }}
+    QPushButton#Cheer {{
+        background: {Y.ACCENT}; color: #5A3E00; border: none; border-bottom: 3px solid {Y.ACCENT_DK};
+        border-radius: 17px; padding: 7px 20px 6px; font-size: 10.5pt; font-weight: 800;
     }}
-    QPushButton#Ghost:hover {{ background: {P.HOVER}; }}
-    QPushButton#Primary {{
-        background: {P.PRIMARY}; color: {P.PRIMARY_TEXT}; border: none; border-radius: 8px; padding: 6px 18px;
-        font-size: 10pt; font-weight: 600;
-    }}
-    QPushButton#Primary:hover {{ background: {P.PRIMARY_HOVER}; }}
-    QPushButton#Link {{ background: transparent; border: none; color: {P.TEXT2}; padding: 2px 4px;
-        font-size: 9.5pt; font-weight: 600; }}
-    QPushButton#Link:hover {{ color: {P.TEXT}; }}
-    QCheckBox {{ color: {P.TEXT2}; spacing: 7px; font-size: 9.5pt; }}
-    QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid {P.FAINT}; border-radius: 4px; background: {P.BG}; }}
-    QCheckBox::indicator:checked {{ background: {P.PRIMARY}; border-color: {P.PRIMARY};
-        image: url({icon_png('ph.check-bold', P.PRIMARY_TEXT, 14)}); }}
+    QPushButton#Cheer:hover {{ background: #FFC266; }}
+    QPushButton#Cheer:pressed {{ border-bottom-width: 1px; padding-top: 9px; }}
+    QPushButton#Link {{ background: transparent; border: none; color: {Y.WARM}; padding: 2px 0;
+        font-size: 9.5pt; font-weight: 800; text-align: left; }}
+    QPushButton#Link:hover {{ color: #7A4A00; }}
+    QPushButton#Close {{ background: transparent; border: none; border-radius: 12px; }}
+    QPushButton#Close:hover {{ background: rgba(255,255,255,0.6); }}
+    QCheckBox {{ color: {Y.SUB}; spacing: 7px; font-size: 9.5pt; background: transparent; }}
+    QCheckBox::indicator {{ width: 15px; height: 15px; border: 2px solid {Y.ACCENT}; border-radius: 5px; background: #FFFFFF; }}
+    QCheckBox::indicator:checked {{ background: {Y.ACCENT}; border-color: {Y.ACCENT};
+        image: url({icon_png('ph.check-bold', '#FFFFFF', 14)}); }}
 """
 
 
@@ -123,15 +161,6 @@ def yuju_state(s: dict, now: datetime = None) -> dict:
             'line': lines[day % len(lines)].format(n=n)}
 
 
-def budget_yuju_text(pct: float) -> str:
-    """예산 카드 오른쪽 위 작은 유주 말 (90% 미만이면 없음)."""
-    if pct >= 100:
-        return '예산을 넘었어요'
-    if pct >= 90:
-        return '거의 다 썼어요'
-    return ''
-
-
 def yuju_pixmap(name: str, height: int, dpr: float = 1.0) -> QPixmap:
     """assets/yuju/{name}.png를 화면 배율에 맞게 (없으면 빈 그림)."""
     import os
@@ -145,32 +174,31 @@ def yuju_pixmap(name: str, height: int, dpr: float = 1.0) -> QPixmap:
 
 
 class _Bubble(QWidget):
-    """유주 말풍선: 흰 바탕 · 보라 테두리 · 왼쪽 꼬리 (tail=False면 꼬리 없음)."""
-    EDGE = '#7C3AED'
+    """유주 말풍선: 흰 바탕 · 유자색 테두리 · 아래 옅은 그림자 · 왼쪽 꼬리 (tail=False면 꼬리 없음)."""
+    EDGE = '#FFB84D'
+    SHADE = '#FFE0A6'
     TAIL = 10
 
     def __init__(self, greeting: str, line: str, tail=True, parent=None):
         super().__init__(parent)
         self.tail = tail
         lay = QVBoxLayout(self)
-        lay.setContentsMargins((self.TAIL if tail else 0) + 14, 10, 14, 11)
+        lay.setContentsMargins((self.TAIL if tail else 0) + 15, 11, 15, 15)
         lay.setSpacing(2)
         self.lbl_hi = QLabel(greeting)
-        self.lbl_hi.setStyleSheet('color: #6D28D9; font-size: 9.5pt; font-weight: 700;')
-        self.lbl_line = QLabel(line)
+        self.lbl_hi.setStyleSheet('color: #C2410C; font-size: 9.5pt; font-weight: 800;')
+        self.lbl_line = QLabel(line.replace('<b>', '<b style="color:#E8590C">'))
         self.lbl_line.setTextFormat(Qt.RichText)
         self.lbl_line.setWordWrap(True)
         self.lbl_line.setStyleSheet('font-size: 10.5pt;')
         lay.addWidget(self.lbl_hi)
         lay.addWidget(self.lbl_line)
 
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        left = self.TAIL if self.tail else 1
-        r = QRectF(self.rect()).adjusted(left, 1, -1, -1)
+    def _path(self, dy=0.0):
+        left = self.TAIL if self.tail else 1.5
+        r = QRectF(self.rect()).adjusted(left, 1.5, -1.5, -5.5).translated(0, dy)
         path = QPainterPath()
-        path.addRoundedRect(r, 14, 14)
+        path.addRoundedRect(r, 18, 18)
         if self.tail:                                    # 꼬리: 유주 쪽(왼쪽 아래)
             t = QPainterPath()
             y = r.bottom() - 18
@@ -179,9 +207,17 @@ class _Bubble(QWidget):
             t.lineTo(r.left() + 1, y + 6)
             t.closeSubpath()
             path = path.united(t)
-        p.setPen(QPen(QColor(self.EDGE), 2))
+        return path
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(self.SHADE))                  # 아래로 살짝 비치는 그림자 (말랑)
+        p.drawPath(self._path(4))
+        p.setPen(QPen(QColor(self.EDGE), 2.5))
         p.setBrush(QColor('#FFFFFF'))
-        p.drawPath(path)
+        p.drawPath(self._path())
         p.end()
 
 
@@ -191,145 +227,230 @@ def should_show_on_start(today: date = None) -> bool:
     return get_setting(SHOW_ON_START_KEY, '1') != '0' and get_setting(LAST_SHOWN_KEY, '') != today.isoformat()
 
 
-class _Meter(QWidget):
-    """집행률 막대: 옅은 바탕 위 막대 (80% 이상 주황, 100% 이상 빨강)."""
+class _JellyTile(QFrame):
+    """말랑한 숫자 칸: 파스텔 바탕 + 아래쪽 진한 띠(젤리 두께), 아이콘 · 큰 숫자 · 이름이 가운데."""
 
-    def __init__(self, pct: float, parent=None):
+    def __init__(self, label, value, bg, fg, icon, parent=None):
         super().__init__(parent)
-        self._pct = max(0.0, pct)
-        self.setFixedHeight(8)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setAccessibleName(f'예산 집행률 {pct:.1f}%')
+        import qtawesome as qta
+        self._bg = QColor(bg)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(6, 10, 6, 12)
+        lay.setSpacing(0)
+        ic = QLabel()
+        ic.setPixmap(qta.icon(icon, color=fg).pixmap(px(20), px(20)))
+        ic.setAlignment(Qt.AlignCenter)
+        val = QLabel(f'{value:,}')
+        val.setFont(_font(23, QFont.ExtraBold))
+        val.setAlignment(Qt.AlignCenter)
+        val.setStyleSheet(f'color: {fg};')
+        lbl = QLabel(label)
+        lbl.setAlignment(Qt.AlignCenter)
+        lbl.setStyleSheet(f'color: {fg}; font-size: 9pt; font-weight: 700;')
+        for w in (ic, val, lbl):
+            lay.addWidget(w)
+        self.icon_label, self.value_label, self.name_label = ic, val, lbl
+        self.setAccessibleName(f'{label} {value}건')
 
     def paintEvent(self, _):
-        from .calendar_view import P
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         r = QRectF(self.rect())
-        p.setBrush(QColor(P.CHIP))
-        p.drawRoundedRect(r, 4, 4)
-        w = r.width() * min(self._pct, 100.0) / 100.0
-        if w > 0:
-            p.setBrush(QColor(_level_color(self._pct)))
-            p.drawRoundedRect(QRectF(r.x(), r.y(), max(w, 8.0), r.height()), 4, 4)
+        p.setBrush(self._bg.darker(108))
+        p.drawRoundedRect(r, 18, 18)
+        p.setBrush(self._bg)
+        p.drawRoundedRect(r.adjusted(0, 0, 0, -4), 18, 18)
         p.end()
 
 
-def _tile(label: str, value: int, color: str, tinted: bool) -> QFrame:
-    """숫자 칸: 큰 숫자와 이름이 칸의 가로 가운데에 온다.
-    tinted(지난 마감·오늘 마감이 1건 이상)면 그 색의 연한 바탕을 깔아 눈에 띄게 한다."""
-    from .calendar_view import P
-    from .theme import rgba
-    w = QFrame()
-    w.setObjectName('Tile')
-    if tinted:
-        bg, border = rgba(color, 0.10), rgba(color, 0.24)
-    else:
-        bg, border = P.BG, P.LINE
-    w.setStyleSheet(f'QFrame#Tile {{ background: {bg}; border: 1px solid {border}; border-radius: 14px; }}')
-    lay = QVBoxLayout(w)
-    lay.setContentsMargins(6, 14, 6, 12)
-    lay.setSpacing(1)
-    val = QLabel(f'{value:,}')
-    val.setFont(_font(24, QFont.DemiBold))
-    val.setAlignment(Qt.AlignCenter)
-    val.setStyleSheet(f'color: {color};')
-    lbl = QLabel(label)
-    lbl.setObjectName('StatLabel')
-    lbl.setAlignment(Qt.AlignCenter)
-    lay.addWidget(val)
-    lay.addWidget(lbl)
-    w.value_label, w.name_label = val, lbl
-    w.setAccessibleName(f'{label} {value}건')
-    return w
+class _Donut(QWidget):
+    """예산 도넛: 쓴 비율만큼 유자색 고리, 가운데 「66% / 썼어요」 (100% 넘으면 빨강 「넘었어요」)."""
+
+    def __init__(self, pct: float, parent=None):
+        super().__init__(parent)
+        self.pct = max(0.0, pct)
+        self.setFixedSize(px(108), px(108))
+        self.setAccessibleName(f'예산 집행률 {pct:.1f}%')
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        thick = px(15)
+        r = QRectF(self.rect()).adjusted(thick / 2 + 1, thick / 2 + 1, -thick / 2 - 1, -thick / 2 - 1)
+        pen = QPen(QColor(Y.RING_BG), thick)
+        pen.setCapStyle(Qt.FlatCap)
+        p.setPen(pen)
+        p.drawEllipse(r)
+        span = min(self.pct, 100.0) / 100.0 * 360
+        if span > 0:
+            pen = QPen(QColor(ring_color(self.pct)), thick)
+            pen.setCapStyle(Qt.RoundCap if span < 360 else Qt.FlatCap)
+            p.setPen(pen)
+            p.drawArc(r, 90 * 16, -int(span * 16))         # 12시 방향에서 시계 방향
+        color = ring_color(self.pct) if self.pct >= 90 else '#D9480F'
+        p.setPen(QColor(color))
+        p.setFont(_font(17, QFont.ExtraBold))
+        w, mid = self.width(), self.height() / 2
+        p.drawText(QRectF(0, mid - px(30), w, px(32)), Qt.AlignHCenter | Qt.AlignBottom, f'{self.pct:.0f}%')
+        p.setPen(QColor(Y.WARM))
+        p.setFont(_font(8.5, QFont.Bold))
+        p.drawText(QRectF(0, mid + px(2), w, px(20)), Qt.AlignHCenter | Qt.AlignTop,
+                   '넘었어요' if self.pct > 100 else '썼어요')
+        p.end()
+
+
+def _check_circle() -> QLabel:
+    """할 일 앞 빈 동그라미 (장식)."""
+    c = QLabel()
+    d = px(20)
+    c.setFixedSize(d, d)
+    c.setStyleSheet(f'border: 2px solid {Y.ACCENT}; border-radius: {d // 2}px; background: #FFFFFF;')
+    c.setAttribute(Qt.WA_TransparentForMouseEvents)
+    return c
 
 
 class DashboardDialog(QDialog):
     jump_requested = pyqtSignal(dict)   # 업무 클릭 → 해당 메모 창에서 강조
     open_budget = pyqtSignal()
+    RADIUS = 26
 
-    def __init__(self, parent=None, summary: dict = None):
-        super().__init__(parent, Qt.Window | Qt.WindowStaysOnTopHint)
+    def __init__(self, parent=None, summary: dict = None, now: datetime = None):
+        super().__init__(parent, Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)   # 둥근 모서리 바깥은 비침 (제목표시줄 없음)
         self.setWindowTitle('오늘 한눈에 보기')
         self.setStyleSheet(_style())
         self.setFont(_font(10))
-        self.setFixedWidth(px(480))
+        self.setFixedWidth(px(470))
+        self.sky = sky_kind(now)
         self.tiles = []
         self.rows = []
+        self._drag = None
         s = summary if summary is not None else dashboard.build_summary(get_open_tasks(), get_budget_items_in_total())
-        self._build(s)
+        self._build(s, now)
         set_setting(LAST_SHOWN_KEY, date.today().isoformat())
         self.resize(self.width(), self.sizeHint().height())
 
-    def _build(self, s: dict):
-        from .calendar_view import P
-        root = QVBoxLayout(self)
-        root.setContentsMargins(26, 24, 26, 18)
-        root.setSpacing(18)
+    # ── 그리기: 둥근 크림 바탕 + 위쪽 시간대 하늘 + 해/달 ──
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        path = QPainterPath()
+        path.addRoundedRect(r, self.RADIUS, self.RADIUS)
+        grad = QLinearGradient(0, 0, 0, px(210))
+        grad.setColorAt(0, QColor(SKY[self.sky]))
+        grad.setColorAt(1, QColor(Y.BG))
+        p.fillPath(path, QColor(Y.BG))
+        p.fillPath(path, grad)
+        p.save()
+        p.setClipPath(path)
+        p.setPen(Qt.NoPen)
+        cx, cy, rad = r.right() - px(92), r.top() + px(48), px(26)
+        if self.sky == 'night':                          # 달 + 별
+            p.setBrush(QColor('#FFF6D5'))
+            p.drawEllipse(QPointF(cx, cy), rad, rad)
+            p.setBrush(QColor(SKY['night']))
+            p.drawEllipse(QPointF(cx + rad * 0.55, cy - rad * 0.35), rad * 0.85, rad * 0.85)
+            p.setBrush(QColor('#FFFFFF'))
+            for dx, dy, sz in ((-70, -14, 3), (-40, 22, 2), (34, -26, 2.5), (-110, 10, 2)):
+                p.drawEllipse(QPointF(cx + px(dx), cy + px(dy)), px(sz), px(sz))
+        else:
+            sun = {'morning': '#FFC94A', 'day': '#FFD24D', 'sunset': '#FF9A5A'}[self.sky]
+            if self.sky == 'sunset':
+                cy += px(14)
+            glow = QColor(sun)
+            glow.setAlpha(64)
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(cx, cy), rad + px(9), rad + px(9))
+            p.setBrush(QColor(sun))
+            p.drawEllipse(QPointF(cx, cy), rad, rad)
+        p.restore()
+        p.setPen(QPen(QColor(Y.EDGE), 1.2))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+        p.end()
 
-        # ── 머리말: 오늘 날짜 + 한 줄 요약 ──
+    # ── 제목표시줄이 없으니 빈 곳을 끌어서 옮긴다 ──
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._drag = e.globalPos() - self.frameGeometry().topLeft()
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._drag is not None and e.buttons() & Qt.LeftButton:
+            self.move(e.globalPos() - self._drag)
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+        super().mouseReleaseEvent(e)
+
+    def _build(self, s: dict, now: datetime = None):
+        import qtawesome as qta
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 20)
+        root.setSpacing(14)
+
+        # ── 머리말: 오늘 날짜 (오른쪽 위 ✕) ──
+        top = QHBoxLayout()
         head = QVBoxLayout()
-        head.setSpacing(3)
+        head.setSpacing(1)
         eyebrow = QLabel('오늘 한눈에 보기')
         eyebrow.setObjectName('Eyebrow')
         import re
         title = QLabel(re.sub(r'\s*\((.)\)$', r' \1요일', s['date_label']))     # '11월 7일 (토)' → '11월 7일 토요일'
         title.setObjectName('Title')
-        hl = QLabel(s['headline'])
-        hl.setObjectName('Headline')
-        hl.setWordWrap(True)
         head.addWidget(eyebrow)
         head.addWidget(title)
-        hl.hide()                                         # 한 줄 요약은 유주 말풍선이 대신
-        head.addWidget(hl)
-        root.addLayout(head)
+        top.addLayout(head, 1)
+        self.btn_x = QPushButton()
+        self.btn_x.setObjectName('Close')
+        self.btn_x.setIcon(qta.icon('ph.x-bold', color=Y.WARM))
+        self.btn_x.setFixedSize(px(26), px(26))
+        self.btn_x.setCursor(Qt.PointingHandCursor)
+        self.btn_x.setToolTip('닫기 (Esc)')
+        self.btn_x.clicked.connect(self.close)
+        top.addWidget(self.btn_x, 0, Qt.AlignTop)
+        root.addLayout(top)
 
         # ── 유주 + 말풍선 (급한 업무가 없으면 큰 유주는 아래에, 여기는 말풍선만) ──
-        st = self.yuju = yuju_state(s)
+        st = self.yuju = yuju_state(s, now)
         dpr = self.devicePixelRatioF() or 1.0
         yrow = QHBoxLayout()
         yrow.setSpacing(4)
         self.yuju_label = None
         if st['kind'] != 'free':
             self.yuju_label = QLabel()
-            self.yuju_label.setPixmap(yuju_pixmap(st['image'], px(96), dpr))
+            self.yuju_label.setPixmap(yuju_pixmap(st['image'], px(104), dpr))
             self.yuju_label.setAlignment(Qt.AlignBottom | Qt.AlignHCenter)
             yrow.addWidget(self.yuju_label, 0, Qt.AlignBottom)
         self.bubble = _Bubble(st['greeting'], st['line'], tail=st['kind'] != 'free')
         yrow.addWidget(self.bubble, 1, Qt.AlignVCenter)
         root.addLayout(yrow)
 
-        # ── 숫자 세 칸 (둥근 타일, 글자는 각 칸의 가운데) ──
+        # ── 말랑한 숫자 세 칸 ──
         stats = QHBoxLayout()
         stats.setSpacing(10)
-        items = [('지난 마감', len(s['overdue']), P.DANGER, True),
-                 ('오늘 마감', len(s['today']), '#E8590C', True),
-                 ('이번 주', len(s['week']), P.TEXT, False)]
-        for label, value, color, can_tint in items:
-            on = can_tint and value > 0
-            tile = _tile(label, value, color if (on or not can_tint) else P.FAINT, tinted=on)
+        for label, key, bg, fg, icon in TILES:
+            tile = _JellyTile(label, len(s[key]), bg, fg, icon)
             self.tiles.append(tile)
             stats.addWidget(tile, 1)
         root.addLayout(stats)
 
         # ── 업무 목록 ──
-        sections = [('지난 마감', s['overdue']), ('오늘', s['today']),
-                    ('이번 주', s['week']), ('중요 · 기한 없음', s['important'])]
-        shown = [(n, items) for n, items in sections if items]
-        dots = {'지난 마감': P.DANGER, '오늘': '#E8590C', '이번 주': P.SAT, '중요 · 기한 없음': P.DOT_PRIORITY}
+        shown = [(name, s[key], color, icon) for name, key, color, icon in SECTIONS if s.get(key)]
         if shown:
             lst = QVBoxLayout()
-            lst.setSpacing(2)
-            for i, (name, items) in enumerate(shown):
+            lst.setSpacing(6)
+            for i, (name, items, color, icon) in enumerate(shown):
                 if i:
-                    lst.addSpacing(12)
+                    lst.addSpacing(6)
                 hdr = QHBoxLayout()
-                hdr.setSpacing(7)
-                dot = QLabel()
-                dot.setFixedSize(8, 8)
-                dot.setStyleSheet(f'background: {dots[name]}; border-radius: 4px;')
-                hdr.addWidget(dot)
+                hdr.setSpacing(5)
+                ic = QLabel()
+                ic.setPixmap(qta.icon(icon, color=color).pixmap(px(15), px(15)))
+                hdr.addWidget(ic)
                 sec = QLabel(name)
                 sec.setObjectName('Section')
                 cnt = QLabel(str(len(items)))
@@ -338,7 +459,6 @@ class DashboardDialog(QDialog):
                 hdr.addWidget(cnt)
                 hdr.addStretch()
                 lst.addLayout(hdr)
-                lst.addSpacing(2)
                 for t in items[:_MAX_ROWS]:
                     lst.addWidget(self._task_row(t, overdue=(name == '지난 마감')))
                 if len(items) > _MAX_ROWS:
@@ -350,93 +470,66 @@ class DashboardDialog(QDialog):
         else:
             root.addWidget(self._empty_state())
 
-        # ── 예산 (카드 안은 모두 가운데 정렬) ──
+        # ── 예산: 도넛 + 남은 돈 ──
         b = s.get('budget')
         if b:
             card = QFrame()
             card.setObjectName('Card')
-            lay = QVBoxLayout(card)
-            lay.setContentsMargins(20, 16, 20, 14)
-            lay.setSpacing(6)
-            center = Qt.AlignHCenter
-            lbl = QLabel('예산 집행률')
-            lbl.setObjectName('Section')
-            lay.addWidget(lbl, 0, center)
-            self.budget_yuju = None
-            tip = budget_yuju_text(b['pct'])
-            if tip:                                       # 90% 이상: 오른쪽 위에 작은 유주 「거의 다 썼어요」
-                chip = QFrame(card)
-                chip.setObjectName('YujuChip')
-                over = b['pct'] >= 100
-                chip.setStyleSheet(f"QFrame#YujuChip {{ background: {'#FEF2F2' if over else '#FFF7ED'}; border-radius: 13px; }}")
-                cl = QHBoxLayout(chip)
-                cl.setContentsMargins(3, 2, 10, 2)
-                cl.setSpacing(4)
-                face = QLabel()
-                face.setPixmap(yuju_pixmap('wow', px(24), self.devicePixelRatioF() or 1.0))
-                txt = QLabel(tip)
-                txt.setStyleSheet(f"color: {P.DANGER if over else '#B45309'}; font-size: 9pt; font-weight: 700;")
-                cl.addWidget(face)
-                cl.addWidget(txt)
-                chip.adjustSize()
-                self.budget_yuju = chip
-                card.installEventFilter(self)
-            val = QLabel(f"{b['pct']:.1f}%")
-            val.setFont(_font(26, QFont.DemiBold))
-            val.setAlignment(Qt.AlignCenter)
-            val.setStyleSheet(f"color: {_level_color(b['pct']) if b['pct'] >= 80 else P.TEXT};")
-            lay.addWidget(val)
-            lay.addSpacing(2)
-            lay.addWidget(_Meter(b['pct']))
-            lay.addSpacing(2)
-            detail = QLabel(f"집행 {dashboard.format_won(b['spent'])} / 편성 {dashboard.format_won(b['allocated'])}")
+            row = QHBoxLayout(card)
+            row.setContentsMargins(18, 14, 18, 14)
+            row.setSpacing(18)
+            self.donut = _Donut(b['pct'])
+            row.addWidget(self.donut)
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            k = QHBoxLayout()
+            k.setSpacing(5)
+            kic = QLabel()
+            kic.setPixmap(qta.icon('ph.wallet-fill', color=Y.WARM).pixmap(px(15), px(15)))
+            klb = QLabel('예산 남은 돈')
+            klb.setObjectName('Section')
+            k.addWidget(kic)
+            k.addWidget(klb)
+            k.addStretch()
+            col.addLayout(k)
+            over = b['remaining'] < 0
+            val = QLabel(f"{dashboard.format_won(-b['remaining'])} 넘었어요" if over else dashboard.format_won(b['remaining']))
+            val.setFont(_font(19, QFont.ExtraBold))
+            val.setStyleSheet(f"color: {Y.RING_OVER if over else Y.TEXT};")
+            col.addWidget(val)
+            detail = QLabel(f"{dashboard.format_won(b['allocated'])} 중 {dashboard.format_won(b['spent'])} 썼어요")
             detail.setObjectName('Muted')
-            detail.setAlignment(Qt.AlignCenter)
-            lay.addWidget(detail)
-            rem = QLabel(f"잔액 {dashboard.format_won(b['remaining'])}")
-            rem.setAlignment(Qt.AlignCenter)
-            rem.setStyleSheet(f"color: {P.DANGER if b['remaining'] < 0 else P.TEXT2}; font-weight: 600;")
-            lay.addWidget(rem)
+            col.addWidget(detail)
+            col.addSpacing(4)
             btn_budget = QPushButton('예산 창 열기 ›')
             btn_budget.setObjectName('Link')
             btn_budget.setCursor(Qt.PointingHandCursor)
             btn_budget.clicked.connect(self.open_budget.emit)
-            lay.addWidget(btn_budget, 0, center)
-            self.budget_labels = (val, detail, rem)
+            col.addWidget(btn_budget, 0, Qt.AlignLeft)
+            row.addLayout(col, 1)
+            self.budget_labels = (val, detail)
             root.addWidget(card)
 
-        # ── 아래 ──
-        rule = QFrame()
-        rule.setObjectName('Rule')
-        rule.setFixedHeight(1)
-        root.addWidget(rule)
+        # ── 아래: 하루 한 번 보기 · 오늘도 화이팅! (닫기) ──
         foot = QHBoxLayout()
         self.chk_start = QCheckBox('하루 한 번, 앱을 켤 때 보기')
         self.chk_start.setChecked(get_setting(SHOW_ON_START_KEY, '1') != '0')
         self.chk_start.toggled.connect(lambda on: set_setting(SHOW_ON_START_KEY, '1' if on else '0'))
         foot.addWidget(self.chk_start)
         foot.addStretch()
-        btn_close = QPushButton('닫기')
-        btn_close.setObjectName('Primary')
-        btn_close.setCursor(Qt.PointingHandCursor)
-        btn_close.setDefault(True)
-        btn_close.clicked.connect(self.close)
-        foot.addWidget(btn_close)
+        self.btn_close = QPushButton('오늘도 화이팅!')
+        self.btn_close.setObjectName('Cheer')
+        self.btn_close.setCursor(Qt.PointingHandCursor)
+        self.btn_close.setDefault(True)
+        self.btn_close.setToolTip('닫기')
+        self.btn_close.clicked.connect(self.close)
+        foot.addWidget(self.btn_close)
         root.addLayout(foot)
 
-    def eventFilter(self, obj, e):
-        from PyQt5.QtCore import QEvent
-        chip = getattr(self, 'budget_yuju', None)
-        if chip is not None and obj is chip.parentWidget() and e.type() in (QEvent.Resize, QEvent.Show):
-            chip.move(obj.width() - chip.width() - 12, 10)
-            chip.raise_()
-        return super().eventFilter(obj, e)
-
     def _empty_state(self) -> QWidget:
-        from .calendar_view import P
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 8, 0, 14)
+        lay.setContentsMargins(0, 4, 0, 8)
         lay.setSpacing(6)
         ic = QLabel()                                     # 큰 유주 (찰칵! / 반가워!)
         st = getattr(self, 'yuju', None) or {'image': 'snap'}
@@ -444,7 +537,7 @@ class DashboardDialog(QDialog):
         ic.setAlignment(Qt.AlignCenter)
         self.empty_yuju = ic
         t = QLabel('급한 업무가 없어요')
-        t.setFont(_font(11, QFont.DemiBold))
+        t.setFont(_font(11, QFont.Bold))
         t.setAlignment(Qt.AlignCenter)
         sub = QLabel('메모 창에서 업무에 마감일을 넣으면 여기에 모여요.')
         sub.setObjectName('Muted')
@@ -454,57 +547,48 @@ class DashboardDialog(QDialog):
         return w
 
     def _task_row(self, t: dict, overdue=False) -> QPushButton:
-        """업무 한 줄: D-day 표시(메모 창과 같은 색) · 이름 · 시각. 누르면 메모 창에서 그 업무를 보여준다."""
-        from .calendar_view import P
-        from .widgets import DdayLabel
+        """업무 한 줄 (흰 둥근 칸): ○ · ★ · 이름 · 오른쪽 D-day 알약(시각 함께). 누르면 메모 창에서 그 업무를 보여준다."""
         import qtawesome as qta
         btn = QPushButton()
         btn.setObjectName('TaskRow')
         btn.setCursor(Qt.PointingHandCursor)
         lay = QHBoxLayout(btn)
-        lay.setContentsMargins(8, 6, 12, 6)
+        lay.setContentsMargins(12, 7, 10, 7)
         lay.setSpacing(8)
-        dday = t.get('dday') or ''
-        if overdue:
-            tone = 'overdue'
-        elif dday in ('D-day', '오늘') or '시간' in dday:
-            tone = 'today'
-        elif dday.startswith('D-') and dday[2:].isdigit():
-            n = int(dday[2:])
-            tone = 'soon' if n <= 3 else ('week' if n <= 7 else 'later')
-        else:
-            tone = 'later'
-        slot = QWidget()                       # D-day 자리: 기한이 없어도 같은 폭을 비워 둬 이름 줄이 맞는다
-        slot.setFixedWidth(px(60))
-        slot.setAttribute(Qt.WA_TransparentForMouseEvents)
-        sl = QHBoxLayout(slot)
-        sl.setContentsMargins(0, 0, 0, 0)
-        if dday:
-            dd = DdayLabel(dday, dday, tone=tone, align_left=True)
-            dd.setFont(pr_font(9))
-            dd.setFixedWidth(px(60))
-            dd.setAttribute(Qt.WA_TransparentForMouseEvents)
-            sl.addWidget(dd)
-        lay.addWidget(slot)
-        star = QLabel()                        # ★ 자리도 고정 (중요하지 않은 줄도 같은 폭)
-        star.setFixedWidth(16)
+        lay.addWidget(_check_circle())
+        star = QLabel()                        # ★ 자리는 고정 (중요하지 않은 줄도 같은 폭 → 이름 줄이 맞음)
+        star.setFixedWidth(px(14))
         star.setAttribute(Qt.WA_TransparentForMouseEvents)
         if t.get('priority'):
-            star.setPixmap(qta.icon('ph.star-fill', color=P.DOT_PRIORITY).pixmap(13, 13))
+            star.setPixmap(qta.icon('ph.star-fill', color='#E8A317').pixmap(px(13), px(13)))
         lay.addWidget(star)
         name = QLabel(t.get('name') or '')
-        name.setStyleSheet(f'color: {P.TEXT}; font-size: 10.5pt;')
+        name.setStyleSheet('font-size: 10.5pt;')
         name.setTextInteractionFlags(Qt.NoTextInteraction)
         name.setAttribute(Qt.WA_TransparentForMouseEvents)
         lay.addWidget(name, 1)
-        if t.get('time'):
-            tm = QLabel(t['time'])
-            tm.setObjectName('Muted')
-            tm.setAttribute(Qt.WA_TransparentForMouseEvents)
-            lay.addWidget(tm)
+        dday = t.get('dday') or ''
+        text = ' '.join(x for x in (dday, t.get('time') or '') if x)
+        if text:
+            if overdue:
+                tone = 'overdue'
+            elif dday in ('D-day', '오늘') or '시간' in dday:
+                tone = 'today'
+            elif dday.startswith('D-') and dday[2:].isdigit():
+                n = int(dday[2:])
+                tone = 'soon' if n <= 3 else ('week' if n <= 7 else 'later')
+            else:
+                tone = 'later'
+            bg, fg = BADGE[tone]
+            badge = QLabel(text)
+            badge.setStyleSheet(f'background: {bg}; color: {fg}; border-radius: 10px; padding: 2px 9px;'
+                                ' font-size: 8.5pt; font-weight: 800;')
+            badge.setAttribute(Qt.WA_TransparentForMouseEvents)
+            lay.addWidget(badge)
+            btn.badge = badge
         btn.name_label = name
         self.rows.append(btn)
-        btn.setMinimumHeight(38)
+        btn.setMinimumHeight(px(40))
         btn.setToolTip('눌러서 메모 창에서 보기')
         btn.setAccessibleName(f"{dday} {t.get('name', '')}")
         btn.clicked.connect(lambda: self.jump_requested.emit(t))
