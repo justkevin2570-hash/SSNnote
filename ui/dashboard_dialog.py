@@ -52,10 +52,10 @@ class Y:
     RING_OVER = '#E03131'
 
 
-# 숫자 칸 (바탕, 글자, 아이콘)
-TILES = (('지난 마감', 'overdue', '#FFE3E3', '#C92A2A', 'ph.fire-fill'),
-         ('오늘 마감', 'today', '#FFE8CC', '#D9480F', 'ph.alarm-fill'),
-         ('이번 주', 'week', '#E3F4E8', '#2B8A3E', 'ph.leaf-fill'))
+# 숫자 칸 (바탕, 글자)
+TILES = (('지난 마감', 'overdue', '#FFE3E3', '#C92A2A'),
+         ('오늘 마감', 'today', '#FFE8CC', '#D9480F'),
+         ('이번 주', 'week', '#E3F4E8', '#2B8A3E'))
 SECTIONS = (('지난 마감', 'overdue', '#E03131', 'ph.fire-fill'),
             ('오늘', 'today', '#E8590C', 'ph.alarm-fill'),
             ('이번 주', 'week', '#2B8A3E', 'ph.leaf-fill'),
@@ -228,18 +228,14 @@ def should_show_on_start(today: date = None) -> bool:
 
 
 class _JellyTile(QFrame):
-    """말랑한 숫자 칸: 파스텔 바탕 + 아래쪽 진한 띠(젤리 두께), 아이콘 · 큰 숫자 · 이름이 가운데."""
+    """말랑한 숫자 칸: 파스텔 바탕 + 아래쪽 진한 띠(젤리 두께), 큰 숫자 · 이름이 가운데."""
 
-    def __init__(self, label, value, bg, fg, icon, parent=None):
+    def __init__(self, label, value, bg, fg, parent=None):
         super().__init__(parent)
-        import qtawesome as qta
         self._bg = QColor(bg)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 10, 6, 12)
+        lay.setContentsMargins(6, 12, 6, 14)
         lay.setSpacing(0)
-        ic = QLabel()
-        ic.setPixmap(qta.icon(icon, color=fg).pixmap(px(20), px(20)))
-        ic.setAlignment(Qt.AlignCenter)
         val = QLabel(f'{value:,}')
         val.setFont(_font(23, QFont.ExtraBold))
         val.setAlignment(Qt.AlignCenter)
@@ -247,9 +243,9 @@ class _JellyTile(QFrame):
         lbl = QLabel(label)
         lbl.setAlignment(Qt.AlignCenter)
         lbl.setStyleSheet(f'color: {fg}; font-size: 9pt; font-weight: 700;')
-        for w in (ic, val, lbl):
+        for w in (val, lbl):
             lay.addWidget(w)
-        self.icon_label, self.value_label, self.name_label = ic, val, lbl
+        self.value_label, self.name_label = val, lbl
         self.setAccessibleName(f'{label} {value}건')
 
     def paintEvent(self, _):
@@ -427,8 +423,8 @@ class DashboardDialog(QDialog):
         # ── 말랑한 숫자 세 칸 ──
         stats = QHBoxLayout()
         stats.setSpacing(10)
-        for label, key, bg, fg, icon in TILES:
-            tile = _JellyTile(label, len(s[key]), bg, fg, icon)
+        for label, key, bg, fg in TILES:
+            tile = _JellyTile(label, len(s[key]), bg, fg)
             self.tiles.append(tile)
             stats.addWidget(tile, 1)
         root.addLayout(stats)
