@@ -101,7 +101,7 @@ def test_shortcuts(ed, monkeypatch):
     w.editor.setFocus()
     app.processEvents()
     keys = {sc.key().toString(): sc for sc in w._shortcuts}
-    assert set(keys) == {'Ctrl+1', 'Ctrl+2', 'Ctrl+3', 'Ctrl+N', 'Ctrl+O', 'Ctrl+R', 'Ctrl+L', 'Ctrl+S'}
+    assert set(keys) == {'Ctrl+1', 'Ctrl+2', 'Ctrl+3', 'Ctrl+N', 'Ctrl+O', 'Ctrl+R', 'Ctrl+L', 'Ctrl+S', 'Ctrl+E'}
     for key, want in (('Ctrl+1', '제목'), ('Ctrl+2', '교무부-7'), ('Ctrl+3', '본문 글')):
         keys[key].activated.emit()
         assert app.clipboard().text() == want

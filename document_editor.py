@@ -1474,6 +1474,11 @@ class DocumentEditorWindow(QMainWindow):
         self.btn_copy.setToolTip('본문 복사 (Ctrl+3)')
         self.btn_copy.setCursor(Qt.PointingHandCursor)
         self.btn_copy.clicked.connect(self._copy_body)
+        self.btn_check = QPushButton("서식 검사")       # 공문 서식 검사 — 고칠 곳 수를 함께 보임
+        self.btn_check.setObjectName('StartChip')
+        self.btn_check.setToolTip('서식 검사 (Ctrl+E) — 날짜 · 시간 · 항목 기호 · 붙임 · 끝. 등을 살펴요')
+        self.btn_check.setCursor(Qt.PointingHandCursor)
+        self.btn_check.clicked.connect(self._toggle_format_check)
         self.btn_save_exit = QPushButton("저장 후 나가기")
         self.btn_save_exit.setObjectName("SaveButton")
         self.btn_save_exit.setMinimumHeight(_input_h)
@@ -1499,6 +1504,12 @@ class DocumentEditorWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self._lbl_esc)
         self.editor.textChanged.connect(self._update_count)
         self._update_count()
+        self._format_issues = []
+        self._format_timer = QTimer(self)               # 쓰는 동안 잠깐 멈추면 서식 검사 수를 새로
+        self._format_timer.setSingleShot(True)
+        self._format_timer.setInterval(400)
+        self._format_timer.timeout.connect(self._refresh_format_check)
+        self.editor.textChanged.connect(self._schedule_format_check)
         self.statusBar().showMessage("준비 완료")
         self._apply_ai_mode()
         ai_connect.on_change(self._on_ai_changed)   # 예산 창 등 다른 곳에서 바꿔도 맞춤
@@ -1507,6 +1518,7 @@ class DocumentEditorWindow(QMainWindow):
         self._apply_editor_line_height()
         self._build_start_page()
         for b, key in ((self.btn_past, 'Ctrl+O'), (self.btn_start_go, 'Enter'), (self.btn_copy, 'Ctrl+3'),
+                       (self.btn_check, 'Ctrl+E'),
                        (self.btn_new, 'Ctrl+N'), (self.btn_save_exit, 'Ctrl+S'),
                        (self.btn_copy_title, 'Ctrl+1'), (self.btn_copy_ref, 'Ctrl+2')):
             _attach_kbd(b, key)
@@ -1559,6 +1571,7 @@ class DocumentEditorWindow(QMainWindow):
         for w in (sep, self.btn_past):
             bar.addWidget(w)
         bar.addStretch(1)
+        bar.addWidget(self.btn_check)                 # 서식 검사 — 펼친 뒤에만 보임
         bar.addWidget(self.btn_copy)                  # 본문 복사 — 펼친 뒤에만 보임
         bar.addWidget(self.btn_start_go)
         v.addLayout(bar)
@@ -1618,7 +1631,18 @@ class DocumentEditorWindow(QMainWindow):
         self.panel.hide()
         for w in (self.editor, self.ai_answer, self.ai_confirm, self.ai_frame):
             w.setParent(None)
-        v.addWidget(self.editor, 1)
+        from ui.format_check import FormatCheckPanel
+        self.check_panel = FormatCheckPanel()
+        self.check_panel.jump.connect(self._format_jump)
+        self.check_panel.fix.connect(lambda iss: self._format_fix([iss]))
+        self.check_panel.fix_all.connect(lambda: self._format_fix(self._format_issues))
+        self.check_panel.closed.connect(self._toggle_format_check)
+        self.check_panel.hide()
+        body = QHBoxLayout()
+        body.setSpacing(8)
+        body.addWidget(self.editor, 1)
+        body.addWidget(self.check_panel)
+        v.addLayout(body, 1)
         v.addWidget(self.ai_answer)
         v.addWidget(self.ai_confirm)
         # 맨 아래 한 줄: AI 요청 칸 · [저장 후 나가기]
@@ -1715,14 +1739,15 @@ class DocumentEditorWindow(QMainWindow):
         # 펼쳐도 가로폭이 그대로이도록: 펼친 도구줄(종류 · 붙임 · 저장한 공문 · 본문 복사 · 다시 초안)이
         # 들어갈 만큼을 접힌 창에서도 최소 폭으로 둔다. 좁으면 저장한 공문 · 본문 복사의 단축키 상자는 숨긴다
         # (화면 배율 150%에서 창이 너무 넓어지지 않게)
-        for b in (self.btn_past, self.btn_copy):
+        for b in (self.btn_past, self.btn_check, self.btn_copy):
             _fit_kbd(b, show=False)
         bar = self._start_bar
-        need = sum(b.sizeHint().width() for b in (self.btn_past, self.btn_copy, self.btn_start_go))
+        need = sum(b.sizeHint().width() for b in (self.btn_past, self.btn_check, self.btn_copy, self.btn_start_go))
         need += self.btn_doc_type.width() + self.btn_attach.width() + self._start_sep.width()
-        need += bar.spacing() * 6 + 12 + 12 + 8      # 창 안쪽 여백 · 다시 초안(Ctrl+R) 글자 여유
+        need += bar.spacing() * 7 + 12 + 12 + 8 + 20  # 창 안쪽 여백 · 다시 초안(Ctrl+R) · 서식 검사 수 글자 여유
         self.start_page.setMinimumWidth(need)
-        extra = sum(b._kbd.sizeHint().width() + 13 for b in (self.btn_past, self.btn_copy)) if C.SHOW_KEYS else 0
+        extra = (sum(b._kbd.sizeHint().width() + 13 for b in (self.btn_past, self.btn_check, self.btn_copy))
+                 if C.SHOW_KEYS else 0)
         self._bar_need_full = need + extra
         self._fit_bar_keys()
         if self._mode == 'start' and self.isVisible():   # 칸 모양이 바뀌면 접힌 창 높이도 맞춤
@@ -1734,7 +1759,7 @@ class DocumentEditorWindow(QMainWindow):
         if not need:
             return
         roomy = self.start_page.width() >= need
-        for b in (self.btn_past, self.btn_copy):
+        for b in (self.btn_past, self.btn_check, self.btn_copy):
             _fit_kbd(b, show=roomy)
 
     def _set_go_key(self, key):
@@ -1751,7 +1776,7 @@ class DocumentEditorWindow(QMainWindow):
         for key, fn in (('Ctrl+1', self._copy_title), ('Ctrl+2', self._copy_ref), ('Ctrl+3', self._copy_body),
                         ('Ctrl+N', self._new_document), ('Ctrl+O', self._open_past_documents),
                         ('Ctrl+R', self._key_redraft), ('Ctrl+L', self._key_focus_ask),
-                        ('Ctrl+S', self._key_save)):
+                        ('Ctrl+S', self._key_save), ('Ctrl+E', self._key_format_check)):
             sc = QShortcut(QKeySequence(key), self)
             sc.activated.connect(fn)
             self._shortcuts.append(sc)
@@ -1764,9 +1789,120 @@ class DocumentEditorWindow(QMainWindow):
         if self._mode == 'edit' and self.ai_input.isEnabled():
             self.ai_input.setFocus()
 
+    def _key_format_check(self):
+        if self._mode == 'edit':
+            self._toggle_format_check()
+
     def _key_save(self):
         if self._mode == 'edit':
             self.save_and_close()
+
+    # ── 서식 검사 (Ctrl+E) ──
+    def _schedule_format_check(self):
+        if self.isVisible() and self._mode == 'edit':     # 닫힌 창 · 접힌 창은 살피지 않음
+            self._format_timer.start()
+
+    def _refresh_format_check(self):
+        """고칠 곳을 다시 찾아 [서식 검사 N] · 오른쪽 칸 · 본문 칠하기를 맞춘다."""
+        import doc_format
+        text = self.editor.toPlainText()
+        self._format_issues = doc_format.check(text) if text.strip() else []
+        self._format_text = text
+        n = len(self._format_issues)
+        self.btn_check.setText(f'서식 검사 {n}' if n else '서식 검사')
+        if self.check_panel.isVisible():
+            self.check_panel.set_issues(self._format_issues)
+        self._paint_format_issues()
+
+    def _paint_format_issues(self, current=None):
+        """검사 칸이 열려 있을 때만 본문의 고칠 곳을 주황으로 칠한다 (고르면 더 진하게)."""
+        sels = []
+        if self.check_panel.isVisible():
+            doc_len = self.editor.document().characterCount() - 1
+            for k, iss in enumerate(self._format_issues):
+                a, b = iss.where
+                a, b = max(0, min(a, doc_len)), max(0, min(b, doc_len))
+                if a == b:
+                    continue
+                sel = QTextEdit.ExtraSelection()
+                cur = QTextCursor(self.editor.document())
+                cur.setPosition(a)
+                cur.setPosition(b, QTextCursor.KeepAnchor)
+                sel.cursor = cur
+                fmt = QTextCharFormat()
+                fmt.setBackground(QColor('#FBBF24' if k == current else '#FFE7B3'))
+                fmt.setUnderlineStyle(QTextCharFormat.WaveUnderline)
+                fmt.setUnderlineColor(QColor('#F59E0B'))
+                sel.format = fmt
+                sels.append(sel)
+        self.editor.setExtraSelections(sels)
+
+    def _toggle_format_check(self):
+        """[서식 검사] · Ctrl+E: 오른쪽 검사 칸을 열고 닫는다."""
+        panel = self.check_panel
+        if panel.isVisible():
+            panel.hide()
+            self._paint_format_issues()
+            return
+        self._refresh_format_check()
+        panel.set_issues(self._format_issues)
+        panel.show()
+        # 창이 좁으면 검사 칸만큼 넓힌다 (화면 안에서)
+        screen = QApplication.desktop().availableGeometry(self)
+        want = self.editor.width() < 420 and self.width() + panel.width() + 8
+        if want and not self.isMaximized():
+            g = self.geometry()
+            w = min(want, screen.width())
+            x = min(g.x(), screen.right() - w + 1)
+            self.setGeometry(max(screen.x(), x), g.y(), w, g.height())
+        self._paint_format_issues()
+        if self._format_issues:
+            self.statusBar().showMessage(f'서식 검사: 고칠 곳 {len(self._format_issues)}곳 — 항목을 누르면 본문 그 자리로 가요.')
+        else:
+            self.statusBar().showMessage('✓ 서식에 맞아요')
+
+    def _format_jump(self, iss):
+        """검사 칸 항목을 누르면 본문 그 자리로 간다."""
+        if iss not in self._format_issues:
+            return
+        k = self._format_issues.index(iss)
+        self.check_panel.set_current(k)
+        self._paint_format_issues(current=k)
+        cur = self.editor.textCursor()
+        cur.setPosition(min(iss.where[0], self.editor.document().characterCount() - 1))
+        self.editor.setTextCursor(cur)
+        self.editor.ensureCursorVisible()
+        self.editor.setFocus()
+
+    def _format_fix(self, issues):
+        """고칠 곳을 본문에 한 번의 편집으로 반영 — Ctrl+Z 한 번이면 원래대로."""
+        if self.editor.toPlainText() != getattr(self, '_format_text', None):
+            self._refresh_format_check()              # 그새 글이 바뀌었으면 다시 살펴본 뒤 고르게
+            self.statusBar().showMessage('글이 바뀌어서 다시 살펴봤어요. 한 번 더 눌러 주세요.')
+            return
+        edits = sorted({e for iss in issues for e in iss.edits}, key=lambda e: (e[0], e[1]), reverse=True)
+        if not edits:
+            return
+        cur = QTextCursor(self.editor.document())
+        last = None
+        self._bulk_edit = True
+        try:
+            cur.beginEditBlock()
+            for start, end, after in edits:
+                if last is not None and end > last:
+                    continue                          # 겹치는 곳은 건너뜀
+                cur.setPosition(start)
+                cur.setPosition(end, QTextCursor.KeepAnchor)
+                cur.insertText(after)
+                last = start
+            cur.endEditBlock()
+        finally:
+            self._bulk_edit = False
+        self._format_timer.stop()
+        self._refresh_format_check()
+        n = len(self._format_issues)
+        done = '고쳤어요' + (f' — 남은 곳 {n}곳' if n else ' — ✓ 서식에 맞아요')
+        self.statusBar().showMessage(done + ' (Ctrl+Z: 되돌리기)')
 
     def _update_count(self):
         text = self.editor.toPlainText()
@@ -1825,6 +1961,7 @@ class DocumentEditorWindow(QMainWindow):
         self.statusBar().hide()
         self.btn_new.hide()
         self.btn_copy.hide()                          # 본문 복사는 펼친 뒤에만
+        self.btn_check.hide()
         self._update_field_copy()                     # 제목 · 번호 복사도 펼친 뒤에만 (첫 창은 원래 모양)
         self._header.layout().setContentsMargins(14, 8, 12, 8)
         self.btn_start_go.setText('공문 작성')
@@ -1866,6 +2003,8 @@ class DocumentEditorWindow(QMainWindow):
             y = max(screen.y(), screen.bottom() - target_h)
         self.btn_new.show()
         self.btn_copy.show()
+        self.btn_check.show()
+        self._format_timer.start()                    # 펼치면 서식 검사 수를 새로
         self._update_field_copy()
         self.btn_start_go.setText('다시 초안')
         self.btn_start_go.setToolTip('제목 · 종류에 맞춰 초안을 다시 넣어요 (Ctrl+R)')
@@ -2650,7 +2789,7 @@ class DocumentEditorWindow(QMainWindow):
              '다른 공문을 쓰려면 [새 공문] (Ctrl+N).'),
             ('fa5s.keyboard', '단축키 · 디자인',
              'Ctrl+1 제목 복사 · Ctrl+2 관련 번호 복사 · Ctrl+3 본문 복사 · Ctrl+N 새 공문 · Ctrl+O 저장한 공문 · '
-             'Ctrl+R 다시 초안 · Ctrl+L 요청 칸으로 · Ctrl+S 저장 후 나가기. '
+             'Ctrl+R 다시 초안 · Ctrl+E 서식 검사 · Ctrl+L 요청 칸으로 · Ctrl+S 저장 후 나가기. '
              '오른쪽 위 ⋯ → 디자인에서 메모장 · 문서 · 기존 중에 고를 수 있어요 (고른 것은 기억).'),
             ('fa5s.stop-circle', '취소·닫기', 'AI가 쓰는 중에 Esc를 누르면 멈추고 원래 내용으로 되돌립니다. '
              '그 밖에는 Esc로 창을 닫습니다.'),
@@ -3007,9 +3146,10 @@ class DocumentEditorWindow(QMainWindow):
             self._fit_bar_keys()
 
     def closeEvent(self, event):
-        t = getattr(self, '_state_timer', None)
-        if t is not None:
-            t.stop()
+        for name in ('_state_timer', '_format_timer'):
+            t = getattr(self, name, None)
+            if t is not None:
+                t.stop()
         self._save_window_state()
         self.panel.shutdown()
         if DocumentEditorWindow._instance is self:
