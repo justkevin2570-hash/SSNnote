@@ -27,7 +27,7 @@ def test_variants(app):
     from capture import ocr_variants
     v = ocr_variants(QPixmap(200, 40))
     assert len(v) == 4 and all(isinstance(b, bytes) and b[:4] == b'\x89PNG' for b in v)
-    assert len(ocr_variants(QPixmap(2000, 300))) == 1                 # 큰 캡처는 한 판만
+    assert len(ocr_variants(QPixmap(2400, 300))) == 1                 # 큰 캡처는 한 판만
 
 
 def test_worker_picks_best(app, monkeypatch):
@@ -64,3 +64,56 @@ def test_overlay_pads_5px(app):
     ov.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, QPoint(100, 100), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
     ov.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, QPoint(160, 130), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
     assert (got[0].width(), got[0].height()) == (61 + 10, 31 + 10)     # 사방 5픽셀씩
+
+
+def _raw_shot(app, ratio=2):
+    """논리 800x600 화면, 원래 해상도는 ratio배. 원래 그림의 논리 (100,100)~(160,130) 자리에 빨간 네모."""
+    from PyQt5.QtCore import QRect
+    from PyQt5.QtGui import QPixmap, QColor, QPainter
+    shot = QPixmap(800, 600)
+    shot.fill(QColor('white'))
+    raw = QPixmap(800 * ratio, 600 * ratio)
+    raw.fill(QColor('white'))
+    p = QPainter(raw)
+    p.fillRect(100 * ratio, 100 * ratio, 60 * ratio, 30 * ratio, QColor('red'))
+    p.end()
+    shot.screens_raw = [(QRect(0, 0, 800, 600), raw)]
+    return shot
+
+
+def test_overlay_crops_at_native_resolution(app):
+    from PyQt5.QtCore import QPoint, Qt, QEvent
+    from PyQt5.QtGui import QMouseEvent, QColor
+    from capture import ScreenCaptureOverlay
+    ov = ScreenCaptureOverlay(_raw_shot(app))
+    got = []
+    ov.region_captured.connect(got.append)
+    ov.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, QPoint(100, 100), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    ov.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, QPoint(160, 130), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    pm = got[0]
+    assert (pm.width(), pm.height()) == (2 * 71, 2 * 41)              # 두 배 해상도 그대로
+    img = pm.toImage()
+    assert img.pixelColor(9, 9) == QColor('white')                    # 5px(→10px) 여백은 바탕
+    assert img.pixelColor(10, 10) == QColor('red')                    # 네모가 딱 같은 자리에서 시작
+    assert img.pixelColor(10 + 119, 10 + 59) == QColor('red')         # 같은 자리에서 끝
+    assert img.pixelColor(10 + 120, 10 + 60) == QColor('white')
+    assert pm.devicePixelRatio() == 1.0
+
+
+def test_hires_crop_falls_back(app):
+    from PyQt5.QtCore import QRect
+    from PyQt5.QtGui import QPixmap
+    from capture import hires_crop
+    assert hires_crop(_raw_shot(app, ratio=1), QRect(10, 10, 50, 50)) is None     # 1배 화면
+    assert hires_crop(QPixmap(800, 600), QRect(10, 10, 50, 50)) is None           # 원래 그림 없음
+    shot = _raw_shot(app)
+    from PyQt5.QtGui import QPixmap as P
+    shot.screens_raw.append((QRect(800, 0, 800, 600), P(1600, 1200)))
+    assert hires_crop(shot, QRect(700, 10, 200, 50)) is None                      # 두 화면에 걸침
+    assert hires_crop(shot, QRect(900, 10, 50, 50)).width() == 100                # 둘째 화면
+
+
+def test_grab_fullscreen_keeps_raw(app):
+    from capture import grab_fullscreen
+    shot = grab_fullscreen()
+    assert shot.screens_raw and all(g.width() > 0 for g, _ in shot.screens_raw)

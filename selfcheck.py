@@ -156,7 +156,8 @@ def run(result_path: str) -> int:
             try:
                 full = capture.grab_fullscreen()
                 lines.append(f'INFO 화면 캡처: {full.width()}x{full.height()} dpr={full.devicePixelRatio()} '
-                             f'화면={[(sc.geometry().getRect(), sc.devicePixelRatio()) for sc in app.screens()]}')
+                             f'화면={[(sc.geometry().getRect(), sc.devicePixelRatio()) for sc in app.screens()]} '
+                             f'원래 해상도={[(p.width(), p.height()) for _g, p in getattr(full, "screens_raw", [])]}')
             except Exception as e:
                 lines.append(f'INFO 화면 캡처 오류: {e!r}')
             variants = capture.ocr_variants(pm)

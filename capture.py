@@ -108,7 +108,7 @@ class ScreenCaptureOverlay(QWidget):
                 padding = 5            # 그린 네모보다 사방 5픽셀만 넓게 (글자 끝은 지키고 옆 줄은 덜 들어오게)
                 sel = sel.adjusted(-padding, -padding, padding, padding)
                 sel = sel.intersected(QRect(0, 0, self._screenshot.width(), self._screenshot.height()))
-                cropped = self._screenshot.copy(sel)
+                cropped = hires_crop(self._screenshot, sel) or self._screenshot.copy(sel)
                 self._captured = True
                 self.region_captured.emit(cropped)  # emit 먼저, close 나중
             self.close()
@@ -218,7 +218,7 @@ def ocr_variants(pixmap: QPixmap) -> list:
     """같은 캡처를 여러 판으로: 3배 · 3배 흑백 · 4배 · 2배 (작은 글자는 판마다 다르게 틀려서 여럿 읽고 고름)."""
     img = pixmap.toImage()
     img.setDevicePixelRatio(1.0)
-    small = max(img.width(), img.height()) <= 1400      # 아주 큰 캡처는 3배 한 판만 (시간)
+    small = max(img.width(), img.height()) <= 2100      # 아주 큰 캡처는 3배 한 판만 (시간 · 200% 배율 캡처는 두 배라 넉넉히)
     out = [_scaled(img, 3)]
     if small:
         out += [_bw(_scaled(img, 3)), _scaled(img, 4), _scaled(img, 2)]
@@ -373,16 +373,49 @@ def _clean_prefix(text: str) -> str:
 
 
 def grab_fullscreen() -> QPixmap:
-    """현재 가상 데스크탑 전체를 QPixmap으로 캡처. (v3.60에서 배율에 맞춰 바꿨다가 노트북에서 영역이 어긋나 되돌림)"""
+    """현재 가상 데스크탑 전체를 QPixmap으로 캡처. (v3.60에서 배율에 맞춰 바꿨다가 노트북에서 영역이 어긋나 되돌림)
+
+    화면에 띄우고 영역을 고르는 그림은 예전처럼 논리 크기 한 장. 다만 화면마다 원래 해상도 그림도
+    screens_raw = [(그 화면의 논리 영역, 원래 해상도 그림)]로 붙여 두어, 고른 영역을 원래 해상도로
+    잘라 쓸 수 있게 한다 (200% 배율 노트북에서 글자가 반으로 줄어 흐려지지 않게 — ScreenCaptureOverlay).
+    """
     virtual = QRect()
     for screen in QApplication.screens():
         virtual = virtual.united(screen.geometry())
     result = QPixmap(virtual.size())
     result.fill(Qt.black)
+    raw = []
     painter = QPainter(result)
     for screen in QApplication.screens():
         geo = screen.geometry()
         pix = screen.grabWindow(0)
         painter.drawPixmap(geo.x() - virtual.x(), geo.y() - virtual.y(), pix)
+        raw.append((geo.translated(-virtual.x(), -virtual.y()), pix))
     painter.end()
+    result.screens_raw = raw
     return result
+
+
+def hires_crop(screenshot: QPixmap, sel: QRect):
+    """고른 영역(논리 좌표)을 그 화면의 원래 해상도 그림에서 잘라 준다. 원래 해상도가 더 크지 않거나
+    여러 화면에 걸치면 None (그때는 예전처럼 논리 크기 그림에서 자른다)."""
+    raw = getattr(screenshot, 'screens_raw', None) or []
+    center = sel.center()
+    for geo, pix in raw:
+        if not geo.contains(center) or geo.width() <= 0 or geo.height() <= 0:
+            continue
+        part = sel.intersected(geo)
+        if part.width() * part.height() < 0.9 * sel.width() * sel.height():
+            return None                                   # 여러 화면에 걸친 영역
+        rx, ry = pix.width() / geo.width(), pix.height() / geo.height()   # 실제 픽셀 / 논리 크기
+        if rx < 1.05 and ry < 1.05:
+            return None                                   # 배율 1배: 이미 원래 해상도
+        r = QRect(round((part.x() - geo.x()) * rx), round((part.y() - geo.y()) * ry),
+                  round(part.width() * rx), round(part.height() * ry))
+        r = r.intersected(QRect(0, 0, pix.width(), pix.height()))
+        if r.isEmpty():
+            return None
+        out = pix.copy(r)
+        out.setDevicePixelRatio(1.0)
+        return out
+    return None
