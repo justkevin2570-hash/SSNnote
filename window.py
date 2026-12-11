@@ -1383,19 +1383,6 @@ class MemoWindow(QMainWindow):
             add(urg, '끄기' if _h == 0 else f'{_h}시간 전부터', lambda h=_h: self._set_motion(menu, countdown_hours=h),
                 checked=_mcfg['countdown_hours'] == _h)
 
-        import capture_area as _ca
-        _acfg = _ca.load()
-        area = self._submenu(settings, '캡처 영역', 230, icon='ph.crop')
-        self._menu_header(area, '공문 캡처 · 업무 메모 스크린샷')
-        add(area, '놓은 뒤 크기 다듬기', lambda: _ca.set_option('adjust', True), checked=_acfg['adjust'])
-        add(area, '놓자마자 바로 캡처', lambda: _ca.set_option('adjust', False), checked=not _acfg['adjust'])
-        area.addSeparator()
-        act_rem = add(area, '지난 영역 미리 띄우기', lambda: _ca.set_option('remember', not _acfg['remember']),
-                      checked=_acfg['remember'])
-        act_rem.setEnabled(_acfg['adjust'])
-        act_clr = add(area, '기억한 영역 지우기', _ca.clear_rects)
-        act_clr.setEnabled(bool(_acfg['rects']))
-
         sc_enabled = self._get_shortcut_enabled() if self._get_shortcut_enabled else True
         add(settings, '단축키 사용', lambda: self._toggle_shortcut(not sc_enabled), checked=sc_enabled)
         autostart_on = autostart_is_enabled()

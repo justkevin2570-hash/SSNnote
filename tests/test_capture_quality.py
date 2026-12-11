@@ -116,3 +116,20 @@ def test_grab_fullscreen_keeps_raw(app):
     from capture import grab_fullscreen
     shot = grab_fullscreen()
     assert shot.screens_raw and all(g.width() > 0 for g, _ in shot.screens_raw)
+
+
+def test_overlay_releases_immediately_with_size_label(app):
+    from PyQt5.QtCore import QPoint, Qt, QEvent
+    from PyQt5.QtGui import QMouseEvent
+    from capture import ScreenCaptureOverlay, open_overlay
+    ov = ScreenCaptureOverlay(_raw_shot(app))
+    got = []
+    ov.region_captured.connect(got.append)
+    ov.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, QPoint(100, 100), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    ov.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPoint(200, 150), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    ov.grab()                                                          # 크기 글자 그리기
+    ov.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, QPoint(200, 150), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    assert len(got) == 1 and (got[0].width(), got[0].height()) == (202, 102)   # 놓자마자 · 두 배 해상도
+    o2 = open_overlay('doc')
+    assert isinstance(o2, ScreenCaptureOverlay)
+    o2.close()

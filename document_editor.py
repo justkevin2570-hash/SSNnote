@@ -3287,7 +3287,7 @@ class DocumentEditorWindow(QMainWindow):
     def _start_capture(self, extra_hide=()):
         """공문 캡처 (Ctrl+Shift+X·[공문 캡처]). AI가 연결되어 있으면 왼쪽 「받은 공문」 칸에서 분석하고,
         AI가 꺼져 있으면 글자만 읽어 제목·관련 번호 칸에 넣는다. extra_hide: 캡처하는 동안 숨길 다른 창.
-        캡처 화면은 놓은 뒤 크기를 다듬고 Enter로 캡처 (지난 영역을 미리 띄움 — capture.open_overlay)."""
+        캡처 화면은 드래그해서 놓으면 그린 네모 그대로 바로 캡처 (capture.open_overlay)."""
         self._capturing = True
         self._capture_hidden = [w for w in extra_hide if w.isVisible()]
         for w in self._capture_hidden:
