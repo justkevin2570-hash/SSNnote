@@ -1359,8 +1359,8 @@ class DocumentEditorWindow(QMainWindow):
         self.btn_doc_type.setFixedHeight(_input_h)
         self.btn_doc_type.setCursor(Qt.PointingHandCursor)
         self.btn_doc_type.ensurePolished()
-        self._type_chip_w = (max(self.btn_doc_type.fontMetrics().horizontalAdvance(f'{v}  ▾')
-                                 for v in _DOC_TYPE_LABELS.values()) + 26)
+        self._type_chip_w = (max(self.btn_doc_type.fontMetrics().horizontalAdvance(v)
+                                 for v in _DOC_TYPE_LABELS.values()) + 26 + px(18))
         self.btn_doc_type.setFixedWidth(self._type_chip_w)
         self.btn_doc_type.clicked.connect(self._show_doc_type_menu)
         grid.addWidget(field_label('관련 번호'), 1, 0)
@@ -1694,6 +1694,8 @@ class DocumentEditorWindow(QMainWindow):
         self.btn_win_min.setIcon(qta.icon('ph.minus', color=C.MUTED))
         self.btn_win_close.setIcon(qta.icon('ph.x', color=C.MUTED))
         self.btn_new.setIcon(qta.icon('fa5s.plus', color=C.MUTED))
+        self._update_attach_button()
+        self._update_doc_type_chip()
         # 제목 · 관련 번호 줄: 표는 줄끼리 붙이고, 처음(네모 칸)은 「공문 제목/관련 번호」 글자 없이 안내 글로
         table = C.FIELDS == 'table'
         boxed = C.FIELDS == 'box'
@@ -1796,6 +1798,60 @@ class DocumentEditorWindow(QMainWindow):
     def _key_save(self):
         if self._mode == 'edit':
             self.save_and_close()
+
+    # ── 항목 기호 자동 입력 (Enter 다음 번호 · Tab 아래 단계 · Shift+Tab 위 단계) ──
+    def _item_key(self, event):
+        """본문 키 하나를 항목 기호 자동 입력으로 처리했으면 True (아니면 원래 키 동작)."""
+        import doc_items
+        key, mods = event.key(), event.modifiers() & ~Qt.KeypadModifier
+        if key in (Qt.Key_Backspace, Qt.Key_Delete):
+            if mods in (Qt.NoModifier, Qt.ShiftModifier) and not self.editor.isReadOnly():
+                blocks = self.editor.document().blockCount()
+                QTimer.singleShot(0, lambda: self._items_after_delete(blocks))
+            return False
+        if self.editor.isReadOnly() or (self.ai_thread and self.ai_thread.isRunning()):
+            return False
+        cur = self.editor.textCursor()
+        if cur.hasSelection():
+            return False
+        text, pos = self.editor.toPlainText(), cur.position()
+        if key in (Qt.Key_Return, Qt.Key_Enter) and mods == Qt.NoModifier:
+            result = doc_items.enter(text, pos)
+        elif key == Qt.Key_Tab and mods == Qt.NoModifier:
+            result = doc_items.shift_level(text, pos, +1)
+        elif key == Qt.Key_Backtab:
+            result = doc_items.shift_level(text, pos, -1)
+        else:
+            return False
+        if result is None:
+            return False
+        self._apply_item_text(text, *result)
+        return True
+
+    def _items_after_delete(self, blocks_before):
+        """줄을 지워 항목이 빠지면 그 둘레 번호를 다시 매긴다."""
+        import doc_items
+        if self.editor.document().blockCount() >= blocks_before:
+            return
+        text = self.editor.toPlainText()
+        result = doc_items.renumber_around(text, self.editor.textCursor().position())
+        if result is not None:
+            self._apply_item_text(text, *result)
+
+    def _apply_item_text(self, old, new, pos):
+        """old → new에서 바뀐 가운데만 한 번의 편집으로 — Ctrl+Z 한 번이면 그 전으로."""
+        if new != old:
+            a = 0
+            while a < min(len(old), len(new)) and old[a] == new[a]:
+                a += 1
+            b = 0
+            while b < min(len(old), len(new)) - a and old[-1 - b] == new[-1 - b]:
+                b += 1
+            self._replace_range(a, len(old) - b, new[a:len(new) - b])
+        cur = self.editor.textCursor()
+        cur.setPosition(min(pos, len(new)))
+        self.editor.setTextCursor(cur)
+        self.editor.ensureCursorVisible()
 
     # ── 서식 검사 (Ctrl+E) ──
     def _schedule_format_check(self):
@@ -2099,8 +2155,16 @@ class DocumentEditorWindow(QMainWindow):
     # ── 붙임 개수 단추 ──
     def _update_attach_button(self, *_):
         n = self.spin_attach.value()
-        self.btn_attach.setText(f'붙임 {n}  ▾' if n else '붙임 없음  ▾')
+        self.btn_attach.setText(f'붙임 {n}' if n else '붙임 없음')
+        self._set_caret(self.btn_attach, C.MUTED)
         self._fit_chips()
+
+    @staticmethod
+    def _set_caret(btn, color):
+        """단추 오른쪽 ▼: 글자(▾) 대신 벡터 아이콘 — 화면 배율에서도 또렷하게."""
+        btn.setLayoutDirection(Qt.RightToLeft)        # 아이콘을 글자 오른쪽에
+        btn.setIcon(qta.icon('ph.caret-down-fill', color=color))
+        btn.setIconSize(scaled_size(11))
 
     def _fit_chips(self):
         """시작 창에서는 종류 · 붙임 단추를 글자 길이만큼만 (작성 화면에서는 종류 칸 폭을 고정)."""
@@ -2110,6 +2174,8 @@ class DocumentEditorWindow(QMainWindow):
         for b in (self.btn_doc_type, self.btn_attach):
             b.ensurePolished()
             need = b.fontMetrics().horizontalAdvance(b.text()) + (20 if start else 26)
+            if not b.icon().isNull():
+                need += b.iconSize().width() + px(6)      # 오른쪽 ▼ 아이콘 자리
             if start:
                 b.setFixedWidth(need)
             elif b is self.btn_doc_type:
@@ -2384,6 +2450,8 @@ class DocumentEditorWindow(QMainWindow):
                 self.ask_ai()
                 return True
         if obj is self.editor and event.type() == QEvent.KeyPress:
+            if self._item_key(event):
+                return True
             if event.modifiers() == Qt.ControlModifier:
                 if event.key() == Qt.Key_C:
                     selected = self.editor.textCursor().selectedText().replace('\u2029', '\n')
@@ -2640,7 +2708,8 @@ class DocumentEditorWindow(QMainWindow):
         # 아무 키워드도 안 맞아 '일반'으로 간 경우는 흐리게 — 추측한 것
         guess = not manual and doc_type == 'general'
         label = _DOC_TYPE_SHORT.get(doc_type, _DOC_TYPE_LABELS[doc_type])
-        self.btn_doc_type.setText(f"{label}  ▾")
+        self.btn_doc_type.setText(label)
+        self._set_caret(self.btn_doc_type, C.ACCENT if manual else C.MUTED)
         if manual:
             tip = '직접 고른 공문 종류 — 눌러서 바꾸거나 [자동]으로 되돌리기'
         elif guess:
@@ -2789,7 +2858,7 @@ class DocumentEditorWindow(QMainWindow):
              '다른 공문을 쓰려면 [새 공문] (Ctrl+N).'),
             ('fa5s.keyboard', '단축키 · 디자인',
              'Ctrl+1 제목 복사 · Ctrl+2 관련 번호 복사 · Ctrl+3 본문 복사 · Ctrl+N 새 공문 · Ctrl+O 저장한 공문 · '
-             'Ctrl+R 다시 초안 · Ctrl+E 서식 검사 · Ctrl+L 요청 칸으로 · Ctrl+S 저장 후 나가기. '
+             'Ctrl+R 다시 초안 · Ctrl+E 서식 검사 · Ctrl+L 요청 칸으로 · Ctrl+S 저장 후 나가기. 번호 줄에서 Enter는 다음 번호, Tab · Shift+Tab은 단계 아래 · 위. '
              '오른쪽 위 ⋯ → 디자인에서 메모장 · 문서 · 기존 중에 고를 수 있어요 (고른 것은 기억).'),
             ('fa5s.stop-circle', '취소·닫기', 'AI가 쓰는 중에 Esc를 누르면 멈추고 원래 내용으로 되돌립니다. '
              '그 밖에는 Esc로 창을 닫습니다.'),

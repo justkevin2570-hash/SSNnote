@@ -81,3 +81,52 @@ def test_stale_text_is_rechecked(win):
     win.editor.setPlainText('2026.12.10  끝.')
     win._format_fix(issues)                           # 옛 자리로 고치지 않음
     assert win.editor.toPlainText() == '2026.12.10  끝.'
+
+
+# ── 항목 기호 자동 입력 (실제 키) ──
+def _key(win, key, mods=None):
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+    QTest.keyClick(win.editor, key, mods if mods is not None else Qt.NoModifier)
+
+
+def _set(win, text):
+    from PyQt5.QtGui import QTextCursor
+    win.editor.setPlainText(text)
+    win.editor.moveCursor(QTextCursor.End)
+    win.editor.setFocus()
+
+
+def test_enter_tab_shift_tab_keys(win):
+    from PyQt5.QtCore import Qt
+    _set(win, '2. 운영합니다.\n  가. 일시')
+    _key(win, Qt.Key_Return)
+    assert win.editor.toPlainText().endswith('\n  나. ')
+    _key(win, Qt.Key_Tab)
+    assert win.editor.toPlainText().endswith('\n    1) ')
+    win.editor.insertPlainText('준비물')             # (QTest는 한글 글자를 못 침)
+    _key(win, Qt.Key_Backtab, Qt.ShiftModifier)
+    assert win.editor.toPlainText().endswith('\n  나. 준비물')
+    win.editor.undo()                                 # 한 번에 그 전으로
+    assert win.editor.toPlainText().endswith('\n    1) 준비물')
+
+
+def test_enter_on_plain_line_is_normal(win):
+    from PyQt5.QtCore import Qt
+    _set(win, '그냥 문장')
+    _key(win, Qt.Key_Return)
+    assert win.editor.toPlainText() == '그냥 문장\n'
+
+
+def test_backspace_join_renumbers(win):
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtGui import QTextCursor
+    from PyQt5.QtWidgets import QApplication
+    _set(win, '  가. 하나\n  나. 둘\n  다. 셋')
+    cur = win.editor.textCursor()                    # 「나. 둘」 줄을 통째로 지움
+    cur.setPosition(len('  가. 하나'))
+    cur.setPosition(len('  가. 하나\n  나. 둘'), QTextCursor.KeepAnchor)
+    win.editor.setTextCursor(cur)
+    _key(win, Qt.Key_Backspace)
+    QApplication.processEvents()
+    assert win.editor.toPlainText() == '  가. 하나\n  나. 셋'

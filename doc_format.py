@@ -20,6 +20,10 @@ _MARKERS = (
     (re.compile(r'\(([%s])\)(?=\s*\S)' % HANGUL_SEQ), 'han', '({})'),
 )
 
+# 자동 입력(doc_items)은 번호만 있는 빈 항목(「나. 」)도 항목으로 본다
+_MARKERS_LOOSE = tuple((re.compile(rx.pattern.replace(r'(?=\s+\S)', r'(?=\s|$)').replace(r'(?=\s*\S)', '')),
+                        kind, fmt) for rx, kind, fmt in _MARKERS)
+
 _SPACING = (
     ('하고자합니다', '하고자 합니다'),
     ('하고자하오니', '하고자 하오니'),
@@ -222,9 +226,9 @@ def _check_attach_end(text):
 
 
 # ── 항목 기호 · 들여쓰기 ──
-def _parse_marker(body):
+def _parse_marker(body, loose=False):
     """줄(앞 공백을 뺀 글)의 항목 기호 → (단계 0~5, 순번 1~, 기호 길이) 또는 None."""
-    for level, (rx, kind, _fmt) in enumerate(_MARKERS):
+    for level, (rx, kind, _fmt) in enumerate(_MARKERS_LOOSE if loose else _MARKERS):
         m = rx.match(body)
         if not m:
             continue
