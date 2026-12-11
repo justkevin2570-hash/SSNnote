@@ -1581,6 +1581,15 @@ class DocumentEditorWindow(QMainWindow):
         self.lbl_hint.setTextFormat(Qt.RichText)
         v.addWidget(self.lbl_hint)
         self._set_hint()
+        # 작년 이맘때 쓴 공문 (접힌 창에서만, 있을 때만) — 누르면 날짜 · 학년도를 올해로 바꿔 불러옴
+        self.lbl_recall = QLabel()
+        self.lbl_recall.setObjectName('StartHint')
+        self.lbl_recall.setTextFormat(Qt.RichText)
+        self.lbl_recall.setWordWrap(True)
+        self.lbl_recall.linkActivated.connect(self._open_recall)
+        self.lbl_recall.hide()
+        self._recall_docs = {}
+        v.addWidget(self.lbl_recall)
         # 제목 · 관련 번호 칸은 늘 이 위쪽에 (작성 화면으로 펼쳐도 그대로)
         # 안내 글은 디자인마다 (_apply_design_widgets): 칸 이름이 보이면 「(선택)」만, 처음(네모 칸)은 칸 이름 대신 안내 글
         # 한 줄 = [공문 제목/관련 번호] 글자 · 입력 칸 · [복사]. 메모장은 점선 밑줄, 문서는 표, 기존은 네모 칸
@@ -2018,6 +2027,7 @@ class DocumentEditorWindow(QMainWindow):
         self.btn_new.hide()
         self.btn_copy.hide()                          # 본문 복사는 펼친 뒤에만
         self.btn_check.hide()
+        self._update_recall()
         self._update_field_copy()                     # 제목 · 번호 복사도 펼친 뒤에만 (첫 창은 원래 모양)
         self._header.layout().setContentsMargins(14, 8, 12, 8)
         self.btn_start_go.setText('공문 작성')
@@ -2060,6 +2070,7 @@ class DocumentEditorWindow(QMainWindow):
         self.btn_new.show()
         self.btn_copy.show()
         self.btn_check.show()
+        self.lbl_recall.hide()
         self._format_timer.start()                    # 펼치면 서식 검사 수를 새로
         self._update_field_copy()
         self.btn_start_go.setText('다시 초안')
@@ -2196,6 +2207,53 @@ class DocumentEditorWindow(QMainWindow):
         chosen = menu.exec_(self.btn_attach.mapToGlobal(self.btn_attach.rect().bottomLeft()))
         if chosen is not None:
             self.spin_attach.setValue(acts[chosen])
+
+    # ── 작년 이맘때 공문 ──
+    def _update_recall(self):
+        """접힌 창 아래에 「작년 이맘때」 공문 제목을 (있으면) 보인다."""
+        import doc_recall
+        try:
+            docs = doc_recall.last_year_docs(get_official_documents())
+        except Exception:
+            docs = []
+        self._recall_docs = {str(d['id']): d for d in docs}
+        if not docs:
+            self.lbl_recall.hide()
+            return
+        def short(t):
+            t = re.sub(r'^20\d\d\s*(학년도|년도|년)?\.?\s*', '', t.strip())
+            return t if len(t) <= 18 else t[:17] + '…'
+        links = ' · '.join(f'<a href="{d["id"]}" style="color:{C.ACCENT}; text-decoration:none;">'
+                           f'{html_escape(short(d["title"]))}</a>' for d in docs)
+        self.lbl_recall.setText(f'<span style="color:{C.MUTED}">작년 이맘때&nbsp; </span>{links}')
+        self.lbl_recall.setToolTip('작년 이맘때 쓴 공문 — 누르면 날짜 · 학년도를 올해로 바꿔 불러와요')
+        self.lbl_recall.show()
+
+    def _open_recall(self, doc_id):
+        """작년 공문을 날짜 · 학년도만 올해로 바꿔 바로 불러온다."""
+        import doc_recall
+        from datetime import date
+        d = self._recall_docs.get(str(doc_id))
+        if not d:
+            return
+        if self.editor.toPlainText().strip():
+            ans = QMessageBox.question(self, '작년 이맘때 공문', '쓰던 본문을 작년 공문으로 바꿀까요?',
+                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ans != QMessageBox.Yes:
+                return
+        made = int((d.get('created_at') or '0000')[:4] or 0)
+        now = date.today().year
+        title = doc_recall.to_this_year(d.get('title', ''), made, now)
+        body = doc_recall.to_this_year(d.get('content', '') or '', made, now)
+        self.title_input.setText(title)
+        self.ref_input.setText('')                    # 작년 관련 번호는 올해와 다름
+        if d.get('doc_type') in _DOC_TYPE_LABELS:
+            self._doc_type_manual = d['doc_type']
+            self._update_doc_type_chip()
+        self._enter_edit(generate=False)
+        self._replace_body(body)
+        self._last_draft = self.editor.toPlainText()
+        self.statusBar().showMessage(f'작년 공문을 불러와 날짜 · 학년도를 {now}년으로 바꿨어요. 내용을 확인해 주세요.')
 
     # ── 지난 공문 불러오기 ──
     def _open_past_documents(self):
