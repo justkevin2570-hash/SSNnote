@@ -57,7 +57,7 @@ def win(monkeypatch, tmp_path):
 
 def test_help_opens_manual_url(win):
     import window
-    assert window.MemoWindow.MANUAL_URL.endswith('/blob/master/docs/manual.md')
+    assert window.MemoWindow.MANUAL_URL == 'https://simsim-five.vercel.app/apps/ssnnote/manual.html'
     with um.patch('PyQt5.QtGui.QDesktopServices.openUrl', return_value=True) as op:
         win.show_help()
     assert op.call_args[0][0].toString() == window.MemoWindow.MANUAL_URL
@@ -69,7 +69,7 @@ def test_help_shows_address_when_browser_fails(win):
     with um.patch('PyQt5.QtGui.QDesktopServices.openUrl', return_value=False), \
          um.patch.object(QMessageBox, 'exec_', lambda self: shown.append(self.text()) or 0):
         win.show_help()
-    assert shown and 'docs/manual.md' in shown[0]
+    assert shown and 'apps/ssnnote/manual.html' in shown[0]
 
 
 def test_manual_documents_claude_subscription_and_new_features():

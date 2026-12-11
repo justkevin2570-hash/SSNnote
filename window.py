@@ -1731,10 +1731,10 @@ class MemoWindow(QMainWindow):
         self._cal_popup.hide()
 
 
-    MANUAL_URL = 'https://github.com/justkevin2570-hash/SSNnote/blob/master/docs/manual.md'
+    MANUAL_URL = 'https://simsim-five.vercel.app/apps/ssnnote/manual.html'
 
     def show_help(self):
-        """사용 설명서: 웹 페이지(docs/manual.md)를 기본 브라우저로 연다. 못 열면 주소를 보여준다."""
+        """사용 설명서: 웹 페이지(simsim 사이트, 원본은 docs/manual.md)를 기본 브라우저로 연다. 못 열면 주소를 보여준다."""
         from PyQt5.QtGui import QDesktopServices
         if QDesktopServices.openUrl(QUrl(self.MANUAL_URL)):
             return
