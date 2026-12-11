@@ -64,7 +64,7 @@ class ScreenCaptureOverlay(QWidget):
     adjust=True(기본): 놓아도 바로 캡처하지 않고 멈춘다. 노란 네모가 실제로 캡처될 영역 —
       손잡이 8개로 크기, 안쪽을 끌어 옮기기, 바깥을 드래그하면 새로 그리기.
       Enter · 네모 안 두 번 클릭 · [캡처]로 캡처, Esc · [취소]로 그만두기.
-    adjust=False: 예전처럼 놓자마자 캡처 (그린 네모보다 사방 5픽셀 넓게).
+    adjust=False: 놓자마자 캡처 (그린 네모 그대로 — 다듬기와 같은 영역).
     preset: 미리 띄울 네모 (데스크톱 논리 좌표, 지난번 영역).
     캡처하면 chosen_rect = 캡처한 영역 (데스크톱 논리 좌표).
     """
@@ -73,7 +73,6 @@ class ScreenCaptureOverlay(QWidget):
     cancelled = pyqtSignal()
 
     HANDLE = 5            # 손잡이 반지름 (논리 픽셀)
-    PAD = 5               # 놓자마자 캡처할 때 사방 여백
 
     def __init__(self, screenshot: QPixmap, banner=None, adjust=False, preset=None, tip=None):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
@@ -157,9 +156,8 @@ class ScreenCaptureOverlay(QWidget):
         from PyQt5.QtGui import QFont
         if sel.width() < 6 or sel.height() < 6:
             return
-        pad = 0 if self._adjust else 2 * self.PAD
         k = self._phys_k(sel)
-        text = f'{round((sel.width() + pad) * k)} × {round((sel.height() + pad) * k)}'
+        text = f'{round(sel.width() * k)} × {round(sel.height() * k)}'
         f = QFont()
         f.setPointSize(9)
         f.setBold(True)
@@ -327,8 +325,7 @@ class ScreenCaptureOverlay(QWidget):
             self._sel = sel                    # 멈추고 다듬기
             self.update()
             return
-        pad = self.PAD                         # 놓자마자: 그린 네모보다 사방 5픽셀만 넓게
-        self._finish(sel.adjusted(-pad, -pad, pad, pad))
+        self._finish(sel)                      # 놓자마자: 그린 네모 그대로 (다듬기와 같게)
 
     def mouseDoubleClickEvent(self, event):
         if self._sel is not None and self._sel.contains(event.pos()):

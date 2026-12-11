@@ -54,7 +54,7 @@ def test_worker_error_when_nothing(app, monkeypatch):
     assert got[0][0] == '' and '언어팩 없음' in got[0][1]
 
 
-def test_overlay_pads_5px(app):
+def test_overlay_crops_exactly_what_was_drawn(app):
     from PyQt5.QtCore import QPoint, Qt, QEvent
     from PyQt5.QtGui import QPixmap, QMouseEvent
     from capture import ScreenCaptureOverlay
@@ -63,7 +63,7 @@ def test_overlay_pads_5px(app):
     ov.region_captured.connect(got.append)
     ov.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, QPoint(100, 100), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
     ov.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, QPoint(160, 130), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
-    assert (got[0].width(), got[0].height()) == (61 + 10, 31 + 10)     # 사방 5픽셀씩
+    assert (got[0].width(), got[0].height()) == (61, 31)               # 그린 네모 그대로 (여백 없음)
 
 
 def _raw_shot(app, ratio=2):
@@ -91,12 +91,11 @@ def test_overlay_crops_at_native_resolution(app):
     ov.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, QPoint(100, 100), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
     ov.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, QPoint(160, 130), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
     pm = got[0]
-    assert (pm.width(), pm.height()) == (2 * 71, 2 * 41)              # 두 배 해상도 그대로
+    assert (pm.width(), pm.height()) == (2 * 61, 2 * 31)              # 두 배 해상도 그대로 (여백 없음)
     img = pm.toImage()
-    assert img.pixelColor(9, 9) == QColor('white')                    # 5px(→10px) 여백은 바탕
-    assert img.pixelColor(10, 10) == QColor('red')                    # 네모가 딱 같은 자리에서 시작
-    assert img.pixelColor(10 + 119, 10 + 59) == QColor('red')         # 같은 자리에서 끝
-    assert img.pixelColor(10 + 120, 10 + 60) == QColor('white')
+    assert img.pixelColor(0, 0) == QColor('red')                      # 네모가 딱 같은 자리에서 시작
+    assert img.pixelColor(119, 59) == QColor('red')                   # 같은 자리에서 끝
+    assert img.pixelColor(120, 60) == QColor('white')
     assert pm.devicePixelRatio() == 1.0
 
 

@@ -99,7 +99,7 @@ def test_preset_and_instant_mode(env):
     ov2, got2, _c2 = _overlay(env, adjust=False, preset=QRect(50, 60, 200, 100))
     assert ov2._sel is None                                             # 놓자마자 캡처: 미리 띄우지 않음
     _drag(ov2, (100, 100), (160, 130))
-    assert (got2[0].width(), got2[0].height()) == (71, 41)              # 예전처럼 사방 5픽셀 여백
+    assert (got2[0].width(), got2[0].height()) == (61, 31)              # 다듬기와 같게: 그린 네모 그대로
 
 
 def test_open_overlay_remembers_per_kind(env):
