@@ -1108,8 +1108,8 @@ class MemoWindow(QMainWindow):
         QTimer.singleShot(250, self._show_capture_overlay)
 
     def _show_capture_overlay(self):
-        screenshot = grab_fullscreen()
-        self._overlay = ScreenCaptureOverlay(screenshot)
+        from capture import open_overlay
+        self._overlay = open_overlay('memo')
         self._overlay.region_captured.connect(self._on_capture_complete)
         self._overlay.cancelled.connect(self._restore_windows)
         self._overlay.show()
@@ -1234,15 +1234,6 @@ class MemoWindow(QMainWindow):
         dlg.activateWindow()
 
     # ── 공문 캡처 (공문 작성 창의 「받은 공문」 칸에서 분석 → 제목·관련 번호·요약) ──
-    def _define_capture_area(self):
-        """메뉴 → 설정 → 캡처 영역 → 영역 다시 정하기: 드래그한 영역만 저장 (캡처는 하지 않음)."""
-        try:
-            ed = self._ensure_doc_editor()
-        except Exception as e:
-            QMessageBox.critical(self, '오류', f'공문 작성 창 열기 실패:\n{e}')
-            return
-        ed._start_capture(extra_hide=list(self._open_windows), define=True)
-
     def _start_ai_capture(self):
         try:
             ed = self._ensure_doc_editor()
@@ -1395,12 +1386,15 @@ class MemoWindow(QMainWindow):
         import capture_area as _ca
         _acfg = _ca.load()
         area = self._submenu(settings, '캡처 영역', 230, icon='ph.crop')
-        self._menu_header(area, ('공문 캡처(Ctrl+Shift+X) 영역: 저장함' if _acfg['rect']
-                                 else '아직 정하지 않음 · 처음 캡처할 때 정해요'))
-        add(area, '영역 다시 정하기…', self._define_capture_area)
+        self._menu_header(area, '공문 캡처 · 업무 메모 스크린샷')
+        add(area, '놓은 뒤 크기 다듬기', lambda: _ca.set_option('adjust', True), checked=_acfg['adjust'])
+        add(area, '놓자마자 바로 캡처', lambda: _ca.set_option('adjust', False), checked=not _acfg['adjust'])
         area.addSeparator()
-        add(area, '저장한 영역 바로 캡처', lambda: _ca.set_mode('saved'), checked=_acfg['mode'] == 'saved')
-        add(area, '매번 드래그하기', lambda: _ca.set_mode('drag'), checked=_acfg['mode'] == 'drag')
+        act_rem = add(area, '지난 영역 미리 띄우기', lambda: _ca.set_option('remember', not _acfg['remember']),
+                      checked=_acfg['remember'])
+        act_rem.setEnabled(_acfg['adjust'])
+        act_clr = add(area, '기억한 영역 지우기', _ca.clear_rects)
+        act_clr.setEnabled(bool(_acfg['rects']))
 
         sc_enabled = self._get_shortcut_enabled() if self._get_shortcut_enabled else True
         add(settings, '단축키 사용', lambda: self._toggle_shortcut(not sc_enabled), checked=sc_enabled)

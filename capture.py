@@ -59,116 +59,299 @@ def ocr_words(png_bytes: bytes) -> list:
 
 
 class ScreenCaptureOverlay(QWidget):
-    """전체화면 반투명 오버레이. 마우스 드래그로 영역을 선택하면 region_captured 시그널 emit."""
+    """전체화면 캡처 화면. 드래그로 영역을 고르면 region_captured(그림) 시그널.
+
+    adjust=True(기본): 놓아도 바로 캡처하지 않고 멈춘다. 노란 네모가 실제로 캡처될 영역 —
+      손잡이 8개로 크기, 안쪽을 끌어 옮기기, 바깥을 드래그하면 새로 그리기.
+      Enter · 네모 안 두 번 클릭 · [캡처]로 캡처, Esc · [취소]로 그만두기.
+    adjust=False: 예전처럼 놓자마자 캡처 (그린 네모보다 사방 5픽셀 넓게).
+    preset: 미리 띄울 네모 (데스크톱 논리 좌표, 지난번 영역).
+    캡처하면 chosen_rect = 캡처한 영역 (데스크톱 논리 좌표).
+    """
 
     region_captured = pyqtSignal(QPixmap)
     cancelled = pyqtSignal()
 
-    def __init__(self, screenshot: QPixmap, banner=None):
+    HANDLE = 5            # 손잡이 반지름 (논리 픽셀)
+    PAD = 5               # 놓자마자 캡처할 때 사방 여백
+
+    def __init__(self, screenshot: QPixmap, banner=None, adjust=False, preset=None, tip=None):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self._screenshot = screenshot
-        self._banner = banner          # (큰 글, 작은 글) — 처음 영역 정할 때 안내
+        self._banner = banner          # (큰 글, 작은 글)
+        self._adjust = adjust
+        self._tip = tip
         self._start: QPoint | None = None
         self._end: QPoint | None = None
+        self._sel: QRect | None = None          # 다듬는 중인 네모 (adjust)
+        self._drag = None                        # ('new',) · ('move', 처음 자리, 처음 네모) · ('resize', 손잡이, 처음 네모)
         self._captured = False
+        self.chosen_rect = None
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setCursor(Qt.CrossCursor)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
 
         virtual = QRect()
         for screen in QApplication.screens():
             virtual = virtual.united(screen.geometry())
         self.setGeometry(virtual)
+        if adjust and preset is not None:
+            r = QRect(preset).translated(-virtual.x(), -virtual.y())
+            if QRect(0, 0, virtual.width(), virtual.height()).contains(r) and r.width() > 5 and r.height() > 5:
+                self._sel = r
         # showFullScreen()은 외부에서 시그널 연결 후 호출
+
+    # ── 그리기 ──
+    def _current(self):
+        if self._sel is not None:
+            return self._sel
+        if self._start and self._end:
+            return QRect(self._start, self._end).normalized()
+        return None
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.drawPixmap(self.rect(), self._screenshot)
         painter.fillRect(self.rect(), QColor(0, 0, 0, 100))
-        if self._start and self._end:
-            sel = QRect(self._start, self._end).normalized()
+        sel = self._current()
+        if sel is not None:
             painter.drawPixmap(sel, self._screenshot, sel)
-            pen = QPen(QColor('#f7c948'), 2)
-            painter.setPen(pen)
+            painter.setPen(QPen(QColor('#f7c948'), 2))
+            painter.setBrush(Qt.NoBrush)
             painter.drawRect(sel)
+            if self._sel is not None:
+                self._paint_handles(painter, sel)
             self._paint_size(painter, sel)
+            if self._sel is not None and self._drag is None:
+                self._paint_buttons(painter, sel)
         if self._banner:
-            self._paint_banner(painter)
+            self._paint_banner(painter, self._banner)
+        elif self._adjust and (self._sel is not None or self._tip):
+            tip = ('손잡이로 크기 · 안쪽을 끌어 옮기기 · 바깥을 드래그하면 새로 · Enter 또는 두 번 클릭으로 캡처'
+                   if self._sel is not None else self._tip)
+            self._paint_banner(painter, (tip, ''))
+
+    def _handles(self, sel):
+        """손잡이 자리: {이름: 점}. 이름은 l · r · t · b 조합."""
+        cx, cy = sel.center().x(), sel.center().y()
+        L, R, T, B = sel.left(), sel.right(), sel.top(), sel.bottom()
+        return {'lt': QPoint(L, T), 't': QPoint(cx, T), 'rt': QPoint(R, T), 'r': QPoint(R, cy),
+                'rb': QPoint(R, B), 'b': QPoint(cx, B), 'lb': QPoint(L, B), 'l': QPoint(L, cy)}
+
+    def _paint_handles(self, painter, sel):
+        painter.setPen(QPen(QColor('#f7c948'), 2))
+        painter.setBrush(QColor('white'))
+        h = self.HANDLE
+        for pt in self._handles(sel).values():
+            painter.drawRect(QRect(pt.x() - h, pt.y() - h, 2 * h, 2 * h))
+
+    def _phys_k(self, sel):
+        for geo, pix in getattr(self._screenshot, 'screens_raw', None) or []:
+            if geo.contains(sel.center()) and geo.width():
+                return pix.width() / geo.width()
+        return 1.0
 
     def _paint_size(self, painter, sel):
         """네모 아래에 실제로 캡처될 크기 (원래 해상도 픽셀)."""
         from PyQt5.QtGui import QFont
         if sel.width() < 6 or sel.height() < 6:
             return
-        k = 1.0
-        for geo, pix in getattr(self._screenshot, 'screens_raw', None) or []:
-            if geo.contains(sel.center()) and geo.width():
-                k = pix.width() / geo.width()
-        text = f'{round((sel.width() + 10) * k)} × {round((sel.height() + 10) * k)}'
+        pad = 0 if self._adjust else 2 * self.PAD
+        k = self._phys_k(sel)
+        text = f'{round((sel.width() + pad) * k)} × {round((sel.height() + pad) * k)}'
         f = QFont()
         f.setPointSize(9)
         f.setBold(True)
         painter.setFont(f)
         fm = painter.fontMetrics()
-        box = QRect(sel.left(), sel.bottom() + 6, fm.horizontalAdvance(text) + 12, fm.height() + 4)
+        box = QRect(sel.left(), sel.bottom() + 8, fm.horizontalAdvance(text) + 12, fm.height() + 4)
         if box.bottom() > self.height() - 2:
-            box.moveBottom(sel.top() - 6)
+            box.moveBottom(sel.top() - 8)
+        painter.setPen(Qt.NoPen)
         painter.fillRect(box, QColor('#f7c948'))
         painter.setPen(QColor('#3A2E12'))
         painter.drawText(box, Qt.AlignCenter, text)
 
-    def _paint_banner(self, painter):
-        """첫 화면(주 모니터) 위쪽 가운데에 노란 안내 상자."""
+    def _button_rects(self, sel):
+        """[취소 Esc] [캡처 Enter] — 네모 오른쪽 아래 (자리가 없으면 위)."""
+        from PyQt5.QtGui import QFont, QFontMetrics
+        f = QFont()
+        f.setPointSize(9)
+        fm = QFontMetrics(f)
+        h = fm.height() + 12
+        wc, wo = fm.horizontalAdvance('취소 Esc') + 22, fm.horizontalAdvance('캡처 Enter') + 22
+        y = sel.bottom() + 8
+        if y + h > self.height() - 2:
+            y = sel.top() - 8 - h
+        y = max(2, y)
+        x2 = min(sel.right(), self.width() - 2)
+        ok = QRect(x2 - wo, y, wo, h)
+        cancel = QRect(ok.left() - 6 - wc, y, wc, h)
+        return cancel, ok, f
+
+    def _paint_buttons(self, painter, sel):
+        cancel, ok, f = self._button_rects(sel)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setFont(f)
+        painter.setPen(QPen(QColor('#D1D5DB'), 1))
+        painter.setBrush(QColor('white'))
+        painter.drawRoundedRect(cancel, 6, 6)
+        painter.setPen(QColor('#1E293B'))
+        painter.drawText(cancel, Qt.AlignCenter, '취소 Esc')
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor('#3A2E12'))
+        painter.drawRoundedRect(ok, 6, 6)
+        f.setBold(True)
+        painter.setFont(f)
+        painter.setPen(QColor('white'))
+        painter.drawText(ok, Qt.AlignCenter, '캡처 Enter')
+        painter.setRenderHint(QPainter.Antialiasing, False)
+
+    def _paint_banner(self, painter, banner):
+        """주 모니터 위쪽 가운데에 노란 안내 상자."""
         from PyQt5.QtGui import QFont
-        big, small = self._banner
+        big, small = banner
         prim = QApplication.primaryScreen().geometry().translated(-self.geometry().x(), -self.geometry().y())
         f1, f2 = QFont(), QFont()
-        f1.setPointSize(12)
-        f1.setBold(True)
+        f1.setPointSize(11 if small else 10)
+        f1.setBold(bool(small))
         f2.setPointSize(10)
         painter.setFont(f1)
         w1, h1 = painter.fontMetrics().horizontalAdvance(big), painter.fontMetrics().height()
         painter.setFont(f2)
-        w2, h2 = painter.fontMetrics().horizontalAdvance(small), painter.fontMetrics().height()
-        w, h = max(w1, w2) + 40, h1 + h2 + 26
-        box = QRect(prim.center().x() - w // 2, prim.top() + 40, w, h)
+        w2, h2 = (painter.fontMetrics().horizontalAdvance(small), painter.fontMetrics().height()) if small else (0, 0)
+        w = max(w1, w2) + 36
+        h = h1 + (h2 + 4 if small else 0) + 18
+        box = QRect(prim.center().x() - w // 2, prim.top() + 24, w, h)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(QPen(QColor('#E9C74A'), 1))
         painter.setBrush(QColor('#FFF8DC'))
         painter.drawRoundedRect(box, 10, 10)
         painter.setPen(QColor('#3A2E12'))
         painter.setFont(f1)
-        painter.drawText(QRect(box.x(), box.y() + 10, w, h1), Qt.AlignCenter, big)
-        painter.setPen(QColor('#6B561A'))
-        painter.setFont(f2)
-        painter.drawText(QRect(box.x(), box.y() + 14 + h1, w, h2), Qt.AlignCenter, small)
+        painter.drawText(QRect(box.x(), box.y() + 9, w, h1), Qt.AlignCenter, big)
+        if small:
+            painter.setPen(QColor('#6B561A'))
+            painter.setFont(f2)
+            painter.drawText(QRect(box.x(), box.y() + 13 + h1, w, h2), Qt.AlignCenter, small)
+        painter.setRenderHint(QPainter.Antialiasing, False)
+
+    # ── 마우스 · 키 ──
+    def _hit_handle(self, pos):
+        if self._sel is None:
+            return None
+        h = self.HANDLE + 4
+        for name, pt in self._handles(self._sel).items():
+            if abs(pos.x() - pt.x()) <= h and abs(pos.y() - pt.y()) <= h:
+                return name
+        return None
+
+    _CURSORS = {'lt': Qt.SizeFDiagCursor, 'rb': Qt.SizeFDiagCursor, 'rt': Qt.SizeBDiagCursor,
+                'lb': Qt.SizeBDiagCursor, 'l': Qt.SizeHorCursor, 'r': Qt.SizeHorCursor,
+                't': Qt.SizeVerCursor, 'b': Qt.SizeVerCursor}
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self._start = event.pos()
-            self._end = event.pos()
+        if event.button() != Qt.LeftButton:
+            return
+        pos = event.pos()
+        if self._sel is not None and self._drag is None:
+            cancel, ok, _f = self._button_rects(self._sel)
+            if ok.contains(pos):
+                self._finish(self._sel)
+                return
+            if cancel.contains(pos):
+                self.close()
+                return
+            hit = self._hit_handle(pos)
+            if hit:
+                self._drag = ('resize', hit, QRect(self._sel))
+                return
+            if self._sel.contains(pos):
+                self._drag = ('move', pos, QRect(self._sel))
+                return
+        self._sel = None                       # 바깥: 새로 그리기
+        self._drag = ('new',)
+        self._start = pos
+        self._end = pos
+        self.update()
 
     def mouseMoveEvent(self, event):
-        if event.buttons() == Qt.LeftButton and self._start:
-            self._end = event.pos()
-            self.update()
+        pos = event.pos()
+        if self._drag is None:
+            if self._sel is not None:
+                hit = self._hit_handle(pos)
+                self.setCursor(self._CURSORS[hit] if hit else
+                               (Qt.SizeAllCursor if self._sel.contains(pos) else Qt.CrossCursor))
+            return
+        kind = self._drag[0]
+        if kind == 'new':
+            self._end = pos
+        elif kind == 'move':
+            start, orig = self._drag[1], self._drag[2]
+            r = orig.translated(pos - start)
+            r.moveLeft(max(0, min(r.left(), self.width() - r.width())))
+            r.moveTop(max(0, min(r.top(), self.height() - r.height())))
+            self._sel = r
+        else:
+            name, orig = self._drag[1], self._drag[2]
+            L, T, R, B = orig.left(), orig.top(), orig.right(), orig.bottom()
+            if 'l' in name:
+                L = min(pos.x(), R - 6)
+            if 'r' in name:
+                R = max(pos.x(), L + 6)
+            if 't' in name:
+                T = min(pos.y(), B - 6)
+            if 'b' in name:
+                B = max(pos.y(), T + 6)
+            self._sel = QRect(QPoint(max(0, L), max(0, T)), QPoint(min(R, self.width() - 1), min(B, self.height() - 1)))
+        self.update()
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self._start:
-            self._end = event.pos()
-            sel = QRect(self._start, self._end).normalized()
-            if sel.width() > 5 and sel.height() > 5:
-                padding = 5            # 그린 네모보다 사방 5픽셀만 넓게 (글자 끝은 지키고 옆 줄은 덜 들어오게)
-                sel = sel.adjusted(-padding, -padding, padding, padding)
-                sel = sel.intersected(QRect(0, 0, self._screenshot.width(), self._screenshot.height()))
-                cropped = hires_crop(self._screenshot, sel) or self._screenshot.copy(sel)
-                self._captured = True
-                self.chosen_rect = sel.translated(self.geometry().topLeft())   # 데스크톱 논리 좌표 (영역 기억용)
-                self.region_captured.emit(cropped)  # emit 먼저, close 나중
-            self.close()
+        if event.button() != Qt.LeftButton or self._drag is None:
+            return
+        kind = self._drag[0]
+        self._drag = None
+        if kind != 'new':
+            self.update()
+            return
+        self._end = event.pos()
+        sel = QRect(self._start, self._end).normalized()
+        self._start = self._end = None
+        if sel.width() <= 5 or sel.height() <= 5:
+            self.update()
+            if not self._adjust:
+                self.close()
+            return
+        if self._adjust:
+            self._sel = sel                    # 멈추고 다듬기
+            self.update()
+            return
+        pad = self.PAD                         # 놓자마자: 그린 네모보다 사방 5픽셀만 넓게
+        self._finish(sel.adjusted(-pad, -pad, pad, pad))
+
+    def mouseDoubleClickEvent(self, event):
+        if self._sel is not None and self._sel.contains(event.pos()):
+            self._finish(self._sel)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
             self.close()
+        elif event.key() in (Qt.Key_Return, Qt.Key_Enter) and self._sel is not None:
+            self._finish(self._sel)
+
+    def _finish(self, sel):
+        if self._captured:
+            return
+        sel = sel.intersected(QRect(0, 0, self._screenshot.width(), self._screenshot.height()))
+        if sel.isEmpty():
+            self.close()
+            return
+        cropped = hires_crop(self._screenshot, sel) or self._screenshot.copy(sel)
+        self._captured = True
+        self.chosen_rect = sel.translated(self.geometry().topLeft())   # 데스크톱 논리 좌표
+        self.region_captured.emit(cropped)  # emit 먼저, close 나중
+        self.close()
 
     def closeEvent(self, event):
         if not self._captured:
@@ -480,51 +663,25 @@ def screen_rects():
     return [s.geometry().getRect() for s in QApplication.screens()]
 
 
-def crop_desktop(rect: QRect) -> QPixmap:
-    """데스크톱 논리 좌표 rect를 지금 화면에서 바로 잘라 온다 (기억한 캡처 영역 — 원래 해상도로)."""
-    shot = grab_fullscreen()
-    virtual = QRect()
-    for screen in QApplication.screens():
-        virtual = virtual.united(screen.geometry())
-    rel = rect.translated(-virtual.x(), -virtual.y()).intersected(QRect(0, 0, shot.width(), shot.height()))
-    return hires_crop(shot, rel) or shot.copy(rel)
 
+def open_overlay(kind):
+    """캡처 화면을 설정(메뉴 → 설정 → 캡처 영역)대로 만든다. kind: 'doc'(공문) · 'memo' · 'shot'(업무 메모 스크린샷).
+    캡처하면 그 영역을 기억해 두고, 다음번에 미리 띄운다 (지난 영역 미리 띄우기가 켜져 있을 때)."""
+    import capture_area
+    cfg = capture_area.load()
+    preset = None
+    if cfg['adjust'] and cfg['remember']:
+        r = cfg['rects'].get(kind)
+        if r and capture_area.fits_screens(r, screen_rects()):
+            preset = QRect(*r)
+    tip = '캡처할 곳을 드래그하세요 · 놓은 뒤 크기를 다듬을 수 있어요 · Esc 취소' if cfg['adjust'] else None
+    ov = ScreenCaptureOverlay(grab_fullscreen(), adjust=cfg['adjust'], preset=preset, tip=tip)
 
-class CaptureFlash(QWidget):
-    """기억한 영역을 바로 캡처했을 때 그 자리를 노란 테두리로 잠깐 보여 준다 (마우스는 그대로 통과)."""
-
-    def __init__(self, rect: QRect, note='📸 저장한 영역을 캡처했어요 · 바꾸기: 업무창 … → 설정 → 캡처 영역', ms=900):
-        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-                         | Qt.WindowTransparentForInput)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self._note = note
-        self._box = QRect(4, 4, rect.width(), rect.height())
-        from PyQt5.QtGui import QFont, QFontMetrics
-        f = QFont()
-        f.setPointSize(9)
-        self._font = f
-        tip_w = QFontMetrics(f).horizontalAdvance(note) + 24      # 영역이 좁아도 안내 글은 다 보이게
-        self.setGeometry(rect.x() - 4, rect.y() - 4, max(rect.width() + 8, tip_w + 8), rect.height() + 44)
-        from PyQt5.QtCore import QTimer
-        self._timer = QTimer(self)                 # 창과 함께 지워지는 타이머 (먼저 지워져도 안전)
-        self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self.close)
-        self._timer.start(ms)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QPen(QColor('#F7C948'), 3))
-        p.setBrush(Qt.NoBrush)
-        p.drawRect(self._box)
-        p.setFont(self._font)
-        fm = p.fontMetrics()
-        w = min(fm.horizontalAdvance(self._note) + 20, self.width() - 4)
-        tip = QRect(self._box.left(), self._box.bottom() + 6, w, fm.height() + 10)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(30, 41, 59, 235))
-        p.drawRoundedRect(tip, 7, 7)
-        p.setPen(QColor('white'))
-        p.drawText(tip, Qt.AlignCenter, self._note)
+    def _remember(_pm):
+        if ov.chosen_rect is not None:
+            try:
+                capture_area.save_rect(kind, ov.chosen_rect)
+            except Exception:
+                pass
+    ov.region_captured.connect(_remember)
+    return ov

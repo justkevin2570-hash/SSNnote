@@ -1,95 +1,141 @@
-"""공문 캡처 영역 기억하기 — 처음 한 번 드래그 · 다음부터 바로 캡처 · 메뉴에서 바꾸기."""
+"""캡처 화면: 놓은 뒤 크기 다듬기 · 지난 영역 미리 띄우기 · 메뉴 설정."""
 import sys
 
 import pytest
 
 pytest.importorskip('PyQt5')
 
-import capture_area as ca
-
-SCREENS = [(0, 0, 1920, 1080)]
-
-
-def test_decide():
-    assert ca.decide({'mode': 'saved', 'rect': None}, SCREENS) == 'first'
-    assert ca.decide({'mode': 'saved', 'rect': [100, 100, 600, 200]}, SCREENS) == 'instant'
-    assert ca.decide({'mode': 'saved', 'rect': [1800, 100, 600, 200]}, SCREENS) == 'moved'   # 화면 밖
-    assert ca.decide({'mode': 'drag', 'rect': [100, 100, 600, 200]}, SCREENS) == 'drag'
-    two = SCREENS + [(1920, 0, 1920, 1080)]
-    assert ca.decide({'mode': 'saved', 'rect': [2000, 100, 600, 200]}, two) == 'instant'   # 둘째 화면
-
 
 @pytest.fixture
-def ed(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch):
     from unittest.mock import MagicMock
     sys.modules.setdefault('winreg', MagicMock())
     import db
     monkeypatch.setattr(db, 'DB_DIR', str(tmp_path))
     monkeypatch.setattr(db, 'DB_PATH', str(tmp_path / 'ssnnote.db'))
     db.init_db()
-    monkeypatch.setenv('APPDATA', str(tmp_path))
     from PyQt5.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
-    import ai_client
-    monkeypatch.setattr(ai_client, 'load_ai_mode', lambda: 'none')
-    import document_editor as de
-    monkeypatch.setattr(de, 'load_ai_mode', lambda: 'none')
-    monkeypatch.setattr(de.DocumentEditorWindow, '_STATE_FILE', str(tmp_path / 'st.json'))
-    w = de.DocumentEditorWindow()
-    w.show()
-    app.processEvents()
-    got = []
-    monkeypatch.setattr(w, '_on_capture_complete', lambda pm: got.append(pm))
-    yield w, got, app
-    if getattr(w, '_overlay', None) is not None:
-        w._overlay.close()
-    if getattr(w, '_capture_flash', None) is not None:
-        w._capture_flash.close()
-    w.close()
+    made = []
+    yield app, made
+    for w in made:
+        w.close()
+
+
+def _ev(kind, x, y):
+    from PyQt5.QtCore import QPoint, Qt, QEvent
+    from PyQt5.QtGui import QMouseEvent
+    t = {'press': QEvent.MouseButtonPress, 'move': QEvent.MouseMove, 'release': QEvent.MouseButtonRelease,
+         'dbl': QEvent.MouseButtonDblClick}[kind]
+    return QMouseEvent(t, QPoint(x, y), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
 
 
 def _drag(ov, a, b):
-    from PyQt5.QtCore import QPoint, Qt, QEvent
-    from PyQt5.QtGui import QMouseEvent
-    ov.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, QPoint(*a), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
-    ov.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPoint(*b), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
-    ov.grab()                                          # 안내 · 크기 글자 그리기
-    ov.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, QPoint(*b), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    ov.mousePressEvent(_ev('press', *a))
+    ov.mouseMoveEvent(_ev('move', *b))
+    ov.grab()                                              # 그리기 (안내 · 크기 · 손잡이 · 단추)
+    ov.mouseReleaseEvent(_ev('release', *b))
 
 
-def test_first_time_drag_saves_then_instant(ed):
-    w, got, app = ed
-    w._show_capture_overlay()
-    assert w._capture_how == 'first' and w._overlay._banner[0].startswith('📌 처음 한 번만')
-    _drag(w._overlay, (40, 30), (200, 90))
+def _overlay(env, **kw):
+    from PyQt5.QtGui import QPixmap, QColor
+    from capture import ScreenCaptureOverlay
+    app, made = env
+    shot = QPixmap(800, 600)
+    shot.fill(QColor('white'))
+    ov = ScreenCaptureOverlay(shot, **kw)
+    got, cancel = [], []
+    ov.region_captured.connect(got.append)
+    ov.cancelled.connect(lambda: cancel.append(1))
+    made.append(ov)
+    return ov, got, cancel
+
+
+def test_adjust_stops_then_resize_move_enter(env):
+    from PyQt5.QtCore import Qt, QRect
+    from PyQt5.QtGui import QKeyEvent
+    from PyQt5.QtCore import QEvent
+    ov, got, _c = _overlay(env, adjust=True)
+    _drag(ov, (100, 100), (300, 200))
+    assert got == [] and ov._sel == QRect(100, 100, 201, 101)           # 멈춤: 아직 캡처 안 함
+    _drag(ov, (300, 200), (400, 250))                                   # 오른쪽 아래 손잡이로 크기
+    assert ov._sel == QRect(100, 100, 301, 151)
+    _drag(ov, (200, 150), (220, 160))                                   # 안쪽을 끌어 옮기기
+    assert ov._sel == QRect(120, 110, 301, 151)
+    ov.grab()
+    ov.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier))
+    assert len(got) == 1 and (got[0].width(), got[0].height()) == (301, 151)   # 보이는 네모 그대로 (여백 없음)
+    assert ov.chosen_rect.getRect()[2:] == (301, 151)
+
+
+def test_adjust_outside_drag_redraws_and_double_click(env):
+    from PyQt5.QtCore import QRect
+    ov, got, _c = _overlay(env, adjust=True)
+    _drag(ov, (100, 100), (200, 150))
+    _drag(ov, (500, 400), (600, 450))                                   # 바깥을 드래그: 새로 그리기
+    assert ov._sel == QRect(500, 400, 101, 51) and got == []
+    ov.mouseDoubleClickEvent(_ev('dbl', 550, 420))
     assert len(got) == 1
+
+
+def test_adjust_buttons(env):
+    ov, got, cancel = _overlay(env, adjust=True)
+    _drag(ov, (100, 100), (300, 200))
+    c, ok, _f = ov._button_rects(ov._sel)
+    ov.mousePressEvent(_ev('press', ok.center().x(), ok.center().y()))
+    assert len(got) == 1
+    ov2, got2, cancel2 = _overlay(env, adjust=True)
+    _drag(ov2, (100, 100), (300, 200))
+    c, ok, _f = ov2._button_rects(ov2._sel)
+    ov2.mousePressEvent(_ev('press', c.center().x(), c.center().y()))
+    assert got2 == [] and cancel2 == [1]
+
+
+def test_preset_and_instant_mode(env):
+    from PyQt5.QtCore import QRect
+    ov, got, _c = _overlay(env, adjust=True, preset=QRect(50, 60, 200, 100))
+    assert ov._sel == QRect(50, 60, 200, 100)
+    ov.grab()
+    ov2, got2, _c2 = _overlay(env, adjust=False, preset=QRect(50, 60, 200, 100))
+    assert ov2._sel is None                                             # 놓자마자 캡처: 미리 띄우지 않음
+    _drag(ov2, (100, 100), (160, 130))
+    assert (got2[0].width(), got2[0].height()) == (71, 41)              # 예전처럼 사방 5픽셀 여백
+
+
+def test_open_overlay_remembers_per_kind(env):
+    import capture_area as ca
+    from capture import open_overlay
+    app, made = env
+    ov = open_overlay('doc')
+    made.append(ov)
+    assert ov._adjust and ov._sel is None
+    _drag(ov, (40, 30), (200, 90))
+    ov._finish(ov._sel)
+    assert ca.load()['rects'] == {'doc': [40, 30, 161, 61]}
+    ov = open_overlay('doc')                                            # 다음번: 지난 영역이 미리
+    made.append(ov)
+    assert ov._sel.getRect() == (40, 30, 161, 61)
+    shot = open_overlay('shot')                                         # 다른 캡처는 따로
+    made.append(shot)
+    assert shot._sel is None
+    ca.set_option('remember', False)
+    ov = open_overlay('doc')
+    made.append(ov)
+    assert ov._sel is None
+    ca.set_option('adjust', False)
+    ov = open_overlay('doc')
+    made.append(ov)
+    assert not ov._adjust
+    ca.clear_rects()
+    assert ca.load()['rects'] == {}
+
+
+def test_load_migrates_v388(env):
+    import json
+    import db
+    import capture_area as ca
+    db.set_setting(ca.SETTING_KEY, json.dumps({'mode': 'saved', 'rect': [1, 2, 300, 100]}))
     cfg = ca.load()
-    assert cfg['rect'] == [35, 25, 171, 71] and cfg['mode'] == 'saved'
-    w._show_capture_overlay()                          # 다음부터: 드래그 없이 바로
-    assert w._capture_how == 'instant' and w._overlay is None
-    assert len(got) == 2 and (got[1].width(), got[1].height()) == (171, 71)
-    assert w._capture_flash is not None
-
-
-def test_drag_mode_and_moved(ed):
-    w, got, app = ed
-    ca.save_rect((35, 25, 171, 71))
-    ca.set_mode('drag')
-    w._show_capture_overlay()
-    assert w._capture_how == 'drag' and w._overlay._banner is None
-    _drag(w._overlay, (10, 10), (60, 60))
-    assert ca.load()['rect'] == [35, 25, 171, 71]          # 매번 드래그: 기억한 영역은 그대로
-    ca.set_mode('saved')
-    ca.save_rect((50000, 10, 100, 100))                     # 화면 밖 (모니터를 뺌)
-    w._show_capture_overlay()
-    assert w._capture_how == 'moved' and '화면 구성' in w._overlay._banner[0]
-
-
-def test_define_only_saves(ed):
-    w, got, app = ed
-    w._start_capture(define=True)
-    w._show_capture_overlay()
-    assert w._capture_how == 'define'
-    _drag(w._overlay, (20, 20), (120, 70))
-    assert got == []                                        # 캡처(글자 읽기)는 하지 않음
-    assert ca.load()['rect'] == [15, 15, 111, 61]
+    assert cfg['adjust'] and cfg['remember'] and cfg['rects'] == {'doc': [1, 2, 300, 100]}
+    assert ca.fits_screens([1, 2, 300, 100], [(0, 0, 800, 600)])
+    assert not ca.fits_screens([700, 2, 300, 100], [(0, 0, 800, 600)])

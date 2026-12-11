@@ -499,8 +499,8 @@ class _InlineNoteEdit(QWidget):
         QTimer.singleShot(250, self._show_inline_capture_overlay)
 
     def _show_inline_capture_overlay(self):
-        screenshot = grab_fullscreen()
-        self._overlay = ScreenCaptureOverlay(screenshot)
+        from capture import open_overlay
+        self._overlay = open_overlay('shot')
         self._overlay.region_captured.connect(self._on_inline_capture_complete)
         self._overlay.cancelled.connect(self._restore_inline_window)
         self._overlay.show()

@@ -3284,14 +3284,11 @@ class DocumentEditorWindow(QMainWindow):
         super().closeEvent(event)
 
     # ── 캡처 ──────────────────────────────────────────────────────
-    def _start_capture(self, extra_hide=(), define=False):
+    def _start_capture(self, extra_hide=()):
         """공문 캡처 (Ctrl+Shift+X·[공문 캡처]). AI가 연결되어 있으면 왼쪽 「받은 공문」 칸에서 분석하고,
         AI가 꺼져 있으면 글자만 읽어 제목·관련 번호 칸에 넣는다. extra_hide: 캡처하는 동안 숨길 다른 창.
-        캡처 영역을 기억해 두었으면 드래그 없이 그 영역을 바로 캡처한다 (capture_area).
-        define=True: 메뉴 → 설정 → 캡처 영역 → 영역 다시 정하기 — 영역만 저장하고 캡처는 하지 않음."""
+        캡처 화면은 놓은 뒤 크기를 다듬고 Enter로 캡처 (지난 영역을 미리 띄움 — capture.open_overlay)."""
         self._capturing = True
-        self._capture_define = define
-        self._capture_was_visible = self.isVisible()
         self._capture_hidden = [w for w in extra_hide if w.isVisible()]
         for w in self._capture_hidden:
             w.hide()
@@ -3300,43 +3297,13 @@ class DocumentEditorWindow(QMainWindow):
         self._later(250, self._show_capture_overlay)
 
     def _show_capture_overlay(self):
-        import capture_area
-        from PyQt5.QtCore import QRect
-        from capture import grab_fullscreen, ScreenCaptureOverlay, screen_rects, crop_desktop, CaptureFlash
-        cfg = capture_area.load()
-        how = 'define' if getattr(self, '_capture_define', False) else capture_area.decide(cfg, screen_rects())
-        self._capture_how = how
-        self._overlay = None
-        if how == 'instant':                               # 기억한 영역을 바로
-            rect = QRect(*cfg['rect'])
-            pixmap = crop_desktop(rect)
-            self._capture_flash = CaptureFlash(rect)
-            self._capture_flash.show()
-            self._on_capture_complete(pixmap)
-            return
-        screenshot = grab_fullscreen()
-        self._overlay = ScreenCaptureOverlay(screenshot, banner=capture_area.BANNERS.get(how))
-        self._overlay.region_captured.connect(self._on_overlay_captured)
+        from capture import open_overlay
+        self._overlay = open_overlay('doc')
+        self._overlay.region_captured.connect(self._on_capture_complete)
         self._overlay.cancelled.connect(self._restore_after_capture)
         self._overlay.show()
         self._overlay.activateWindow()
-
-    def _on_overlay_captured(self, pixmap):
-        import capture_area
-        from capture import CaptureFlash
-        how = getattr(self, '_capture_how', 'drag')
-        rect = getattr(self._overlay, 'chosen_rect', None)
-        if how in ('first', 'moved', 'define') and rect is not None:
-            capture_area.save_rect(rect)                  # 다음부터 이 영역을 바로 캡처
-        if how == 'define':
-            self._disconnect_overlay()
-            self._restore_after_capture()
-            if rect is not None:
-                self._capture_flash = CaptureFlash(rect, '✓ 캡처 영역을 저장했어요 · Ctrl+Shift+X를 누르면 이 영역을 바로 캡처해요',
-                                                   ms=1800)
-                self._capture_flash.show()
-            return
-        self._on_capture_complete(pixmap)
+        self._overlay.setFocus()
 
     def _disconnect_overlay(self):
         ov = getattr(self, '_overlay', None)
@@ -3351,10 +3318,6 @@ class DocumentEditorWindow(QMainWindow):
         for w in getattr(self, '_capture_hidden', []):
             w.show()
         self._capture_hidden = []
-        if getattr(self, '_capture_define', False) and not getattr(self, '_capture_was_visible', True):
-            self._capture_define = False
-            return                                        # 영역만 정했으면 닫혀 있던 공문 창은 그대로
-        self._capture_define = False
         self.show()
         self.raise_()
         self.activateWindow()
