@@ -64,9 +64,10 @@ class ScreenCaptureOverlay(QWidget):
     region_captured = pyqtSignal(QPixmap)
     cancelled = pyqtSignal()
 
-    def __init__(self, screenshot: QPixmap):
+    def __init__(self, screenshot: QPixmap, banner=None):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self._screenshot = screenshot
+        self._banner = banner          # (큰 글, 작은 글) — 처음 영역 정할 때 안내
         self._start: QPoint | None = None
         self._end: QPoint | None = None
         self._captured = False
@@ -89,6 +90,57 @@ class ScreenCaptureOverlay(QWidget):
             pen = QPen(QColor('#f7c948'), 2)
             painter.setPen(pen)
             painter.drawRect(sel)
+            self._paint_size(painter, sel)
+        if self._banner:
+            self._paint_banner(painter)
+
+    def _paint_size(self, painter, sel):
+        """네모 아래에 실제로 캡처될 크기 (원래 해상도 픽셀)."""
+        from PyQt5.QtGui import QFont
+        if sel.width() < 6 or sel.height() < 6:
+            return
+        k = 1.0
+        for geo, pix in getattr(self._screenshot, 'screens_raw', None) or []:
+            if geo.contains(sel.center()) and geo.width():
+                k = pix.width() / geo.width()
+        text = f'{round((sel.width() + 10) * k)} × {round((sel.height() + 10) * k)}'
+        f = QFont()
+        f.setPointSize(9)
+        f.setBold(True)
+        painter.setFont(f)
+        fm = painter.fontMetrics()
+        box = QRect(sel.left(), sel.bottom() + 6, fm.horizontalAdvance(text) + 12, fm.height() + 4)
+        if box.bottom() > self.height() - 2:
+            box.moveBottom(sel.top() - 6)
+        painter.fillRect(box, QColor('#f7c948'))
+        painter.setPen(QColor('#3A2E12'))
+        painter.drawText(box, Qt.AlignCenter, text)
+
+    def _paint_banner(self, painter):
+        """첫 화면(주 모니터) 위쪽 가운데에 노란 안내 상자."""
+        from PyQt5.QtGui import QFont
+        big, small = self._banner
+        prim = QApplication.primaryScreen().geometry().translated(-self.geometry().x(), -self.geometry().y())
+        f1, f2 = QFont(), QFont()
+        f1.setPointSize(12)
+        f1.setBold(True)
+        f2.setPointSize(10)
+        painter.setFont(f1)
+        w1, h1 = painter.fontMetrics().horizontalAdvance(big), painter.fontMetrics().height()
+        painter.setFont(f2)
+        w2, h2 = painter.fontMetrics().horizontalAdvance(small), painter.fontMetrics().height()
+        w, h = max(w1, w2) + 40, h1 + h2 + 26
+        box = QRect(prim.center().x() - w // 2, prim.top() + 40, w, h)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor('#E9C74A'), 1))
+        painter.setBrush(QColor('#FFF8DC'))
+        painter.drawRoundedRect(box, 10, 10)
+        painter.setPen(QColor('#3A2E12'))
+        painter.setFont(f1)
+        painter.drawText(QRect(box.x(), box.y() + 10, w, h1), Qt.AlignCenter, big)
+        painter.setPen(QColor('#6B561A'))
+        painter.setFont(f2)
+        painter.drawText(QRect(box.x(), box.y() + 14 + h1, w, h2), Qt.AlignCenter, small)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -110,6 +162,7 @@ class ScreenCaptureOverlay(QWidget):
                 sel = sel.intersected(QRect(0, 0, self._screenshot.width(), self._screenshot.height()))
                 cropped = hires_crop(self._screenshot, sel) or self._screenshot.copy(sel)
                 self._captured = True
+                self.chosen_rect = sel.translated(self.geometry().topLeft())   # 데스크톱 논리 좌표 (영역 기억용)
                 self.region_captured.emit(cropped)  # emit 먼저, close 나중
             self.close()
 
@@ -419,3 +472,59 @@ def hires_crop(screenshot: QPixmap, sel: QRect):
         out.setDevicePixelRatio(1.0)
         return out
     return None
+
+
+
+def screen_rects():
+    """지금 화면들의 논리 영역 [(x, y, w, h)]."""
+    return [s.geometry().getRect() for s in QApplication.screens()]
+
+
+def crop_desktop(rect: QRect) -> QPixmap:
+    """데스크톱 논리 좌표 rect를 지금 화면에서 바로 잘라 온다 (기억한 캡처 영역 — 원래 해상도로)."""
+    shot = grab_fullscreen()
+    virtual = QRect()
+    for screen in QApplication.screens():
+        virtual = virtual.united(screen.geometry())
+    rel = rect.translated(-virtual.x(), -virtual.y()).intersected(QRect(0, 0, shot.width(), shot.height()))
+    return hires_crop(shot, rel) or shot.copy(rel)
+
+
+class CaptureFlash(QWidget):
+    """기억한 영역을 바로 캡처했을 때 그 자리를 노란 테두리로 잠깐 보여 준다 (마우스는 그대로 통과)."""
+
+    def __init__(self, rect: QRect, note='📸 저장한 영역을 캡처했어요 · 바꾸기: 업무창 … → 설정 → 캡처 영역', ms=900):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+                         | Qt.WindowTransparentForInput)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self._note = note
+        self._box = QRect(4, 4, rect.width(), rect.height())
+        from PyQt5.QtGui import QFont, QFontMetrics
+        f = QFont()
+        f.setPointSize(9)
+        self._font = f
+        tip_w = QFontMetrics(f).horizontalAdvance(note) + 24      # 영역이 좁아도 안내 글은 다 보이게
+        self.setGeometry(rect.x() - 4, rect.y() - 4, max(rect.width() + 8, tip_w + 8), rect.height() + 44)
+        from PyQt5.QtCore import QTimer
+        self._timer = QTimer(self)                 # 창과 함께 지워지는 타이머 (먼저 지워져도 안전)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.close)
+        self._timer.start(ms)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor('#F7C948'), 3))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(self._box)
+        p.setFont(self._font)
+        fm = p.fontMetrics()
+        w = min(fm.horizontalAdvance(self._note) + 20, self.width() - 4)
+        tip = QRect(self._box.left(), self._box.bottom() + 6, w, fm.height() + 10)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(30, 41, 59, 235))
+        p.drawRoundedRect(tip, 7, 7)
+        p.setPen(QColor('white'))
+        p.drawText(tip, Qt.AlignCenter, self._note)
