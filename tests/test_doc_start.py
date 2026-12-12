@@ -157,3 +157,26 @@ def test_quick_fields_drops_labels():
     assert de._quick_fields('관련 교육과정과-12873(2026. 11. 18.)')[1] == '교육과정과-12873(2026. 11. 18.)'
     assert de._quick_fields('시행  교육과정과-12873 (2026. 11. 18.)')[1] == '교육과정과-12873(2026. 11. 18.)'
     assert de._quick_fields('관련과-12(2026. 1. 2.)')[1] == '관련과-12(2026. 1. 2.)'      # 부서 이름은 그대로
+
+
+def test_ai_fail_hint_when_fields_filled(ed, monkeypatch):
+    """AI가 못 읽어도 PC 글자 인식으로 칸을 채웠으면 「못 읽었어요」 대신 채운 칸을 알려 준다 (순서 상관없이)."""
+    w, de, db, app = ed
+    from PyQt5.QtGui import QPixmap
+    monkeypatch.setattr(de, 'load_ai_mode', lambda: 'claude')
+    monkeypatch.setattr(w.panel, '_analyze', lambda: None)
+    monkeypatch.setattr(w, '_restore_after_capture', lambda: None)
+    w._overlay = None
+    # ① PC 글자 인식이 먼저 채우고 AI가 실패
+    w._on_capture_complete(QPixmap(20, 20))
+    w._quick_fill_from_ocr('제목 2학기 진로교육 운영 계획 제출\n진로교육과-1234 (2026. 11. 10.)')
+    w._on_panel_status('분석 실패', 'error')
+    assert '읽지 못했어요' not in w.lbl_hint.text() and '채웠어요' in w.lbl_hint.text()
+    # ② AI가 먼저 실패하고 PC 글자 인식이 나중에 채움
+    w.title_input.clear()
+    w.ref_input.clear()
+    w._on_capture_complete(QPixmap(20, 20))
+    w._on_panel_status('분석 실패', 'error')
+    assert '읽지 못했어요' in w.lbl_hint.text()
+    w._quick_fill_from_ocr('진로교육과-1234 (2026. 11. 10.)')
+    assert '관련 번호를 채웠어요' in w.lbl_hint.text() and '읽지 못했어요' not in w.lbl_hint.text()

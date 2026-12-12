@@ -1987,8 +1987,20 @@ class DocumentEditorWindow(QMainWindow):
 
     def _on_panel_status(self, text, state):
         if state == 'done':
+            self._ai_failed = False
             self._set_hint(*_capture_result_hint(getattr(self, '_cap_got', {'title': True, 'ref': True})))
         elif state == 'error':
+            self._ai_failed = True
+            self._hint_after_ai_fail()
+
+    def _hint_after_ai_fail(self):
+        """AI가 못 읽었어도 PC 글자 인식으로 채운 칸이 있으면 그걸 알려 준다 (칸이 채워졌는데 「못 읽었어요」가 뜨지 않게)."""
+        got = getattr(self, '_cap_got', None) or {}
+        if got.get('title') or got.get('ref'):
+            text, _state = _capture_result_hint(got)
+            self._set_hint(text + '&nbsp; <span style="color:%s">(AI 정리는 실패 — 맞는지 확인해 주세요)</span>'
+                           % C.MUTED, 'done')
+        else:
             self._set_hint('⚠ 공문을 읽지 못했어요. 다시 캡처해 보세요', 'error')
 
     def _update_ai_dot(self):
@@ -3352,6 +3364,7 @@ class DocumentEditorWindow(QMainWindow):
             self._ocr_fallback(pixmap, self._capture_target())
             return
         self._ai_filled = False
+        self._ai_failed = False
         self._cap_got = {'title': False, 'ref': False}     # 이번 캡처로 찾은 칸 (끝나면 안내 줄에 알려 줌)
         self.panel.add_capture(pixmap)
         self._set_hint('⏳ 받은 공문을 읽는 중…', 'busy')
@@ -3407,6 +3420,8 @@ class DocumentEditorWindow(QMainWindow):
                 box.setText(value)
                 box.setCursorPosition(0)          # 긴 번호도 앞부분부터 보이게
                 setattr(self, key, value)
+        if getattr(self, '_ai_failed', False):        # AI가 먼저 실패한 뒤 PC 글자 인식이 채웠으면 안내도 바꿈
+            self._hint_after_ai_fail()
 
     def _received_context(self) -> str:
         """AI 대화·자동 초안에 함께 보낼 받은 공문 정리 (받은 공문 칸에 내용이 있을 때)."""
