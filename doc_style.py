@@ -114,15 +114,54 @@ def search_similar(title: str, docs: list, doc_type: str = None, top_k: int = 2)
              'doc_type': pool[i].get('doc_type', ''), 'score': round(s, 3)} for s, i in picked]
 
 
+# ── 학교 공문 예시로 채우기 ─────────────────────────────────────
+
+_SAMPLE_TYPES = {'결과 보고': 'result_report', '제출': 'submit'}     # 나머지는 general
+
+
+def sample_docs() -> list:
+    """doc_examples의 학교 공문 예시를 search_similar가 받는 모양으로."""
+    from doc_examples import EXAMPLES
+    return [{'title': e['제목'], 'content': e['본문'], 'doc_type': _SAMPLE_TYPES.get(e['종류'], 'general')}
+            for e in EXAMPLES]
+
+
+def with_samples(title: str, examples: list, doc_type: str = None, top_k: int = 2) -> list:
+    """내 저장 공문으로 top_k개를 못 채우면 학교 공문 예시에서 비슷한 것(없으면 같은 종류)으로 채운다.
+    내 공문이 쌓일수록 내 것이 먼저 쓰인다. 채운 것에는 'sample': True."""
+    examples = list(examples or [])
+    if len(examples) >= top_k or not (title or '').strip():
+        return examples
+    have = {d['title'] for d in examples}
+    try:
+        more = search_similar(title, sample_docs(), doc_type=doc_type, top_k=top_k)
+    except Exception:
+        return examples
+    for d in more:
+        if len(examples) >= top_k:
+            break
+        if d['title'] not in have:
+            examples.append(dict(d, sample=True))
+    return examples
+
+
 def examples_prompt(examples: list) -> str:
-    """찾은 공문 → AI에 함께 보낼 예시 글."""
+    """찾은 공문 → AI에 함께 보낼 예시 글. 내 공문과 다른 학교 공문 예시는 따로 알려 준다."""
     if not examples:
         return ''
-    lines = ['\n[작성자가 예전에 쓴 공문 — 문체·표현·항목 구성·띄어쓰기를 그대로 따르세요. '
-             '날짜·장소·수치 같은 내용은 베끼지 말고 이번 제목에 맞게 쓰세요.]']
-    for i, d in enumerate(examples, 1):
+    mine = [d for d in examples if not d.get('sample')]
+    others = [d for d in examples if d.get('sample')]
+    lines = []
+    if mine:
+        lines.append('\n[작성자가 예전에 쓴 공문 — 문체·표현·항목 구성·띄어쓰기를 그대로 따르세요. '
+                     '날짜·장소·수치 같은 내용은 베끼지 말고 이번 제목에 맞게 쓰세요.]')
+    if others:
+        lines.append('\n[다른 학교의 공문 예시 — 공문 형식(관련 · 항목 기호 · 날짜 표기 · 붙임 · 끝)과 문장 투만 참고하세요. '
+                     '기관명 · 날짜 · 내용은 베끼지 마세요.' + (' 문체는 작성자의 공문을 먼저 따르세요.]' if mine else ']'))
+    for i, d in enumerate(mine + others, 1):
         body = d['content'].strip()
         if len(body) > EXAMPLE_MAX_CHARS:
             body = body[:EXAMPLE_MAX_CHARS] + '\n…(이하 생략)'
-        lines.append(f'\n[예시 {i}] 제목: {d["title"]}\n{body}')
+        tag = '다른 학교 예시' if d.get('sample') else '예시'
+        lines.append(f'\n[{tag} {i}] 제목: {d["title"]}\n{body}')
     return '\n'.join(lines) + '\n'

@@ -1036,30 +1036,59 @@ def _school_year_bump(text):
 
 
 class PastDocumentsDialog(QDialog):
-    """「저장한 공문」: 저장한 공문을 제목으로 찾아 고르는 작은 창. 고른 공문은 chosen."""
+    """「저장한 공문」: 저장한 공문을 제목으로 찾아 고르는 작은 창. 고른 공문은 chosen.
+    위 [내 공문] [공문 예시]로 바꾸면 다른 학교의 공문 예시(doc_examples)를 종류별로 보고 [이걸로 시작]할 수 있다."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        from PyQt5.QtWidgets import QListWidget, QListWidgetItem
+        from PyQt5.QtWidgets import QListWidget, QListWidgetItem, QPlainTextEdit
         self.setWindowTitle('저장한 공문')
         self.setStyleSheet(_style())
         self.setMinimumSize(460, 420)
         self.chosen = None
+        self.mode = 'mine'
         v = QVBoxLayout(self)
         v.setContentsMargins(16, 14, 16, 14)
         v.setSpacing(8)
+        tabs = QHBoxLayout()
+        tabs.setSpacing(6)
+        self.b_mine = QPushButton('내 공문')
+        self.b_samples = QPushButton('공문 예시')
+        for b, m in ((self.b_mine, 'mine'), (self.b_samples, 'samples')):
+            b.setCheckable(True)
+            b.setFixedHeight(30)
+            b.setStyleSheet(f'QPushButton {{ border-radius: 15px; padding: 0 14px; }}'
+                            f'QPushButton:checked {{ background: {C.ACCENT}; color: white; border-color: {C.ACCENT}; }}')
+            b.clicked.connect(lambda _c, m=m: self._set_mode(m))
+            tabs.addWidget(b)
+        tabs.addStretch()
+        v.addLayout(tabs)
         self.search = QLineEdit()
         self.search.setPlaceholderText('제목으로 찾기')
         self.search.setFixedHeight(34)
         v.addWidget(self.search)
         self.list = QListWidget()
         self.list.setObjectName('PastList')
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.setTextElideMode(Qt.ElideRight)          # 긴 제목은 …로 줄이고 옆 스크롤은 없앰
         v.addWidget(self.list, 1)
-        self.empty = QLabel('저장한 공문이 아직 없어요.\n공문을 쓰고 [저장 후 나가기]를 누르면 여기에 모여요.')
+        self.preview = QPlainTextEdit()          # 공문 예시: 고른 예시의 본문 미리 보기
+        self.preview.setReadOnly(True)
+        self.preview.setMinimumHeight(150)
+        v.addWidget(self.preview, 1)
+        self.source = QLabel()
+        self.source.setOpenExternalLinks(True)
+        self.source.setStyleSheet(f'color: {C.MUTED};')
+        v.addWidget(self.source)
+        self.empty = QLabel('저장한 공문이 아직 없어요.\n공문을 쓰고 [저장 후 나가기]를 누르면 여기에 모여요.\n'
+                            '위의 [공문 예시]에서 다른 학교 공문을 볼 수 있어요.')
         self.empty.setAlignment(Qt.AlignCenter)
         self.empty.setStyleSheet(f'color: {C.MUTED};')
         v.addWidget(self.empty)
         row = QHBoxLayout()
+        self.b_copy = QPushButton('본문 복사')
+        self.b_copy.clicked.connect(self._copy_sample)
+        row.addWidget(self.b_copy)
         row.addStretch()
         b_cancel = QPushButton('취소')
         b_cancel.clicked.connect(self.reject)
@@ -1074,30 +1103,73 @@ class PastDocumentsDialog(QDialog):
             self._docs = get_official_documents()
         except Exception:
             self._docs = []
+        from doc_examples import EXAMPLES
+        self._samples = [{'title': e['제목'], 'content': e['본문'], 'doc_number': '', 'sample': True,
+                          'kind': e['종류'], 'org': e['기관'], 'day': e['날짜'], 'source': e['출처']}
+                         for e in EXAMPLES]
         self._item_cls = QListWidgetItem
         self.search.textChanged.connect(self._fill)
         self.list.itemDoubleClicked.connect(lambda _it: self._accept())
-        self._fill()
+        self.list.currentItemChanged.connect(self._show_preview)
+        self._set_mode('mine' if self._docs else 'samples')
         self.search.setFocus()
+
+    def _set_mode(self, mode):
+        self.mode = mode
+        self.b_mine.setChecked(mode == 'mine')
+        self.b_samples.setChecked(mode == 'samples')
+        self.b_ok.setText('이걸로 시작' if mode == 'samples' else '불러오기')
+        self.search.setPlaceholderText('제목 · 종류로 찾기' if mode == 'samples' else '제목으로 찾기')
+        self._fill()
 
     def _fill(self, *_):
         q = self.search.text().strip().replace(' ', '')
+        samples = self.mode == 'samples'
         self.list.clear()
-        for d in self._docs:
+        for d in (self._samples if samples else self._docs):
             title = d.get('title', '') or '(제목 없음)'
-            if q and q not in title.replace(' ', ''):
+            hay = (title + d.get('kind', '')).replace(' ', '')
+            if q and q not in hay:
                 continue
-            day = str(d.get('created_at', '') or '')[:10]
-            it = self._item_cls(f'{title}    {day}')
+            if samples:
+                text = f'[{d["kind"]}] {title}'          # 학교 이름 · 날짜는 아래 출처 줄에
+            else:
+                text = f'{title}    {str(d.get("created_at", "") or "")[:10]}'
+            it = self._item_cls(text)
             it.setData(Qt.UserRole, d)
-            it.setToolTip((d.get('content', '') or '')[:300])
+            it.setToolTip(title if samples else (d.get('content', '') or '')[:300])
             self.list.addItem(it)
         has = self.list.count() > 0
-        self.list.setVisible(bool(self._docs))
-        self.empty.setVisible(not self._docs)
+        pool = self._samples if samples else self._docs
+        self.list.setVisible(bool(pool))
+        self.empty.setVisible(not pool)
+        self.preview.setVisible(samples)
+        self.source.setVisible(samples)
+        self.b_copy.setVisible(samples)
         self.b_ok.setEnabled(has)
+        self.b_copy.setEnabled(has)
         if has:
             self.list.setCurrentRow(0)
+        else:
+            self._show_preview(None)
+
+    def _show_preview(self, it, *_):
+        d = it.data(Qt.UserRole) if it is not None else None
+        if self.mode != 'samples' or not d:
+            self.preview.setPlainText('')
+            self.source.setText('')
+            return
+        self.preview.setPlainText(d['content'])
+        link = f' · <a href="{d["source"]}">원문 보기</a>' if d.get('source') else ''
+        self.source.setText(f'{d["org"]} · {d["day"]}{link}')
+
+    def _copy_sample(self):
+        it = self.list.currentItem()
+        if it is None:
+            return
+        QApplication.clipboard().setText(it.data(Qt.UserRole).get('content', ''))
+        self.b_copy.setText('✓ 복사됨')
+        QTimer.singleShot(1200, lambda: self.b_copy.setText('본문 복사'))
 
     def _accept(self):
         it = self.list.currentItem()
@@ -2291,7 +2363,10 @@ class DocumentEditorWindow(QMainWindow):
         self._enter_edit(generate=False)
         self._replace_body(body)
         self._last_draft = self.editor.toPlainText()
-        self.statusBar().showMessage('저장한 공문을 불러왔어요. 고쳐 쓴 뒤 저장하면 새 공문으로 남아요.')
+        if d.get('sample'):
+            self.statusBar().showMessage('다른 학교 공문 예시로 시작했어요. 기관명 · 날짜 · 내용을 우리 학교에 맞게 고쳐 주세요.')
+        else:
+            self.statusBar().showMessage('저장한 공문을 불러왔어요. 고쳐 쓴 뒤 저장하면 새 공문으로 남아요.')
 
     # ── 선택 부분 다듬기 ──
     def _show_editor_menu(self, pos):
@@ -2489,6 +2564,7 @@ class DocumentEditorWindow(QMainWindow):
             examples = doc_style.search_similar(title, docs, doc_type=doc_type, top_k=2)
         except Exception:
             pass  # 못 찾아도 초안은 만든다
+        examples = doc_style.with_samples(title, examples, doc_type=doc_type, top_k=2)   # 모자라면 학교 공문 예시로
         notes = doc_style.load_style_notes()
 
         prompt = (

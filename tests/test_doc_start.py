@@ -217,3 +217,19 @@ def test_copy_body_sets_text_and_html(ed):
     assert md.text().startswith('1. 관련')
     assert 'text-indent' in md.html()
     assert '서식 고칠 점' in w.lbl_hint.text()      # 「다음과같이」 띄어쓰기 → 복사는 하고 알려만 줌
+
+
+def test_past_dialog_samples_tab(ed):
+    w, de, db, app = ed
+    from PyQt5.QtWidgets import QApplication
+    dlg = de.PastDocumentsDialog()
+    dlg._set_mode('samples')
+    import doc_examples
+    assert dlg.list.count() == len(doc_examples.EXAMPLES) and dlg.b_ok.text() == '이걸로 시작'
+    dlg.search.setText('협조')
+    assert 0 < dlg.list.count() < len(doc_examples.EXAMPLES)
+    assert dlg.preview.toPlainText().startswith('1. 관련')
+    dlg._copy_sample()
+    assert QApplication.clipboard().text() == dlg.preview.toPlainText()
+    dlg._accept()
+    assert dlg.chosen['sample'] and dlg.chosen['content']
