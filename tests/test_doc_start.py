@@ -206,3 +206,14 @@ def test_ai_done_without_fields_then_slow_ocr_fills(ed, monkeypatch):
     assert '찾지 못했어요' in w.lbl_hint.text()
     w._quick_fill_from_ocr('진로교육과-1234 (2026. 11. 10.)')
     assert '관련 번호를 채웠어요' in w.lbl_hint.text() and '찾지 못했어요' not in w.lbl_hint.text()
+
+
+def test_copy_body_sets_text_and_html(ed):
+    w, de, db, app = ed
+    from PyQt5.QtWidgets import QApplication
+    w.editor.setPlainText('1. 관련: 교육부\n2. 다음과같이 안내합니다.  끝.')
+    w._copy_body()
+    md = QApplication.clipboard().mimeData()
+    assert md.text().startswith('1. 관련')
+    assert 'text-indent' in md.html()
+    assert '서식 고칠 점' in w.lbl_hint.text()      # 「다음과같이」 띄어쓰기 → 복사는 하고 알려만 줌

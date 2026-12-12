@@ -2873,8 +2873,18 @@ class DocumentEditorWindow(QMainWindow):
         if not content:
             self.statusBar().showMessage('복사할 내용이 없습니다.')
             return
-        QApplication.clipboard().setText(content)
+        # 글자만 받는 곳(메모장)엔 그대로, 서식을 읽는 곳(에듀파인 기안기 · 한글)엔 띄어쓰기 · 내어쓰기를 지킨 HTML
+        from PyQt5.QtCore import QMimeData
+        import doc_clipboard
+        import doc_format
+        mime = QMimeData()
+        mime.setText(content)
+        mime.setHtml(doc_clipboard.to_html(content))
+        QApplication.clipboard().setMimeData(mime)
         self._flash_copied(self.btn_copy, '본문 복사')
+        n = len(doc_format.check(content))
+        if n:                                   # 복사는 그대로 하고, 남은 서식 고칠 점만 알려 줌
+            self._set_hint(f'⚠ 서식 고칠 점 {n}개 남음 (Ctrl+E로 확인)', 'error')
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
