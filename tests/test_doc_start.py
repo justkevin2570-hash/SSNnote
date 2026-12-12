@@ -180,3 +180,29 @@ def test_ai_fail_hint_when_fields_filled(ed, monkeypatch):
     assert '읽지 못했어요' in w.lbl_hint.text()
     w._quick_fill_from_ocr('진로교육과-1234 (2026. 11. 10.)')
     assert '관련 번호를 채웠어요' in w.lbl_hint.text() and '읽지 못했어요' not in w.lbl_hint.text()
+
+
+def test_ai_done_without_fields_then_slow_ocr_fills(ed, monkeypatch):
+    """AI는 성공했지만 제목·번호를 못 찾았고, PC 글자 인식이 늦게 채우면 「찾지 못했어요」가 남지 않는다."""
+    w, de, db, app = ed
+    from PyQt5.QtGui import QPixmap
+    monkeypatch.setattr(de, 'load_ai_mode', lambda: 'claude')
+    monkeypatch.setattr(w.panel, '_analyze', lambda: None)
+    monkeypatch.setattr(w, '_restore_after_capture', lambda: None)
+    w._overlay = None
+    w._on_capture_complete(QPixmap(20, 20))
+    w._on_analyzed('2학기 진로교육 운영 계획', '')       # AI는 제목만 찾음
+    w._on_panel_status('분석 완료', 'done')
+    assert '번호' not in w.lbl_hint.text()
+    w._quick_fill_from_ocr('제목 엉뚱한 줄\n진로교육과-1234 (2026. 11. 10.)')
+    assert w.title_input.text() == '2학기 진로교육 운영 계획'     # AI가 찾은 제목은 그대로
+    assert '진로교육과-1234' in w.ref_input.text()
+    assert '관련 번호를 채웠어요' in w.lbl_hint.text()
+    # AI가 아무것도 못 찾은 경우
+    w.title_input.clear(); w.ref_input.clear()
+    w._on_capture_complete(QPixmap(20, 20))
+    w._on_analyzed('', '')
+    w._on_panel_status('분석 완료', 'done')
+    assert '찾지 못했어요' in w.lbl_hint.text()
+    w._quick_fill_from_ocr('진로교육과-1234 (2026. 11. 10.)')
+    assert '관련 번호를 채웠어요' in w.lbl_hint.text() and '찾지 못했어요' not in w.lbl_hint.text()

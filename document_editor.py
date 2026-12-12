@@ -1988,6 +1988,7 @@ class DocumentEditorWindow(QMainWindow):
     def _on_panel_status(self, text, state):
         if state == 'done':
             self._ai_failed = False
+            self._ai_done = True
             self._set_hint(*_capture_result_hint(getattr(self, '_cap_got', {'title': True, 'ref': True})))
         elif state == 'error':
             self._ai_failed = True
@@ -3365,6 +3366,7 @@ class DocumentEditorWindow(QMainWindow):
             return
         self._ai_filled = False
         self._ai_failed = False
+        self._ai_done = False
         self._cap_got = {'title': False, 'ref': False}     # 이번 캡처로 찾은 칸 (끝나면 안내 줄에 알려 줌)
         self.panel.add_capture(pixmap)
         self._set_hint('⏳ 받은 공문을 읽는 중…', 'busy')
@@ -3396,10 +3398,12 @@ class DocumentEditorWindow(QMainWindow):
 
     def _quick_fill_from_ocr(self, text):
         """PC 글자 인식 결과에서 공문번호 · 제목으로 보이는 줄을 찾아 먼저 넣는다.
-        AI가 먼저 끝났으면 넣지 않고, AI 결과가 오면 이 값을 더 정확한 값으로 바꾼다."""
+        AI가 먼저 끝났으면 AI가 못 찾은 칸만 넣고, AI 결과가 나중에 오면 이 값을 더 정확한 값으로 바꾼다."""
         title, number = _quick_fields(text)
-        if getattr(self, '_ai_filled', False):
-            return
+        if getattr(self, '_ai_filled', False):       # AI가 먼저 끝났으면 AI가 못 찾은 칸만 채움
+            got = getattr(self, '_cap_got', None) or {'title': True, 'ref': True}
+            title = '' if got.get('title') else title
+            number = '' if got.get('ref') else number
         if not (title or number):
             return
         self._fill_from_capture(title, number)       # 안내 줄은 「읽는 중…」 그대로 — 다 읽은 뒤 채운 칸만 알려 줌
@@ -3420,8 +3424,11 @@ class DocumentEditorWindow(QMainWindow):
                 box.setText(value)
                 box.setCursorPosition(0)          # 긴 번호도 앞부분부터 보이게
                 setattr(self, key, value)
-        if getattr(self, '_ai_failed', False):        # AI가 먼저 실패한 뒤 PC 글자 인식이 채웠으면 안내도 바꿈
+        # AI가 먼저 끝난 뒤(성공이든 실패든) PC 글자 인식이 늦게 채웠으면 안내 줄도 채운 칸에 맞게 바꿈
+        if getattr(self, '_ai_failed', False):
             self._hint_after_ai_fail()
+        elif getattr(self, '_ai_done', False) and got is not None:
+            self._set_hint(*_capture_result_hint(got))
 
     def _received_context(self) -> str:
         """AI 대화·자동 초안에 함께 보낼 받은 공문 정리 (받은 공문 칸에 내용이 있을 때)."""
