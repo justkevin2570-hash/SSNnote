@@ -1161,7 +1161,7 @@ class PastDocumentsDialog(QDialog):
             return
         self.preview.setPlainText(d['content'])
         link = f' · <a href="{d["source"]}">원문 보기</a>' if d.get('source') else ''
-        self.source.setText(f'{d["org"]} · {d["day"]}{link}')
+        self.source.setText(f'다른 학교 공문 · {d["day"]}{link} · 학교 · 지역 이름은 ○○로 가렸어요')
 
     def _copy_sample(self):
         it = self.list.currentItem()
