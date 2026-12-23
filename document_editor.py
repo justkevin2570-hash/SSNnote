@@ -2159,10 +2159,9 @@ class DocumentEditorWindow(QMainWindow):
         return self._header.sizeHint().height() + self.start_page.sizeHint().height()
 
     def _update_field_copy(self):
-        """[제목 복사] · [번호 복사]: [공문 작성]으로 펼친 뒤, 칸에 글이 있을 때만."""
-        edit = getattr(self, '_mode', '') == 'edit'
+        """[제목 복사] · [번호 복사]: 칸에 글이 있으면 (펼치기 전 작은 창에서도)."""
         for field, btn in ((self.title_input, self.btn_copy_title), (self.ref_input, self.btn_copy_ref)):
-            btn.setVisible(edit and bool(field.text().strip()))
+            btn.setVisible(bool(field.text().strip()))
 
     def _enter_start(self, first=False):
         """접기: 위쪽(제목 · 관련 번호 · 도구줄)만 남은 작은 창으로."""
