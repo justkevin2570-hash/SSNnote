@@ -208,14 +208,14 @@ def test_ai_done_without_fields_then_slow_ocr_fills(ed, monkeypatch):
     assert '관련 번호를 채웠어요' in w.lbl_hint.text() and '찾지 못했어요' not in w.lbl_hint.text()
 
 
-def test_copy_body_sets_text_and_html(ed):
+def test_copy_body_is_plain_text_only(ed):
     w, de, db, app = ed
     from PyQt5.QtWidgets import QApplication
     w.editor.setPlainText('1. 관련: 교육부\n2. 다음과같이 안내합니다.  끝.')
     w._copy_body()
     md = QApplication.clipboard().mimeData()
     assert md.text().startswith('1. 관련')
-    assert 'text-indent' in md.html()
+    assert not md.hasHtml()                         # 서식을 담으면 에듀파인이 굴림 10으로 고정함
     assert '서식 고칠 점' in w.lbl_hint.text()      # 「다음과같이」 띄어쓰기 → 복사는 하고 알려만 줌
 
 
@@ -233,3 +233,42 @@ def test_past_dialog_samples_tab(ed):
     assert QApplication.clipboard().text() == dlg.preview.toPlainText()
     dlg._accept()
     assert dlg.chosen['sample'] and dlg.chosen['content']
+
+
+def _x_of(editor, line_no, ch):
+    """본문 line_no번째 줄에서 글자 ch가 놓인 가로 위치(픽셀)."""
+    from PyQt5.QtGui import QTextCursor
+    block = editor.document().findBlockByNumber(line_no)
+    cur = QTextCursor(block)
+    cur.setPosition(block.position() + block.text().index(ch))
+    return editor.cursorRect(cur).x()
+
+
+def test_six_spaces_line_up_under_attach_number(ed):
+    """「붙임  1.」 아래 스페이스 6칸 + 「2.」가 「1.」과 같은 세로줄 (한글 1자 = 스페이스 2칸)."""
+    w, de, db, app = ed
+    w._enter_edit(generate=False)
+    w.editor.setPlainText('붙임  1. 계획 1부.\n      2. 사진 1부.  끝.')
+    w.show()
+    app.processEvents()
+    assert abs(_x_of(w.editor, 0, '1') - _x_of(w.editor, 1, '2')) <= 1
+
+
+def test_attach_count_change_updates_body(ed):
+    w, de, db, app = ed
+    w._enter_edit(generate=False)
+    w._replace_body('2. 보고합니다.\n\n붙임  결과 1부.  끝.')
+    w.spin_attach.setValue(3)
+    assert w.editor.toPlainText().endswith('붙임  1. 결과 1부.\n      2. 1부.\n      3. 1부.  끝.')
+    w.spin_attach.setValue(0)                     # 내용이 적힌 첫 항목은 남김
+    assert w.editor.toPlainText().endswith('붙임  결과 1부.  끝.')
+
+
+def test_template_follows_attach_count(ed):
+    w, de, db, app = ed
+    import doc_attach
+    for kind in ('general', 'result_report', 'recruit', 'recruit_result', 'purchase', 'submit'):
+        for n in (0, 1, 2, 5):
+            t = de._get_template('2026학년도 행사 운영 계획', kind, '', n)
+            assert doc_attach.count(t) == n, (kind, n, t)
+            assert t.rstrip().endswith('끝.'), (kind, n)

@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (
     QMessageBox, QInputDialog, QFrame, QSpinBox, QCheckBox, QDialog, QComboBox,
 )
 from PyQt5.QtCore import Qt, QTimer, QSize, QEvent, QThread, pyqtSignal
-from PyQt5.QtGui import QFont, QTextCursor, QTextCharFormat, QColor
+from PyQt5.QtGui import QFont, QTextCursor, QTextCharFormat, QColor, QSyntaxHighlighter
 from ai_client import (AiStreamThread, PROVIDER_LABELS,
                         load_ai_mode, save_ai_mode, legacy_ai_name, load_external_model_name,
                         claude_code_status, claude_code_login, claude_code_logout,
@@ -53,6 +53,7 @@ from school_profile import mask_for_ai
 from doc_polish import (POLISH_SYSTEM, build_polish_prompt, diff_spans, restore_masked, leftover_masks)
 from db import save_official_document, get_official_documents
 from html import escape as html_escape  # noqa: E402
+import doc_attach  # 붙임 줄을 붙임 개수에 맞춤
 import doc_style   # 내 공문 스타일: 비슷한 저장 공문 + 나만의 작성 규칙을 AI에 함께 보냄
 from ui.theme import keep_light  # 예산·공문 창은 라이트 전용
 from ui.common import fit_to_screen, default_geometry, px, icon_png, icon_label, scaled_size
@@ -166,7 +167,7 @@ def _fields_qss() -> str:
     QFrame#FormRow {{ background: transparent; border: none; border-bottom: 1px dashed {C.BORDER}; }}
     QFrame#FormRow QLineEdit {{ background: transparent; border: none; border-radius: 0; padding: 4px 6px; }}
     QFrame#FormRow QLineEdit:focus {{ background: {C.SURFACE}; }}
-    QFrame#FormRow[first="true"] QLineEdit {{ font-size: 12pt; font-weight: 700; }}"""
+"""
     if C.FIELDS == 'table':
         return f"""
     QFrame#FormRow {{ background: {C.SURFACE}; border: 1px solid {C.BORDER}; border-radius: 0; }}
@@ -174,8 +175,7 @@ def _fields_qss() -> str:
     QFrame#FormRow QLabel#FormKey {{ background: #F6F5F2; border: none; border-right: 1px solid {C.BORDER};
         color: {C.MUTED}; font-weight: 500; padding: 0 12px; }}
     QFrame#FormRow QLineEdit {{ background: transparent; border: none; border-radius: 0; padding: 4px 10px; }}
-    QFrame#FormRow[focused="true"] {{ background: {C.ACCENT_SOFT}; }}
-    QFrame#FormRow[first="true"] QLineEdit {{ font-weight: 700; }}"""
+    QFrame#FormRow[focused="true"] {{ background: {C.ACCENT_SOFT}; }}"""
     return """
     QFrame#FormRow { background: transparent; border: none; }"""
 
@@ -421,7 +421,17 @@ def _make_attach_block(first_text: str, count: int) -> str:
 
 
 def _get_template(title: str, doc_type: str, ref: str = '', attach_count: int = 1) -> str:
-    """문서 유형별 뼈대 템플릿 반환. ref가 있으면 관련번호 자동 삽입."""
+    """문서 유형별 뼈대 템플릿 반환. ref가 있으면 관련번호 자동 삽입. 붙임은 attach_count개."""
+    text = _base_template(title, doc_type, ref, attach_count)
+    if attach_count and doc_type == 'purchase' and not doc_attach.count(text):
+        text = doc_attach.set_count(text, 1)[0].replace(f'붙임  {doc_attach.EMPTY}.', '붙임  견적서 1부.')
+    text = doc_attach.set_count(text, attach_count, keep_filled=False)[0]
+    if not text.rstrip().endswith('끝.'):              # 붙임이 없으면 본문 마지막 줄에 「끝.」
+        text = text.rstrip() + '  끝.'
+    return text
+
+
+def _base_template(title: str, doc_type: str, ref: str = '', attach_count: int = 1) -> str:
     subject  = _extract_subject(title)
     josa     = _eul_reul(title)
     ref_line = f"1. 관련: {ref}\n" if ref else "1. 관련: \n"
@@ -548,8 +558,52 @@ def _correct_document_format(body: str) -> str:
     return body
 
 
+class _SpaceWidth(QSyntaxHighlighter):
+    """본문의 스페이스마다 글자 간격을 더해 폭을 맞춘다 (PlainPasteDocEdit.fit_space_width)."""
+    extra = 0.0
+
+    def highlightBlock(self, text):
+        if not self.extra or ' ' not in text:
+            return
+        fmt = QTextCharFormat()
+        fmt.setFontLetterSpacingType(QFont.AbsoluteSpacing)
+        fmt.setFontLetterSpacing(self.extra)
+        i, n = 0, len(text)
+        while i < n:
+            if text[i] == ' ':
+                j = i
+                while j < n and text[j] == ' ':
+                    j += 1
+                self.setFormat(i, j - i, fmt)
+                i = j
+            else:
+                i += 1
+
+
 class PlainPasteDocEdit(QTextEdit):
     rule_color = ''          # 줄 공책 선 색 (메모장 디자인). '' = 선 없음
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._space_hl = _SpaceWidth(self.document())
+        self.fit_space_width()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.FontChange:            # 디자인(QSS)이 글꼴을 바꾸면 다시 맞춤
+            self.fit_space_width()
+
+    def fit_space_width(self):
+        """스페이스 폭을 한글 반 글자로 — 에듀파인 기안기처럼 「붙임  1.」 아래에서 스페이스 6칸 + 「2.」가
+        「1.」과 같은 세로줄에 오도록 (한글 1자 = 스페이스 2칸). 글꼴은 그대로, 화면에 보이는 폭만 바꾼다
+        (본문 글자 · 되돌리기 기록에는 남지 않음)."""
+        from PyQt5.QtGui import QFontMetricsF
+        fm = QFontMetricsF(self.font())
+        extra = round(fm.horizontalAdvance('붙임') / 4 - fm.horizontalAdvance(' '), 2)
+        hl = getattr(self, '_space_hl', None)
+        if hl is not None and hl.extra != extra:
+            hl.extra = extra
+            hl.rehighlight()
 
     def paintEvent(self, event):
         if self.rule_color:
@@ -1459,6 +1513,7 @@ class DocumentEditorWindow(QMainWindow):
         self.btn_attach.setToolTip('붙임 개수')
         self.btn_attach.clicked.connect(self._show_attach_menu)
         self.spin_attach.valueChanged.connect(self._update_attach_button)
+        self.spin_attach.valueChanged.connect(self._sync_attach_lines)
         self._update_attach_button()
         grid.addWidget(self.btn_attach, 1, 3, 1, 2)
         grid.addWidget(self.btn_doc_type, 1, 5)
@@ -2266,6 +2321,24 @@ class DocumentEditorWindow(QMainWindow):
         self._set_caret(self.btn_attach, C.MUTED)
         self._fit_chips()
 
+    def _sync_attach_lines(self, n):
+        """붙임 개수를 바꾸면 본문의 붙임 줄도 따라 바꾼다. 내용이 적힌 붙임은 지우지 않는다 (Ctrl+Z로 되돌림)."""
+        if not hasattr(self, 'editor') or getattr(self, '_bulk_edit', False):
+            return
+        if self.ai_thread and self.ai_thread.isRunning():
+            return
+        text = self.editor.toPlainText()
+        if not text.strip():
+            return
+        new, kept = doc_attach.set_count(text, n)
+        if new != text:
+            was_draft = text == getattr(self, '_last_draft', None)
+            self._replace_body(new)
+            if was_draft:
+                self._last_draft = self.editor.toPlainText()
+        if kept:
+            self._set_hint(f'내용이 적힌 붙임 {kept}개는 지우지 않았어요', 'error')
+
     @staticmethod
     def _set_caret(btn, color):
         """단추 오른쪽 ▼: 글자(▾) 대신 벡터 아이콘 — 화면 배율에서도 또렷하게."""
@@ -2584,13 +2657,14 @@ class DocumentEditorWindow(QMainWindow):
             f"{doc_style.examples_prompt(examples)}"
             f"{doc_style.style_notes_prompt(notes)}\n"
             f"{self._received_context()}"
+            f"{doc_attach.prompt_rule(self.spin_attach.value())}"
             '반드시 JSON 형식({"body": "공문 본문"})으로만 출력하세요.'
         )
         used = [f'내 공문 {len(examples)}개'] if examples else []
         if notes:
             used.append('작성 규칙')
         self._start_ai(prompt, system=system, structured=True, fallback=template,
-                       note=(' · '.join(used) + ' 참고') if used else '')
+                       note=(' · '.join(used) + ' 참고') if used else '', attach=self.spin_attach.value())
 
     # ── AI 입력창 Enter 키 → 전송 ──
     def eventFilter(self, obj, event):
@@ -2718,13 +2792,14 @@ class DocumentEditorWindow(QMainWindow):
     # ── 공통 AI 실행 ──
     # AI가 쓰는 동안 원래 내용을 보관한다. 오류·빈 답·취소면 원래 내용으로 되돌리고,
     # 성공하면 결과를 '되돌리기(Ctrl+Z) 한 번'으로 원래 내용에 돌아갈 수 있게 넣는다.
-    def _start_ai(self, prompt, system=None, structured=False, fallback=None, note=''):
+    def _start_ai(self, prompt, system=None, structured=False, fallback=None, note='', attach=None):
         """fallback: AI가 실패·취소되면 원래 내용 대신 넣을 글 (자동 초안의 뼈대). Ctrl+Z로 원래 내용.
         note: 상태줄에 함께 보일 참고 내용 (예: '내 공문 2개 · 작성 규칙 참고')."""
         if self.ai_thread and self.ai_thread.isRunning():
             return
         self._ai_fallback = fallback
         self._ai_note = note
+        self._ai_attach = attach          # 자동 초안: 붙임을 이 개수로 맞춤 (None = 그대로)
 
         msg = "AI가 생각 중..." if not structured else "AI가 공문을 작성 중..."
         self.statusBar().showMessage(f"{msg} ({note})" if note else msg)
@@ -2804,6 +2879,8 @@ class DocumentEditorWindow(QMainWindow):
             return
         # AI 응답 후 공문 규정 자동 보정
         corrected = _correct_document_format(raw)
+        if getattr(self, '_ai_attach', None) is not None:     # AI가 붙임 개수를 틀려도 고른 개수로
+            corrected = doc_attach.set_count(corrected, self._ai_attach, keep_filled=False)[0]
         # 원래 내용 → (한 번의 편집으로) 새 내용: Ctrl+Z 한 번이면 원래 내용으로 돌아감
         self._ai_fallback = None
         self._restore_before_ai()
@@ -2960,14 +3037,9 @@ class DocumentEditorWindow(QMainWindow):
         if not content:
             self.statusBar().showMessage('복사할 내용이 없습니다.')
             return
-        # 글자만 받는 곳(메모장)엔 그대로, 서식을 읽는 곳(에듀파인 기안기 · 한글)엔 띄어쓰기 · 내어쓰기를 지킨 HTML
-        from PyQt5.QtCore import QMimeData
-        import doc_clipboard
+        # 글자만 복사 — 서식(HTML)을 함께 담으면 에듀파인 기안기가 굴림 10으로 고정해 버린다
         import doc_format
-        mime = QMimeData()
-        mime.setText(content)
-        mime.setHtml(doc_clipboard.to_html(content))
-        QApplication.clipboard().setMimeData(mime)
+        QApplication.clipboard().setText(content)
         self._flash_copied(self.btn_copy, '본문 복사')
         n = len(doc_format.check(content))
         if n:                                   # 복사는 그대로 하고, 남은 서식 고칠 점만 알려 줌
