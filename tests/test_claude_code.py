@@ -241,8 +241,8 @@ def test_registered_as_a_provider(cc):
     assert cc.get_adapter() is cc.ClaudeCodeAdapter
     assert cc.ai_status_text() == 'Claude 구독 · 기본 모델'
     cc.save_claude_code_model('opus')
-    assert cc.ai_status_text() == 'Claude 구독 · opus'
-    assert cc.load_external_model_name() == 'opus'
+    assert cc.ai_status_text() == 'Claude 구독 · Opus'          # 아직 써 보지 않아 버전은 모름
+    assert cc.load_external_model_name() == 'Opus'
 
 
 def test_text_only_and_privacy_follow_the_setting(cc, monkeypatch):
@@ -286,3 +286,32 @@ def test_install_failure_is_explained(cc, monkeypatch):
                         lambda args, **kw: subprocess.CompletedProcess(args, 1, '', 'network down'))
     with pytest.raises(cc.ClaudeCodeError, match='설치에 실패'):
         cc.install_claude_code()
+
+
+def test_actual_model_version_is_remembered_and_shown(cc):
+    """Claude Code 결과의 modelUsage에서 실제로 쓴 모델을 읽어 별칭마다 기억하고, 상태 줄 · 연결 창에 버전을 보인다."""
+    cc.save_ai_mode('claude_code')
+    cc.save_claude_code_model('opus')
+    opts = dict(cc.claude_code_model_options())
+    assert '쓰면 버전이 표시돼요' in opts['opus']
+    _reply(modelUsage={'claude-haiku-5-5': {'outputTokens': 3}, 'claude-opus-5-6': {'outputTokens': 120}})
+    ok, msg = cc.test_claude_code()
+    assert ok and 'Claude Opus 5.6' in msg
+    assert cc.load_claude_code_seen() == {'opus': 'claude-opus-5-6'}
+    assert cc.ai_status_text() == 'Claude 구독 · Opus 5.6'
+    opts = dict(cc.claude_code_model_options())
+    assert opts['opus'] == 'Opus — 가장 똑똑함 (지금: Claude Opus 5.6)'
+    assert '쓰면 버전이 표시돼요' in opts['sonnet']
+    _reply()                                            # modelUsage가 없으면 기억한 것을 그대로 둔다
+    cc.ClaudeCodeAdapter.complete('s', 'p')
+    assert cc.load_claude_code_seen() == {'opus': 'claude-opus-5-6'}
+
+
+def test_claude_model_names_and_choices(cc):
+    assert cc.claude_model_name('claude-sonnet-5-6') == 'Claude Sonnet 5.6'
+    assert cc.claude_model_name('claude-haiku-4-5-20251001', short=True) == 'Haiku 4.5'
+    assert cc.claude_model_name('kimi-k3') == 'kimi-k3'
+    got = cc.claude_model_choices(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6'])
+    assert got[0] == ('claude-opus-5-6', 'Claude Opus 5.6  · 최신')
+    assert ('claude-sonnet-5-5', 'Claude Sonnet 5.5') in got and ('claude-haiku-5-5', 'Claude Haiku 5.5  · 최신') in got
+    assert cc.CLAUDE_DEFAULT_MODELS[:2] == ['claude-opus-5-6', 'claude-sonnet-5-6']

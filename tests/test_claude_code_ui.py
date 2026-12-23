@@ -133,3 +133,20 @@ def test_settings_menu_offers_claude_code(ui):
     de = ui['de']
     assert de._PROVIDERS['claude_code']['desc'] == '유료 구독 필요'
     assert 'claude_code' in de._PROVIDERS and de.PROVIDER_LABELS['claude_code'] == 'Claude 구독'
+
+
+def test_model_list_shows_version_after_test(ui, monkeypatch):
+    """연결 시험으로 실제 버전을 알게 되면 고르는 목록에 「지금: Claude Opus 5.6」이 붙는다 (고른 것은 그대로)."""
+    de, ai = ui['de'], ui['ai']
+    dlg = _open(ui)
+    dlg.cmb_model.setCurrentIndex(dlg.cmb_model.findData('opus'))
+    assert '쓰면 버전이 표시돼요' in dlg.cmb_model.currentText()
+
+    def fake_test(model):
+        ai._remember_claude_code_model(model, 'claude-opus-5-6')
+        return True, '연결 성공 (2.0초) · Claude Opus 5.6'
+    monkeypatch.setattr(de, 'test_claude_code', fake_test)
+    dlg._test()
+    _settle(dlg)
+    assert dlg.cmb_model.currentData() == 'opus'
+    assert dlg.cmb_model.currentText() == 'Opus — 가장 똑똑함 (지금: Claude Opus 5.6)'

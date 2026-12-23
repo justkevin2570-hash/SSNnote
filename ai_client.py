@@ -11,6 +11,7 @@ ai_client.py — AI 제공자 추상화 레이어
 import os
 import sys
 import json
+import re
 import base64
 import atexit
 import shutil
@@ -73,13 +74,57 @@ PROVIDER_LABELS = {'opencode': 'OpenCode', 'claude': 'Claude', 'openai': 'ChatGP
 _LEGACY_MODES = {'external': 'Gemini', 'gemini': 'Gemini', 'nvidia': 'NVIDIA', 'internal': 'Ollama(내부 AI)',
                  'exaone': 'EXAONE'}
 
-# Claude — 서버에서 목록을 못 받을 때 쓰는 예비 목록 (2026-11)
+# Claude — 서버에서 목록을 못 받을 때 쓰는 예비 목록 (2026-12)
 CLAUDE_DEFAULT_MODEL = 'claude-haiku-5-5'
 CLAUDE_DEFAULT_MODELS = [
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-haiku-5-5",
-    "claude-sonnet-5-5",
-    "claude-opus-5-5",
 ]
+
+_CLAUDE_FAMILIES = ('opus', 'sonnet', 'haiku', 'fable', 'mythos')
+
+
+def _claude_version(mid: str):
+    """'claude-opus-5-6' → ('opus', (5, 6)). Claude 모델 id가 아니면 None. 날짜 꼬리(-20251001)는 무시."""
+    m = re.match(r'^claude-(%s)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$' % '|'.join(_CLAUDE_FAMILIES), str(mid or ''))
+    if not m:
+        return None
+    return m.group(1), (int(m.group(2)), int(m.group(3) or 0))
+
+
+def claude_model_name(mid: str, short: bool = False) -> str:
+    """'claude-opus-5-6' → 'Claude Opus 5.6' (short=True면 'Opus 5.6'). Claude 모델 id가 아니면 그대로."""
+    v = _claude_version(mid)
+    if not v:
+        return str(mid or '')
+    fam, (major, minor) = v
+    name = f'{fam.capitalize()} {major}' + (f'.{minor}' if minor else '')
+    return name if short else 'Claude ' + name
+
+
+def claude_model_choices(ids: list) -> list:
+    """모델 id 목록 → [(id, 보이는 글)] — 최신 버전이 위, 종류마다 가장 새 버전에 「최신」."""
+    ids = list(dict.fromkeys(ids or []))
+    newest = {}
+    for mid in ids:
+        v = _claude_version(mid)
+        if v and v[1] > newest.get(v[0], (0, 0)):
+            newest[v[0]] = v[1]
+
+    def key(mid):
+        v = _claude_version(mid)
+        if not v:
+            return (1, (0, 0), 9, mid)
+        return (0, (-v[1][0], -v[1][1]), _CLAUDE_FAMILIES.index(v[0]), mid)
+    out = []
+    for mid in sorted(ids, key=key):
+        v = _claude_version(mid)
+        label = claude_model_name(mid)
+        if v and newest.get(v[0]) == v[1]:
+            label += '  · 최신'
+        out.append((mid, label))
+    return out
 
 # ChatGPT — 서버에서 목록을 못 받을 때 쓰는 예비 목록 (2026-11)
 OPENAI_DEFAULT_MODEL = 'gpt-5.4-mini'
@@ -389,6 +434,57 @@ def save_claude_code_model(model: str):
     _save_text(CLAUDE_CODE_MODEL_FILE, model if model in ('sonnet', 'opus', 'haiku') else '')
 
 
+_CLAUDE_CODE_HINTS = {'': '구독 기본값', 'opus': '가장 똑똑함', 'sonnet': '균형', 'haiku': '빠르고 가벼움'}
+
+
+def _claude_code_seen_file() -> str:
+    return os.path.join(APPDATA_DIR, 'claude_code_seen.json')     # {별칭: 실제로 쓴 모델 id}
+
+
+def load_claude_code_seen() -> dict:
+    """별칭('' = 기본 모델)마다 Claude Code가 실제로 쓴 모델 id (마지막으로 확인한 것)."""
+    try:
+        with open(_claude_code_seen_file(), 'r', encoding='utf-8') as f:
+            d = json.load(f)
+        return {str(k): str(v) for k, v in d.items()} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _remember_claude_code_model(alias: str, model_id: str):
+    if not model_id or _claude_version(model_id) is None:
+        return
+    seen = load_claude_code_seen()
+    if seen.get(alias or '') == model_id:
+        return
+    seen[alias or ''] = model_id
+    try:
+        os.makedirs(APPDATA_DIR, exist_ok=True)
+        with open(_claude_code_seen_file(), 'w', encoding='utf-8') as f:
+            json.dump(seen, f, ensure_ascii=False)
+    except OSError:
+        pass
+
+
+def claude_code_version(alias: str = None) -> str:
+    """별칭이 지금 가리키는 실제 버전 ('Opus 5.6'). 아직 써 보지 않았으면 ''."""
+    alias = load_claude_code_model() if alias is None else alias
+    mid = load_claude_code_seen().get(alias or '')
+    return claude_model_name(mid, short=True) if mid else ''
+
+
+def claude_code_model_options() -> list:
+    """구독 연결 창의 모델 고르기 목록: [(별칭, 「Opus — 가장 똑똑함 (지금: Claude Opus 5.6)」)]."""
+    seen = load_claude_code_seen()
+    out = []
+    for alias, label in CLAUDE_CODE_MODELS:
+        text = f'{label} — {_CLAUDE_CODE_HINTS.get(alias, "")}'
+        mid = seen.get(alias)
+        text += f' (지금: {claude_model_name(mid)})' if mid else ' (쓰면 버전이 표시돼요)'
+        out.append((alias, text))
+    return out
+
+
 # ── ChatGPT 구독(Codex CLI) 설정 ─────────────────────────────────
 # 키가 없다: 로그인은 Codex가 자기 자리(~/.codex 또는 OS 자격 증명 저장소)에 보관한다.
 # 여기서는 실행 파일 경로와 답 속도(추론 노력)만 저장한다. 모델은 Codex 기본 모델.
@@ -660,7 +756,8 @@ def test_claude_code(model: str = None):
     t0 = time.monotonic()
     try:
         _claude_ask('간단히 답하세요.', '안녕이라고만 답해', model=model, timeout=CLAUDE_CODE_TIMEOUT)
-        return True, f'연결 성공 ({time.monotonic() - t0:.1f}초)'
+        ver = claude_model_name(_claude_last_used) if _claude_version(_claude_last_used) else ''
+        return True, f'연결 성공 ({time.monotonic() - t0:.1f}초)' + (f' · {ver}' if ver else '')
     except ClaudeCodeError as e:
         return False, str(e)
     except Exception as e:
@@ -669,9 +766,13 @@ def test_claude_code(model: str = None):
 
 def load_external_model_name() -> str:
     """현재 AI 제공자의 모델 이름 ('' = AI 꺼짐)."""
-    return {'claude': load_claude_model, 'openai': load_openai_model,
-            'opencode': load_opencode_model,
-            'claude_code': lambda: load_claude_code_model() or '기본 모델',
+    def claude_code():
+        alias = load_claude_code_model()
+        return claude_code_version(alias) or dict(CLAUDE_CODE_MODELS)[alias]
+    return {'claude': lambda: claude_model_name(load_claude_model(), short=True),
+            'openai': load_openai_model,
+            'opencode': lambda: claude_model_name(load_opencode_model()),
+            'claude_code': claude_code,
             'codex': lambda: dict(CODEX_EFFORTS)[load_codex_effort()]}.get(load_ai_mode(), lambda: '')()
 
 
@@ -732,10 +833,15 @@ def _messages_content(prompt: str, image_b64: str = None):
     return content
 
 
+# Claude 5.5 · 5.6 모델은 답하기 전에 늘 '생각'을 하고, 그 생각도 글 한도(max_tokens)에 들어간다.
+# 한도가 작으면 생각하다가 답이 중간에 끊기므로 아래보다 작게는 보내지 않는다 (실제로 쓴 만큼만 과금).
+MESSAGES_MIN_TOKENS = 16000
+
+
 def _messages_stream(client, model, system, prompt, on_chunk, on_done, on_error, max_tokens=4096):
     """Claude(messages) 방식 스트리밍. 글자(text)만 보내고 생각(thinking) 블록은 뺀다."""
     full = ""
-    with client.messages.stream(model=model, max_tokens=max_tokens, system=system,
+    with client.messages.stream(model=model, max_tokens=max(max_tokens, MESSAGES_MIN_TOKENS), system=system,
                                 messages=[{"role": "user", "content": prompt}]) as stream:
         for text in stream.text_stream:
             full += text
@@ -748,7 +854,7 @@ def _messages_stream(client, model, system, prompt, on_chunk, on_done, on_error,
 
 
 def _messages_complete(client, model, system, prompt, image_b64=None, max_tokens=4000) -> str:
-    r = client.messages.create(model=model, max_tokens=max_tokens, system=system,
+    r = client.messages.create(model=model, max_tokens=max(max_tokens, MESSAGES_MIN_TOKENS), system=system,
                                messages=[{"role": "user", "content": _messages_content(prompt, image_b64)}])
     if getattr(r, 'stop_reason', '') == 'refusal':
         raise RuntimeError(_REFUSAL)
@@ -936,7 +1042,26 @@ def _claude_result_text(p: subprocess.CompletedProcess) -> str:
     if not isinstance(data, dict) or p.returncode != 0 or data.get('is_error') is True:
         detail = str((data or {}).get('result') or '') or (p.stderr or '').strip() or raw
         raise ClaudeCodeError(_claude_friendly(detail) or f'Claude 연결 실패: {detail[-300:]}')
+    _note_claude_used(data)
     return str(data.get('result') or '').strip()
+
+
+_claude_last_used = ''     # 마지막 답을 쓴 실제 모델 id (Claude Code가 결과에 적어 줌)
+
+
+def _note_claude_used(data):
+    """결과의 modelUsage(모델별 사용량)에서 답을 가장 많이 쓴 모델을 고른다. 없으면 model 칸."""
+    global _claude_last_used
+    mid = ''
+    usage = data.get('modelUsage') if isinstance(data, dict) else None
+    if isinstance(usage, dict) and usage:
+        def out_tokens(item):
+            v = item[1] if isinstance(item[1], dict) else {}
+            return (v.get('outputTokens') or 0, v.get('costUSD') or 0)
+        mid = max(usage.items(), key=out_tokens)[0]
+    elif isinstance(data, dict) and isinstance(data.get('model'), str):
+        mid = data['model']
+    _claude_last_used = str(mid or '')
 
 
 def _claude_stream_result_text(p: subprocess.CompletedProcess) -> str:
@@ -955,6 +1080,7 @@ def _claude_stream_result_text(p: subprocess.CompletedProcess) -> str:
     if data is None or p.returncode != 0 or data.get('is_error') is True:
         detail = str((data or {}).get('result') or '') or (p.stderr or '').strip() or (p.stdout or '')[-300:]
         raise ClaudeCodeError(_claude_friendly(detail) or f'Claude 연결 실패: {detail[-300:]}')
+    _note_claude_used(data)
     return str(data.get('result') or '').strip()
 
 
@@ -975,13 +1101,19 @@ def _claude_ask(system: str, prompt: str, model: str = None, timeout: int = CLAU
         text = system + '\n\n' + prompt
     else:
         args += ['--system-prompt', system]
+    global _claude_last_used
+    _claude_last_used = ''
     if not image_b64:
-        return _claude_result_text(_run_claude(args, text, timeout=timeout))
+        out = _claude_result_text(_run_claude(args, text, timeout=timeout))
+        _remember_claude_code_model(model, _claude_last_used)
+        return out
     msg = {'type': 'user', 'message': {'role': 'user', 'content': [
         {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': image_b64}},
         {'type': 'text', 'text': text}]}}
     stdin_text = json.dumps(msg, ensure_ascii=False) + '\n'
-    return _claude_stream_result_text(_run_claude(args, stdin_text, timeout=timeout))
+    out = _claude_stream_result_text(_run_claude(args, stdin_text, timeout=timeout))
+    _remember_claude_code_model(model, _claude_last_used)
+    return out
 
 
 class ClaudeCodeAdapter:

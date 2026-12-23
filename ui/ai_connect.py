@@ -10,7 +10,7 @@
 from PyQt5.QtCore import QObject, Qt, pyqtSignal
 from PyQt5.QtWidgets import QApplication, QDialog, QInputDialog, QMenu, QMessageBox
 
-from ai_client import (PROVIDER_LABELS, load_ai_mode, save_ai_mode, legacy_ai_name, load_external_model_name,
+from ai_client import (claude_model_choices, claude_model_name, PROVIDER_LABELS, load_ai_mode, save_ai_mode, legacy_ai_name, load_external_model_name,
                        load_claude_key, save_claude_key, load_claude_model, save_claude_model,
                        fetch_claude_models, test_claude,
                        load_openai_key, save_openai_key, load_openai_model, save_openai_model,
@@ -155,13 +155,21 @@ def _connect_keyed(parent, mode, say):
         models = p['fetch'](key)
     finally:
         _idle()
-    dlg2 = _ModelSelectDialog(f'{label} 모델 선택', models, p['load_model'](), parent,
+    by_label = {}
+    if mode == 'claude':           # 「Claude Sonnet 5.6 · 최신」처럼 버전이 보이는 이름으로
+        choices = claude_model_choices(models)
+        by_label = {text: mid for mid, text in choices}
+        models = [text for _mid, text in choices]
+    current = p['load_model']()
+    current = next((t for t, m in by_label.items() if m == current), current)
+    dlg2 = _ModelSelectDialog(f'{label} 모델 선택', models, current, parent,
                               subtitle='목록 위쪽이 최신 모델입니다. 공문 작성에는 빠르고 저렴한 모델로 충분해요.')
     if dlg2.exec_() != dlg2.Accepted or not dlg2.selected_model():
         return False
-    model = dlg2.selected_model()
+    model = by_label.get(dlg2.selected_model(), dlg2.selected_model())
+    shown = claude_model_name(model) if mode == 'claude' else model
 
-    _busy(say, f'{label} · {model} 연결 확인 중...')
+    _busy(say, f'{label} · {shown} 연결 확인 중...')
     try:
         ok, msg = p['test'](key, model)
     finally:
@@ -173,7 +181,7 @@ def _connect_keyed(parent, mode, say):
     p['save_key'](key, persist=dlg.should_save())
     p['save_model'](model)
     save_ai_mode(mode)
-    say(f'{label} · {model} 연결 완료.')
+    say(f'{label} · {shown} 연결 완료.')
     return True
 
 

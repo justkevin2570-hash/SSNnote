@@ -17,7 +17,7 @@ from PyQt5.QtGui import QFont, QTextCursor, QTextCharFormat, QColor
 from ai_client import (AiStreamThread, PROVIDER_LABELS,
                         load_ai_mode, save_ai_mode, legacy_ai_name, load_external_model_name,
                         claude_code_status, claude_code_login, claude_code_logout,
-                        install_claude_code, test_claude_code, CLAUDE_CODE_MODELS, CLAUDE_CODE_INSTALL_PAGE,
+                        install_claude_code, test_claude_code, CLAUDE_CODE_MODELS, claude_code_model_options, CLAUDE_CODE_INSTALL_PAGE,
                         load_claude_code_model, save_claude_code_model,
                         load_claude_code_path, save_claude_code_path, masking_required,
                         codex_status, codex_login, codex_logout, install_codex, test_codex,
@@ -33,7 +33,7 @@ _SUB_SPECS = {
                  '본인만 사용하세요 · 로그인 정보는 Claude Code가 보관하며 서서니노트는 저장하지 않습니다.',
         'status': 'claude_code_status', 'login': 'claude_code_login', 'logout': 'claude_code_logout',
         'install': 'install_claude_code', 'test': 'test_claude_code', 'page': CLAUDE_CODE_INSTALL_PAGE,
-        'opt_label': 'AI 모델', 'options': CLAUDE_CODE_MODELS,
+        'opt_label': 'AI 모델', 'options': claude_code_model_options,     # 실제로 쓴 버전을 함께 보여 줌
         'load_opt': load_claude_code_model, 'save_opt': save_claude_code_model,
         'load_path': load_claude_code_path, 'save_path': save_claude_code_path,
         'path_hint': '예: C:\\Users\\내이름\\.local\\bin\\claude.exe'},
@@ -759,9 +759,7 @@ class ClaudeCodeDialog(QDialog):
         lbl_model.setObjectName('FieldLabel')
         layout.addWidget(lbl_model)
         self.cmb_model = QComboBox()
-        for value, label in sp['options']:
-            self.cmb_model.addItem(label, value)
-        self.cmb_model.setCurrentIndex(max(0, self.cmb_model.findData(sp['load_opt']())))
+        self._fill_options(sp['load_opt']())
         layout.addWidget(self.cmb_model)
 
         lbl_path = QLabel(f"{sp['exe']} 실행 파일 (비우면 자동으로 찾아요)")
@@ -888,8 +886,21 @@ class ClaudeCodeDialog(QDialog):
         self._run(globals()[self._sp['test']], self.cmb_model.currentData() or '',
                   on_done=self._show_test, on_fail=lambda m: self._show_test((False, m)))
 
+    def _fill_options(self, current):
+        """모델 고르기 목록을 채운다 (Claude 구독은 연결 시험 뒤 실제 버전이 붙도록 다시 채움)."""
+        opts = self._sp['options']
+        opts = opts() if callable(opts) else opts
+        self.cmb_model.blockSignals(True)
+        self.cmb_model.clear()
+        for value, label in opts:
+            self.cmb_model.addItem(label, value)
+        self.cmb_model.setCurrentIndex(max(0, self.cmb_model.findData(current)))
+        self.cmb_model.blockSignals(False)
+
     def _show_test(self, result):
         ok, msg = result
+        if ok and callable(self._sp['options']):
+            self._fill_options(self.cmb_model.currentData() or '')
         self.lbl_test.setText(('✓ ' if ok else '⚠ ') + msg)
         self.lbl_test.setStyleSheet(f'color: {C.OK if ok else C.WARN};')
 
