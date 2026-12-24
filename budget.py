@@ -20,7 +20,7 @@ from PyQt5.QtWidgets import (
     QHeaderView, QDialog, QMessageBox, QComboBox, QAbstractItemView,
     QProgressBar, QFileDialog, QButtonGroup, QTextEdit, QPlainTextEdit,
     QMenu, QRadioButton, QProgressDialog, QLayout, QCompleter, QTextBrowser,
-    QInputDialog, QCheckBox, QSizePolicy
+    QInputDialog, QCheckBox, QSizePolicy, QGridLayout
 )
 from PyQt5.QtCore import Qt, QEvent, QObject, QSize, QBuffer, QIODevice, QPoint, QRect, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QFontDatabase, QKeySequence, QImage, QPixmap, QIcon
@@ -93,18 +93,16 @@ class C:
     AI          = '#6D28D9'    # AI 표시 (앱 전체 같은 보라)
     NEG         = '#B91C1C'
     WARN_BG     = '#FFF7E0'
-    NAV_ON      = '#FFFFFF'    # 왼쪽 목록에서 고른 줄 바탕 (+ 금색 테두리)
-    NAV_SEL     = '#E2C98F'
-    SIDE_BG, SIDE_LINE = '#FFF7E6', '#F2E6CC'    # 왼쪽 세부항목 목록 (달력 옆 패널과 같은 크림)
     # 집행 상태 색 (의미 하나에 색 하나): 진행 파랑 · 90% 이상 주황 · 초과 빨강 · 완료 회색
     OK_BAR, OK_TEXT, OK_SOFT       = '#4A86E8', '#2F6FDB', '#EEF4FD'
     WARN_BAR, WARN_TEXT, WARN_SOFT = '#F59E0B', '#B45309', '#FFF4E5'
     OVER_BAR, OVER_TEXT, OVER_SOFT = '#E5484D', '#B91C1C', '#FDECEC'
     DONE_BAR                       = '#DDD5C4'
-    TAG_BG      = '#F5F1E8'    # 산출내역 옆 비목 꼬리표
-    TOTAL_BG    = '#FFFCF5'    # 합계 줄 · 표 머리
     SPEND_BG, SPEND_LINE = '#FFF1D6', '#EAD7AE'   # [지출 추가] 단추
     HEAD_BG, HEAD_TEXT = '#FFFCF5', '#7A715F'     # 표 머리줄
+    SOFT, SOFT_HI, SOFT_TEXT = '#F8F0E0', '#F1E5CC', '#4A4336'   # 테두리 없는 옅은 단추
+    FIELD       = '#F8F2E6'    # 찾기 · AI에게 묻기 칸 바탕
+    TRACK       = '#F3EAD9'    # 원 · 막대의 빈 부분
     # 모서리 둥글기 (px)
     R_CARD, R_BTN, R_ROW, R_ICON, R_PILL, R_TAG, R_BAR = 12, 9, 8, 6, 11, 4, 3
     # 사무형 디자인에서만 켜는 모양
@@ -113,7 +111,6 @@ class C:
     NAV_ON_BG, NAV_HOVER, NAV_MARK, NAV_TRACK = '#2E3F37', '#2A3832', '#6FCF97', '#3B4B44'
     NAV_OK, NAV_WARN, NAV_OVER, NAV_DONE = '#6FCF97', '#F2C46D', '#FF9C8F', '#5C6B64'
     GRID        = '#E1E3DE'    # 사무형 표 격자선
-    NAV_ALL_BG, NAV_ALL_LINE = '#FFFFFF', '#F2E6CC'   # 왼쪽 목록 「전체」 카드
     NAV_GUIDE   = '#EADFC8'    # 그룹 안 세부항목 왼쪽 안내선
     NAV_ALL_BG_D, NAV_GUIDE_D = '#2A3832', '#3B4B44'  # 사무형(진한 바탕)용
 
@@ -126,11 +123,12 @@ _OFFICE_COLORS = {
     'BG': '#EDEDEA', 'SURFACE': '#FFFFFF', 'BORDER': '#D5D8D2', 'BORDER_HI': '#C4C7C1', 'LINE': '#E1E3DE',
     'TEXT': '#1B2420', 'BODY': '#22302A', 'MUTED': '#55605A', 'FAINT': '#6B746F', 'HOVER': '#F3F4F1',
     'ACCENT': '#1E6B47', 'ACCENT_HI': '#17573A', 'ACCENT_SOFT': '#E8F2EC', 'ACCENT_LINE': '#B9CDBF',
-    'WARN_BG': '#FFF7E6', 'NAV_ON': '#2E3F37',
+    'WARN_BG': '#FFF7E6',
     'OK_BAR': '#2E8B5A', 'OK_TEXT': '#1E6B47', 'OK_SOFT': '#E8F2EC',
     'WARN_BAR': '#E0A040', 'WARN_TEXT': '#8A4B00', 'WARN_SOFT': '#FFF7E6',
-    'DONE_BAR': '#C4C7C1', 'TAG_BG': '#F3F4F1', 'TOTAL_BG': '#F3F4F1',
+    'DONE_BAR': '#C4C7C1',
     'SPEND_BG': '#FFFFFF', 'SPEND_LINE': '#B9CDBF', 'HEAD_BG': '#F3F4F1', 'HEAD_TEXT': '#3C4742',
+    'SOFT': '#E3E6E0', 'SOFT_HI': '#D9DDD6', 'SOFT_TEXT': '#22302A', 'FIELD': '#E6E8E3', 'TRACK': '#DDE1DA',
     'R_CARD': 3, 'R_BTN': 3, 'R_ROW': 3, 'R_ICON': 3, 'R_PILL': 3, 'R_TAG': 2, 'R_BAR': 0,
     'OFFICE': True,
 }
@@ -200,6 +198,11 @@ def apply_design(name):
     return name
 
 
+def _big_r():
+    """카드(세부항목 · 확인이 필요해요)의 큰 모서리. 사무형은 네모."""
+    return C.R_CARD if C.OFFICE else 18
+
+
 # ── 전체 QSS ─────────────────────────────────────────────────────
 def _build_style():
     return _BASE_QSS() + (_OFFICE_QSS() if C.OFFICE else '')
@@ -213,9 +216,30 @@ def _BASE_QSS():
     QScrollArea {{ border: none; background: transparent; }}
     QScrollArea > QWidget > QWidget {{ background: transparent; }}
     QFrame#Card {{ background: {C.SURFACE}; border: 1px solid {C.BORDER}; border-radius: {C.R_CARD}px; }}
-    QFrame#Card[nav="true"] {{ background: {C.SIDE_BG}; border: 1px solid {C.SIDE_LINE}; }}
+    QFrame#Card[nav="true"] {{ background: transparent; border: none; }}
+    QFrame#Card[soft="true"] {{ background: {C.FIELD}; border: none; }}
+    QFrame#CatCard {{ background: {C.SURFACE}; border: 1px solid {C.BORDER}; border-radius: {_big_r()}px; }}
+    QFrame#CatCard:hover {{ background: {C.HOVER}; border-color: {C.BORDER_HI}; }}
+    QFrame#Todo {{ background: {C.SURFACE}; border: 1px solid {C.BORDER}; border-radius: {_big_r()}px; }}
+    QFrame#TodoRow {{ background: transparent; border: none; border-radius: {C.R_ROW}px; }}
+    QFrame#TodoRow:hover {{ background: {C.HOVER}; }}
+    QLabel#CardName {{ font-size: {_pt(12)}pt; font-weight: 700; }}
+    QLabel#CardMoney {{ font-size: {_pt(18)}pt; font-weight: 700; }}
+    QLabel#HeadMoney {{ font-size: {_pt(20)}pt; font-weight: 700; }}
+    QLabel#Small {{ color: {C.FAINT}; font-size: {_pt(10)}pt; }}
     QWidget#Header {{ background: transparent; }}
-    QPushButton#Round {{ border-radius: {_sz(14)}px; padding: 4px 14px; border-color: {C.ACCENT_LINE}; }}
+    QPushButton#Round, QPushButton#Toggle {{ background: {C.SOFT}; color: {C.SOFT_TEXT}; border: none;
+                          border-radius: {C.R_BTN}px; padding: 4px 14px; font-weight: 600; }}
+    QPushButton#Round:hover, QPushButton#Toggle:hover {{ background: {C.SOFT_HI}; }}
+    QPushButton#ChipOver, QPushButton#ChipWarn {{ border: 1px solid transparent; border-radius: {px(_sz(14))}px;
+                          padding: 4px 14px; font-weight: 700; }}
+    QPushButton#ChipOver {{ background: {C.OVER_SOFT}; color: {C.OVER_TEXT}; }}
+    QPushButton#ChipWarn {{ background: {C.WARN_SOFT}; color: {C.WARN_TEXT}; }}
+    QPushButton#ChipOver:hover, QPushButton#ChipOver:checked {{ border-color: {C.OVER_BAR}; }}
+    QPushButton#ChipWarn:hover, QPushButton#ChipWarn:checked {{ border-color: {C.WARN_BAR}; }}
+    QPushButton#RowAdd {{ background: {C.PRIMARY}; color: white; border: none; border-radius: {C.R_ROW}px;
+                          padding: 0 12px; font-size: {_pt(10)}pt; font-weight: 600; }}
+    QPushButton#RowAdd:hover {{ background: {C.PRIMARY_HI}; }}
     QPushButton#WinBtn {{ background: transparent; border: none; border-radius: 6px; padding: 0; }}
     QPushButton#WinBtn:hover {{ background: {C.HOVER}; }}
     QPushButton#WinBtn[close="true"]:hover {{ background: #E5484D; }}
@@ -223,18 +247,13 @@ def _BASE_QSS():
     QLabel#Title {{ font-size: {_pt(16)}pt; font-weight: 800; }}
     QLabel#Meta {{ color: {C.MUTED}; font-size: {_pt(10)}pt; }}
     QLabel#StatLabel {{ color: {C.MUTED}; font-size: {_pt(10)}pt; font-weight: 600; }}
-    QLabel#StatValue {{ font-size: {_pt(15)}pt; font-weight: 800; }}
-    QLabel#StatOf {{ color: {C.MUTED}; font-size: {_pt(10.5)}pt; padding-bottom: 2px; }}
-    QLabel#StatPct {{ font-size: {_pt(12)}pt; font-weight: 800; }}
+    QLabel#StatValue {{ font-size: {_pt(15)}pt; font-weight: 700; }}
     QPushButton#Chip {{ border-radius: {_sz(13)}px; padding: 3px 11px; font-weight: 600; color: {C.BODY}; }}
     QPushButton#SpendBtn {{ background: {C.SPEND_BG}; color: {C.ACCENT_HI}; border: 1px solid {C.SPEND_LINE};
                             border-radius: {C.R_ROW}px; padding: 0 10px; font-weight: 700; }}
     QPushButton#SpendBtn:hover {{ background: #FFE6B3; border-color: {C.BORDER_HI}; }}
-    QLineEdit#Search {{ border-radius: {_sz(15)}px; padding: 0 8px; background: {C.SURFACE}; border-color: {C.ACCENT_LINE}; }}
-    QPushButton#Toggle {{ border-radius: {_sz(14)}px; padding: 4px 12px; color: {C.MUTED}; font-weight: 600;
-                          border-color: {C.ACCENT_LINE}; }}
-    QPushButton#Toggle:checked {{ background: {C.ACCENT_SOFT}; color: {C.ACCENT}; border-color: {C.BORDER_HI}; }}
-    QLabel#SectionRem {{ color: {C.MUTED}; }}
+    QLineEdit#Search {{ border: 1px solid {C.FIELD}; padding: 0 8px; background: {C.FIELD}; }}
+    QLineEdit#Search:focus {{ border-color: {C.FOCUS}; }}
     QLabel#SectionTitle {{ font-size: {_pt(12)}pt; font-weight: 800; }}
     QLabel#SectionMeta {{ color: {C.MUTED}; font-size: {_pt(10)}pt; }}
     QLabel#Muted {{ color: {C.MUTED}; }}
@@ -281,15 +300,10 @@ def _BASE_QSS():
     QFrame#Nav {{ background: transparent; border: none; border-radius: {C.R_BTN}px; }}
     QFrame#StatSep {{ background: transparent; border: none; }}
     QFrame#Nav:hover {{ background: {C.HOVER}; }}
-    QFrame#Nav[active="true"] {{ background: {C.NAV_ON}; border: 1px solid {C.NAV_SEL}; }}
+    QFrame#Nav[active="true"] {{ background: {C.ACCENT_SOFT}; }}
     QLabel#NavName {{ font-weight: 600; }}
-    QLabel#NavMeta {{ color: {C.FAINT}; font-size: {_pt(10)}pt; }}
     QFrame#Nav[indent="true"] {{ margin-left: 14px; border-left: 2px solid {C.NAV_GUIDE};
         border-top-left-radius: 0; border-bottom-left-radius: 0; }}
-    QFrame#Nav[kind="all"] {{ background: {C.NAV_ALL_BG}; border: 1px solid {C.NAV_ALL_LINE}; }}
-    QFrame#Nav[kind="all"][active="true"] {{ background: {C.NAV_ON}; border: 1px solid {C.NAV_SEL}; }}
-    QFrame#Nav[kind="all"] QLabel#NavName {{ font-size: {_pt(12)}pt; font-weight: 800; }}
-    QFrame#NavDivider {{ background: {C.BORDER}; border: none; }}
     QLabel#NavCount {{ background: {C.HOVER}; color: {C.FAINT}; border-radius: {C.R_TAG}px; padding: 0 5px;
         font-size: {_pt(10)}pt; font-weight: 600; }}
     QFrame#Nav[excluded="true"] QLabel#NavName {{ color: {C.FAINT}; }}
@@ -306,6 +320,8 @@ def _BASE_QSS():
     }}
     QTableWidget::item {{ border-bottom: 1px solid {C.LINE}; padding: 0 10px; }}
     QTableWidget::item:selected {{ background: transparent; color: {C.TEXT}; }}
+    QTableWidget#Rows {{ background: transparent; }}
+    QTableWidget#Rows::item {{ border: none; }}
     QTableWidget QLineEdit {{ border: 1px solid {C.FOCUS}; border-radius: 4px; padding: 2px 6px; }}
     QHeaderView::section {{
         background: {C.HEAD_BG}; color: {C.HEAD_TEXT}; padding: 6px 10px; border: none;
@@ -316,9 +332,7 @@ def _BASE_QSS():
     QPushButton#RowSpend {{ background: {C.SPEND_BG}; border: 1px solid {C.SPEND_LINE}; border-radius: {C.R_ICON}px; padding: 0 9px;
         color: {C.OK_TEXT}; font-weight: 600; font-size: {_pt(10)}pt; }}
     QPushButton#RowSpend:hover {{ background: {C.OK_SOFT}; border-color: {C.OK_BAR}; }}
-    QLabel#CostTag {{ background: {C.TAG_BG}; color: {C.MUTED}; border-radius: {C.R_TAG}px; padding: 1px 6px; font-size: {_pt(10)}pt; }}
     QLabel#Legend {{ color: {C.FAINT}; font-size: {_pt(10)}pt; }}
-    QLabel#Pill {{ border-radius: {C.R_PILL}px; padding: 3px 10px; font-weight: 700; font-size: {_pt(10)}pt; }}
     QLineEdit, QComboBox {{
         background: {C.SURFACE}; border: 1px solid {C.BORDER}; border-radius: {C.R_BTN}px; padding: 6px 9px;
     }}
@@ -346,7 +360,6 @@ def _OFFICE_QSS():
     """사무형에만 더하는 모양: 진한 왼쪽 목록 · 격자표 머리 · 요약 칸 세로선."""
     return f"""
     QFrame#Card[nav="true"] {{ background: {C.NAV_BG}; border: 1px solid {C.NAV_BG}; }}
-    QFrame#Card[nav="true"] QLabel#StatLabel {{ color: {C.NAV_MUTED}; }}
     QFrame#Card[nav="true"] QFrame#Nav {{ border-radius: 0; border-left: 3px solid transparent; }}
     QFrame#Card[nav="true"] QFrame#Nav:hover {{ background: {C.NAV_HOVER}; }}
     QFrame#Card[nav="true"] QFrame#Nav[active="true"] {{ background: {C.NAV_ON_BG}; border-left: 3px solid {C.NAV_MARK}; }}
@@ -354,7 +367,6 @@ def _OFFICE_QSS():
     QFrame#Card[nav="true"] QFrame#Nav[active="true"] QLabel#NavName {{ color: white; }}
     QFrame#Card[nav="true"] QFrame#Nav[group="true"] QLabel#NavName {{ color: {C.NAV_MUTED}; }}
     QFrame#Card[nav="true"] QFrame#Nav[excluded="true"] QLabel#NavName {{ color: {C.NAV_MUTED}; }}
-    QFrame#Card[nav="true"] QLabel#NavMeta {{ color: {C.NAV_MUTED}; }}
     QFrame#Card[nav="true"] QLabel#ExTag {{ background: {C.NAV_TRACK}; color: {C.NAV_TEXT}; }}
     QFrame#Card[nav="true"] QPushButton#NavFold {{ color: {C.NAV_MUTED}; }}
     QFrame#Card[nav="true"] QFrame#Nav[indent="true"] {{ border-left: 3px solid {C.NAV_GUIDE_D}; }}
@@ -363,7 +375,6 @@ def _OFFICE_QSS():
     QFrame#Card[nav="true"] QFrame#Nav[kind="all"][active="true"] {{ background: {C.NAV_ON_BG}; border-left: 3px solid {C.NAV_MARK}; }}
     QFrame#Card[nav="true"] QFrame#Nav[kind="all"] QLabel#NavName {{ color: white; }}
     QFrame#Card[nav="true"] QFrame#Nav[group="true"] QLabel#NavName {{ color: white; }}
-    QFrame#Card[nav="true"] QFrame#NavDivider {{ background: {C.NAV_GUIDE_D}; }}
     QFrame#Card[nav="true"] QLabel#NavCount {{ background: {C.NAV_TRACK}; color: {C.NAV_TEXT}; }}
     QFrame#Card[nav="true"] QScrollBar::handle:vertical {{ background: {C.NAV_TRACK}; }}
     QFrame#StatSep {{ background: {C.LINE}; }}
@@ -379,22 +390,17 @@ _STATE_FILE = os.path.join(os.environ.get('APPDATA', '.'), 'SSNnote', 'budget_st
 
 _ROW_H = 38
 
-# 열: 산출내역(+비목 꼬리표) · 예산현액 · 잔액 · 집행률 · [✎][✓] (마우스를 올린 줄에만). 집행액 칸은 두지 않는다.
-# 넉넉할 때의 폭과, 좁아져도 이 아래로는 줄이지 않는 최소 폭(100% 배율 기준, _sizes()가 배율을 곱함).
-# 집행률·버튼 칸은 글꼴 폭으로 계산한다. 남는 폭은 산출내역이 가져간다.
-_COL_W = (300, 118, 118, 0)
-_COL_MIN = (150, 96, 96, 0)
-_COLS = ('산출내역', '예산', '남은 돈', '쓴 비율')
-_COL_BUDGET, _COL_REM, _COL_PCT = 1, 2, 3     # 줄 단추 칸은 없앰 (쓴 돈 추가 · 수정 · 완료 · 삭제는 우클릭)
+# 열: 이름(+ 아래에 비목 · 예산) · 쓴 비율(막대 + %) · 남은 돈. 칸 이름 줄은 보이지 않는다.
+# 창이 좁으면 막대부터 짧아지고, 그다음 이름 칸이 줄어든다 (100% 배율 기준, _sizes()가 배율을 곱함).
+_COLS = ('산출내역', '쓴 비율', '남은 돈')
+_COL_PCT, _COL_REM = 1, 2
+_NAME_W, _NAME_MIN = 300, 150
+_BAR_W, _BAR_MIN = 130, 50
 
 # 집행률 색: 0%는 연한 파랑, 100%에 가까울수록 진한 파랑, 100% 초과는 빨강, 완료는 회색.
 # 글자용 파랑은 흰 바탕에서 읽히도록 바보다 한 단계 진하게 시작한다.
 # 잔액 숫자는 고정: 양수 진한 파랑, 음수 빨강.
 WARN_PCT = 90                     # 이만큼 쓰면 주황 (거의 다 씀)
-def _level_soft(level):
-    return {'ok': C.OK_SOFT, 'warn': C.WARN_SOFT, 'over': C.OVER_SOFT, 'done': C.HOVER}[level]
-
-
 def _level(pct, done=False):
     if done:
         return 'done'
@@ -405,12 +411,40 @@ def _level(pct, done=False):
     return 'ok'
 
 
+def _state(budget, spent, done=False):
+    """항목 · 세부항목의 상태: ok · warn(거의 다 씀) · over(초과) · done. 예산이 0이어도 썼으면 초과."""
+    return 'over' if not done and spent > budget else _level(_pct(spent, budget), done)
+
+
+def _pct_text(budget, spent):
+    """쓴 비율 글자. 반올림 때문에 「100%」가 다 쓴 것 · 넘은 것과 헷갈리지 않게 99% · 101%로 끊는다."""
+    if budget <= 0 < spent:
+        return '초과'
+    pct = _pct(spent, budget)
+    n = round(pct)
+    return f'{min(n, 99) if pct < 100 else max(n, 101) if pct > 100 else 100}%'
+
+
+def _left_text(budget, spent):
+    """「○원 남았어요 · 다 썼어요 · ○원 넘었어요」"""
+    if spent > budget:
+        return f'{_fmt(spent - budget)}원 넘었어요'
+    if spent == budget and spent > 0:
+        return '다 썼어요'
+    return f'{_fmt(budget - spent)}원 남았어요'
+
+
+def _money_color(state):
+    """남은 돈 글자색: 보통은 검정, 경고일 때만 색."""
+    return {'done': C.FAINT, 'over': C.OVER_TEXT, 'warn': C.WARN_TEXT}.get(state, C.TEXT)
+
+
 def _mix(a, b, t):
     return '#%02X%02X%02X' % tuple(round(x + (y - x) * t) for x, y in zip(a, b))
 
 
-def _bar_color(pct, done=False):
-    return {'done': C.DONE_BAR, 'over': C.OVER_BAR, 'warn': C.WARN_BAR}.get(_level(pct, done), C.OK_BAR)
+def _bar_color(state):
+    return {'done': C.DONE_BAR, 'over': C.OVER_BAR, 'warn': C.WARN_BAR}.get(state, C.OK_BAR)
 
 
 def _text_color(pct, done=False):
@@ -428,12 +462,8 @@ def _bal_color(rem, done=False, pct=None):
     return C.OK_TEXT
 
 
-def _pill_qss(pct, done=False):
-    return f'background: {_level_soft(_level(pct, done))}; color: {_text_color(pct, done)};'
-
-
 def _bar_qss(color, track=None):
-    return (f'QProgressBar {{ background: {track or C.LINE}; border: none; border-radius: {C.R_BAR}px; }}'
+    return (f'QProgressBar {{ background: {track or C.TRACK}; border: none; border-radius: {C.R_BAR}px; }}'
             f'QProgressBar::chunk {{ background: {color}; border-radius: {C.R_BAR}px; }}')
 
 
@@ -747,44 +777,22 @@ def _sizes():
     global _SIZES
     if _SIZES is None:
         # 실제 화면과 같은 스타일을 입힌 견본으로 잰다 (QFont만 만들어 재면 Windows에서 실제 글꼴과 폭이 달랐다)
-        sample = QLabel('100.0%')
-        sample.setStyleSheet(STYLE + 'QLabel { font-weight: 700; }')
-        sample.ensurePolished()
-        fm = sample.fontMetrics()
-        fs = fm
-        pct_lbl = fm.horizontalAdvance('100.0%') + px(6)
+        def metrics(size, weight):
+            sample = QLabel('0')
+            sample.setStyleSheet(STYLE + f'QLabel {{ font-size: {_pt(size)}pt; font-weight: {weight}; }}')
+            sample.ensurePolished()
+            return sample.fontMetrics()
+        name, small, money = metrics(11, 700), metrics(10, 400), metrics(12, 700)
         pad = px(20)                       # 표 칸 안쪽 여백(QSS 'padding: 0 10px')만큼 칸 속 위젯이 좁아진다
-        pct_col = px(6) + px(60) + px(8) + pct_lbl + px(10) + pad
-        btn_h = max(px(26), fs.height() + px(8))
-        btn_w = btn_wide = btn_h            # [✎] [✓] 네모 아이콘 단추
-        # 금액 칸: 글꼴이 바뀌어도(맑은 고딕 ↔ Pretendard) 9자리 금액까지 안 잘리게 실제 글꼴로 잰다
-        num_w = fm.horizontalAdvance('999,999,999') + pad + px(6)       # 넉넉할 때: 9자리 금액
-        num_min = fm.horizontalAdvance('99,999,999') + pad              # 줄여도 이 아래로는 안 줄임: 8자리 금액
-        w = [px(x) for x in _COL_W[:3]]
-        m = [px(x) for x in _COL_MIN[:3]]
-        for i in (_COL_BUDGET, _COL_REM):
-            w[i], m[i] = max(w[i], num_w), max(m[i], num_min)
-        w, m = tuple(w) + (pct_col,), tuple(m) + (pct_col,)
-        # 왼쪽 세부항목 목록: 가장 긴 보조 글과 퍼센트가 안 잘리게
-        meta = QLabel('남은 돈 99,999,999원 · 초과 1건')
-        meta.setObjectName('NavMeta')
-        meta.setStyleSheet(STYLE)
-        meta.ensurePolished()
-        nav_pct = fm.horizontalAdvance('100%') + px(10)
-        nav_w = max(px(230), meta.fontMetrics().horizontalAdvance(meta.text()) + px(44))   # 안쪽 여백
-        _SIZES = {'w': w, 'min': m, 'pct_lbl': pct_lbl, 'btn_w': btn_w, 'btn_wide': btn_wide, 'btn_h': btn_h,
-                  'row_h': max(px(_ROW_H), btn_h + px(12)), 'nav_w': nav_w, 'nav_pct': nav_pct}
+        pct_lbl = metrics(10.5, 700).horizontalAdvance('100.0%') + px(6)
+        pct_gap = px(10) + pct_lbl + pad
+        num_w = money.horizontalAdvance('-999,999,999') + pad + px(4)
+        num_min = money.horizontalAdvance('-9,999,999') + pad
+        nav = metrics(10.5, 600).horizontalAdvance('가' * 12) + px(60)   # 열두 글자까지 한 줄에 (더 길면 줄을 바꿈)
+        _SIZES = {'w': (px(_NAME_W), px(_BAR_W) + pct_gap, num_w),
+                  'min': (px(_NAME_MIN), px(_BAR_MIN) + pct_gap, num_min),
+                  'pct_lbl': pct_lbl, 'row_h': name.height() + small.height() + px(20), 'nav_w': max(px(210), nav)}
     return _SIZES
-
-
-def _cell_widgets_width(table, col):
-    """그 칸에 들어간 위젯들이 바라는 폭 + 표 칸 안쪽 여백."""
-    best = 0
-    for r in range(table.rowCount()):
-        w = table.cellWidget(r, col)
-        if w is not None and not table.isRowHidden(r):
-            best = max(best, w.sizeHint().width())
-    return best + px(20) if best else 0
 
 
 def _fit_columns(table):
@@ -792,10 +800,6 @@ def _fit_columns(table):
     hdr = table.horizontalHeader()
     avail = table.viewport().width()
     col_w, col_min = list(_sizes()['w']), list(_sizes()['min'])
-    for col in (_COL_PCT,):                # 집행률 칸: 화면에 실제로 그려질 크기(글꼴·배율 반영)에 맞춤
-        need = _cell_widgets_width(table, col)
-        col_min[col] = max(col_min[col], need)
-        col_w[col] = max(col_w[col], need)
     n = len(col_w)
     if avail <= 0 or hdr.count() < n:
         return
@@ -899,7 +903,6 @@ def _cost_chip_text(cost, budget, spent):
     return f'{short_name(cost)}  {_pct(spent, budget):.0f}%'
 
 
-COST_ICON_PX = 26          # 비목 글자 아이콘 높이 (꼬리표, 100% 화면 기준)
 COST_CHIP_PX = 24          # 칩 · 요약 줄에 쓰는 조금 작은 글자 아이콘 높이
 _COST_PM_CACHE = {}
 
@@ -1023,15 +1026,16 @@ class _SpendButton(QPushButton):
 class _BudgetTable(QTableWidget):
     """세부항목 하나의 표. 폭에 맞춰 열을 나누고 높이를 내용에 맞춘다(안쪽 스크롤 없음).
 
-    - 수정·완료 단추는 마우스를 올린 줄에만 보인다 (숫자가 먼저 눈에 들어오게).
+    - 수정 · 지출 단추는 마우스를 올린 줄에만 보인다 (숫자가 먼저 눈에 들어오게).
     - 오른쪽 클릭하면 「쓴 돈 추가 · 수정 · 완료 · 지우기」 메뉴.
-    - follow: 같은 세부항목의 다른 표(완료 항목 · 합계 줄)는 첫 표와 열 폭을 똑같이 맞춘다.
+    - follow: 같은 세부항목의 다른 표(완료 항목)는 첫 표와 열 폭을 똑같이 맞춘다.
     """
     rowMenu = pyqtSignal(int, QPoint)           # 항목 id, 화면 위치 (오른쪽 클릭)
 
     def __init__(self):
         super().__init__()
-        self.action_buttons = []           # 행마다 (수정, 완료)
+        self.setObjectName('Rows')
+        self.action_buttons = []           # 행마다 (수정, 지출)
         self.row_costs = []
         self.pct_labels = []
         self.row_items = {}                # 표 줄 번호 → 항목 id
@@ -1101,10 +1105,12 @@ class _BudgetTable(QTableWidget):
         if self._hover_row in self.row_items:
             from PyQt5.QtGui import QPainter
             p = QPainter(self.viewport())
-            w = self.viewport().width()
-            for r in (self._hover_row, self._hover_row + 1):     # 항목 줄 + 펼친 사용 내역 줄
-                if 0 <= r < self.rowCount() and not self.isRowHidden(r):
-                    p.fillRect(QRect(0, self.rowViewportPosition(r), w, self.rowHeight(r)), QColor(C.HOVER))
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(C.HOVER))
+            r = self._hover_row                                  # 항목 줄 + 펼친 사용 내역 줄을 한 덩어리로
+            h = sum(self.rowHeight(x) for x in (r, r + 1) if x < self.rowCount() and not self.isRowHidden(x))
+            p.drawRoundedRect(QRect(0, self.rowViewportPosition(r), self.viewport().width(), h), C.R_CARD, C.R_CARD)
             p.end()
         super().paintEvent(event)
 
@@ -1159,54 +1165,67 @@ class _BudgetTable(QTableWidget):
         return super().eventFilter(obj, e)
 
 
+class _Dot(QWidget):
+    """예산을 넘긴 항목이 있다는 작은 빨간 점."""
+
+    def __init__(self):
+        super().__init__()
+        self._d = px(7)
+        self.setFixedSize(self._d + px(2), self._d + px(2))
+        self.setToolTip('예산을 넘긴 항목이 있어요')
+
+    def paintEvent(self, e):
+        from PyQt5.QtGui import QPainter
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(C.OVER_BAR))
+        p.drawEllipse(px(1), px(1), self._d, self._d)
+
+
 class _NavItem(QFrame):
-    """왼쪽 세부항목 목록의 한 줄: 이름 · 집행률 막대 · 잔액.
+    """왼쪽 세부항목 목록의 한 줄: 이름 (+ 초과한 항목이 있으면 빨간 점). 금액은 마우스를 올리면.
     group=True면 그룹 줄(접기 ▾/▸ 단추), indent면 그룹 안 세부항목(왼쪽으로 들여 씀)."""
     clicked = pyqtSignal()
     menuRequested = pyqtSignal(QPoint)
     foldClicked = pyqtSignal()
 
-    BAR_H = {'all': 6, 'group': 4, 'cat': 3}       # 막대 두께로도 단계를 구분 (전체 > 그룹 > 세부항목)
-
     def __init__(self, name, group=False, indent=False, excluded=False, collapsed=False, total=False, count=0):
         super().__init__()
-        self.kind = 'all' if total else ('group' if group else 'cat')
         self.setObjectName('Nav')
         self.setProperty('active', 'false')
-        self.setProperty('kind', self.kind)
+        self.setProperty('kind', 'all' if total else ('group' if group else 'cat'))
         self.setProperty('group', 'true' if group else 'false')
         self.setProperty('excluded', 'true' if excluded else 'false')
         self.setProperty('indent', 'true' if indent else 'false')
         self.setCursor(Qt.PointingHandCursor)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(10, 9 if total else 8, 10, 10 if total else 9)
-        v.setSpacing(5 if total else 4)
-        top = QHBoxLayout()
-        top.setSpacing(4)
+        top = QHBoxLayout(self)
+        top.setContentsMargins(px(12), px(9), px(10), px(9))
+        top.setSpacing(px(5))
         self.btn_fold = None
         if group:
             # 접기 단추: 글자(▾▸) 대신 벡터 아이콘 — 화면 배율에 맞는 크기로 바로 그려 선명하게
-            icon_c = C.NAV_TEXT if C.OFFICE else C.BODY
             self.btn_fold = QPushButton()
             self.btn_fold.setObjectName('NavFold')
-            self.btn_fold.setIcon(qta.icon('ph.caret-right-bold' if collapsed else 'ph.caret-down-bold', color=icon_c))
-            ip = px(_sz(14))
+            self.btn_fold.setIcon(qta.icon('ph.caret-right-bold' if collapsed else 'ph.caret-down-bold',
+                                           color=C.NAV_TEXT if C.OFFICE else C.BODY))
+            ip = px(_sz(13))
             self.btn_fold.setIconSize(QSize(ip, ip))
-            self.btn_fold.setFixedSize(px(_sz(20)), px(_sz(20)))
+            self.btn_fold.setFixedSize(px(_sz(18)), px(_sz(18)))
             self.btn_fold.setCursor(Qt.PointingHandCursor)
             self.btn_fold.setToolTip('펼치기' if collapsed else '접기')
             self.btn_fold.clicked.connect(self.foldClicked.emit)
             top.addWidget(self.btn_fold, 0, Qt.AlignVCenter)
-            folder = QLabel()                          # 그룹 표시: 폴더 아이콘
-            fp = px(_sz(17))
-            folder.setPixmap(qta.icon('ph.folder-simple-bold' if collapsed else 'ph.folder-open-bold',
-                                      color=icon_c).pixmap(fp, fp))
-            folder.setFixedSize(fp + 2, fp)
-            top.addWidget(folder, 0, Qt.AlignVCenter)
         self.lbl_name = QLabel(name)
         self.lbl_name.setObjectName('NavName')
-        self.lbl_name.setWordWrap(True)
-        top.addWidget(self.lbl_name, 1)
+        long = len(name) > (8 if group or indent or excluded else 12)      # 긴 이름만 줄을 바꾸고 점은 오른쪽 끝에
+        self.lbl_name.setWordWrap(long)
+        top.addWidget(self.lbl_name, 1 if long else 0)
+        self.dot = _Dot()
+        self.dot.hide()
+        top.addWidget(self.dot, 0, Qt.AlignVCenter)
+        if not long:
+            top.addStretch(1)
         if group and count:
             cnt = QLabel(f'{count}개')
             cnt.setObjectName('NavCount')
@@ -1216,27 +1235,7 @@ class _NavItem(QFrame):
             tag = QLabel('합계 제외')
             tag.setObjectName('ExTag')
             tag.setToolTip('전체 합계에 넣지 않는 세부항목이에요 (우클릭 → 전체 합계에 넣기)')
-            top.addWidget(tag, 0, Qt.AlignTop)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 100)
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(self.BAR_H[self.kind])
-        self.lbl_pct = QLabel()
-        self.lbl_pct.setObjectName('NavMeta')
-        self.lbl_pct.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lbl_pct.setFixedWidth(_sizes()['nav_pct'] + (px(_sz(12)) if total else 0))
-        row.addWidget(self.bar, 1)
-        row.addWidget(self.lbl_pct)
-        self.lbl_meta = QLabel()
-        self.lbl_meta.setObjectName('NavMeta')
-        self.lbl_meta.setWordWrap(True)
-        v.addLayout(top)
-        v.addLayout(row)
-        v.addWidget(self.lbl_meta)
-        self.bar.hide()                           # 목록에는 남은 돈만 (집행률은 표의 막대 옆에)
-        self.lbl_pct.hide()
+            top.addWidget(tag, 0, Qt.AlignVCenter)
 
     def set_active(self, on):
         self.setProperty('active', 'true' if on else 'false')
@@ -1244,26 +1243,10 @@ class _NavItem(QFrame):
             w.style().unpolish(w)
             w.style().polish(w)
 
-    def set_values(self, budget, spent, extra=''):
-        pct = _pct(spent, budget)
-        self.bar.setValue(int(round(min(pct, 100))))
-        rem = budget - spent
-        if C.OFFICE:                                    # 진한 바탕용 밝은 색
-            lv = _level(pct)
-            bar = {'over': C.NAV_OVER, 'warn': C.NAV_WARN}.get(lv, C.NAV_OK)
-            txt = {'over': C.NAV_OVER, 'warn': C.NAV_WARN}.get(lv, C.NAV_TEXT)
-            self.bar.setStyleSheet(_bar_qss(bar, C.NAV_TRACK))
-            meta = C.NAV_OVER if rem < 0 else C.NAV_MUTED
-        else:
-            self.bar.setStyleSheet(_bar_qss(_bar_color(pct)))
-            txt = _text_color(pct)
-            meta = C.OVER_TEXT if rem < 0 else C.FAINT
-        self.lbl_pct.setText(f'{pct:.0f}%')
-        big = f' font-size: {_pt(12)}pt; font-weight: 800;' if self.kind == 'all' else ' font-weight: 600;'
-        self.lbl_pct.setStyleSheet(f'color: {txt};{big}')
-        val = C.OVER_TEXT if rem < 0 else (C.NAV_TEXT if C.OFFICE else C.TEXT)
-        self.lbl_meta.setText(f'<span style="color:{meta}">남은 돈 <b style="color:{val}">{_fmt(rem)}원</b></span>{extra}')
-        self.lbl_meta.setToolTip(f'예산 {_fmt(budget)}원 · 집행액 {_fmt(spent)}원 · 집행률 {pct:.0f}%')
+    def set_values(self, budget, spent, over=False):
+        """마우스를 올리면 보일 금액과 빨간 점."""
+        self.dot.setVisible(over)
+        self.setToolTip(f'{_left_text(budget, spent)}\n예산 {_fmt(budget)}원 · 집행액 {_fmt(spent)}원')
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -1272,6 +1255,206 @@ class _NavItem(QFrame):
     def contextMenuEvent(self, e):
         self.menuRequested.emit(e.globalPos())
         e.accept()
+
+
+# ── 전체 화면: 원 그래프 카드 ─────────────────────────────────────
+class _Ring(QWidget):
+    """쓴 비율 원 그래프 (가운데 글자는 %). 파랑 · 90%부터 주황 · 넘으면 빨강."""
+
+    def __init__(self, size, thick, pt):
+        super().__init__()
+        self._size, self._thick, self._pt_size = px(_sz(size)), px(_sz(thick)), pt
+        self.setFixedSize(self._size, self._size)
+        self._ratio, self._color, self.text = 0.0, C.OK_BAR, '0%'
+
+    def set_values(self, budget, spent, faint=False):
+        state = _state(budget, spent)
+        self._ratio = 1.0 if state == 'over' else min(1.0, _pct(spent, budget) / 100)
+        self._color = _bar_color('done' if faint and state == 'ok' else state)
+        self._ink = C.FAINT if faint else C.TEXT
+        self.text = _pct_text(budget, spent)
+        self.setToolTip(f'예산 {_fmt(budget)}원 · 집행액 {_fmt(spent)}원')
+        self.update()
+
+    def paintEvent(self, e):
+        from PyQt5.QtCore import QRectF
+        from PyQt5.QtGui import QPainter, QPen
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        m = self._thick / 2 + 0.5
+        box = QRectF(m, m, self._size - 2 * m, self._size - 2 * m)
+        p.setPen(QPen(QColor(C.TRACK), self._thick))
+        p.drawEllipse(box)
+        if self._ratio >= 1:
+            p.setPen(QPen(QColor(self._color), self._thick))
+            p.drawEllipse(box)
+        elif self._ratio > 0:
+            p.setPen(QPen(QColor(self._color), self._thick, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(box, 90 * 16, -max(1, int(round(self._ratio * 360 * 16))))
+        f = QFont(self.font())
+        f.setPointSizeF(_pt(self._pt_size))
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(self._ink))
+        p.drawText(self.rect(), Qt.AlignCenter, self.text)
+
+
+class _CatCard(QFrame):
+    """전체 화면의 세부항목 카드: 이름 · 남은 돈(크게) · 항목 수 | 원 그래프. 누르면 그 세부항목으로."""
+    clicked = pyqtSignal()
+    menuRequested = pyqtSignal(QPoint)
+
+    def __init__(self, cat, items):
+        super().__init__()
+        self.setObjectName('CatCard')
+        self.setCursor(Qt.PointingHandCursor)
+        excluded = bool(cat.get('excluded'))
+        budget, spent = sum(i['budget'] for i in items), sum(i['spent'] for i in items)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(px(20), px(16), px(20), px(16))
+        h.setSpacing(px(12))
+        v = QVBoxLayout()
+        v.setSpacing(px(4))
+        self.lbl_name = QLabel(cat['name'])
+        self.lbl_name.setObjectName('CardName')
+        self.lbl_name.setWordWrap(True)
+        self.lbl_money = QLabel(f'{_fmt(budget - spent)}원')
+        self.lbl_money.setObjectName('CardMoney')
+        self.lbl_money.setToolTip(f'남은 돈 · 예산 {_fmt(budget)}원 중 {_fmt(spent)}원 썼어요')
+        n = {'over': 0, 'warn': 0}
+        for i in items:
+            st = _state(i['budget'], i['spent'], i['completed'])
+            if st in n:
+                n[st] += 1
+        info = f'항목 {len(items)}개' if items else '아직 항목이 없어요'
+        if n['over']:
+            info += f' · <b style="color:{C.OVER_TEXT}">초과 {n["over"]}건</b>'
+        if n['warn']:
+            info += f' · <b style="color:{C.WARN_TEXT}">거의 다 씀 {n["warn"]}건</b>'
+        if excluded:
+            info += ' · 합계 제외'
+        self.lbl_info = QLabel(info)
+        self.lbl_info.setObjectName('Small')
+        self.lbl_info.setTextFormat(Qt.RichText)
+        self.lbl_info.setAttribute(Qt.WA_TransparentForMouseEvents)   # 색 글자(RichText) 라벨은 클릭을 삼켜 카드가 안 눌린다
+        self.lbl_info.setWordWrap(True)
+        if excluded:                                  # 전체 합계에 안 들어가는 세부항목은 흐리게
+            for lb in (self.lbl_name, self.lbl_money):
+                lb.setStyleSheet(f'color: {C.FAINT};')
+        elif spent > budget:
+            self.lbl_money.setStyleSheet(f'color: {C.OVER_TEXT};')
+        v.addStretch(1)
+        for lb in (self.lbl_name, self.lbl_money, self.lbl_info):
+            v.addWidget(lb)
+        v.addStretch(1)
+        h.addLayout(v, 1)
+        self.ring = _Ring(80, 10, 12.5)
+        self.ring.set_values(budget, spent, faint=excluded)
+        h.addWidget(self.ring, 0, Qt.AlignVCenter)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.pos()):
+            self.clicked.emit()
+
+    def contextMenuEvent(self, e):
+        self.menuRequested.emit(e.globalPos())
+        e.accept()
+
+
+class _CardGrid(QWidget):
+    """카드를 창 폭에 맞춰 한 줄에 1 · 2 · 3장씩."""
+    CARD_MIN = 320                                    # 카드가 이보다 좁아지면 한 줄에 한 장 덜 놓음
+    MAX = 3
+
+    def __init__(self, cards):
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self.cards = cards
+        self.columns = 0
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setSpacing(px(12))
+        self._place(2)
+
+    def _place(self, n):
+        if n == self.columns:
+            return
+        self.columns = n
+        for c in self.cards:
+            self._grid.removeWidget(c)
+        for i, c in enumerate(self.cards):
+            self._grid.addWidget(c, i // n, i % n)
+        for k in range(self.MAX):
+            self._grid.setColumnStretch(k, 1 if k < n else 0)
+
+    def minimumSizeHint(self):                        # 두 장 폭을 최소로 잡으면 좁은 창에서 잘린다
+        return QSize(0, super().minimumSizeHint().height())
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        gap = self._grid.spacing()
+        self._place(max(1, min(self.MAX, (self.width() + gap) // (px(_sz(self.CARD_MIN)) + gap))))
+
+
+class _Head(QWidget):
+    """왼쪽 내용(content) + 오른쪽 단추(chips). 글자가 커서 한 줄에 다 안 들어가면 단추를 아래 줄로."""
+
+    def __init__(self):
+        super().__init__()
+        self.content, self.chips = QWidget(), QWidget()
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(px(12), 0, px(4), px(4))
+        self._grid.setSpacing(px(8))
+        self._grid.setColumnStretch(0, 1)
+        self._grid.addWidget(self.content, 0, 0)
+        self._below = None
+        self.fit()
+
+    def minimumSizeHint(self):
+        return QSize(0, super().minimumSizeHint().height())
+
+    def fit(self):
+        need = self.content.sizeHint().width() + self.chips.sizeHint().width() + px(24)
+        below = need > self.width()
+        if below != self._below:
+            self._below = below
+            self._grid.removeWidget(self.chips)
+            self._grid.addWidget(self.chips, *((1, 0) if below else (0, 1)),
+                                 Qt.AlignVCenter | (Qt.AlignLeft if below else Qt.AlignRight))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.fit()
+
+
+class _TodoRow(QFrame):
+    """「확인이 필요해요」 한 줄. 누르면 그 항목으로."""
+    clicked = pyqtSignal()
+
+    def __init__(self, item, cat_name):
+        super().__init__()
+        self.setObjectName('TodoRow')
+        self.setCursor(Qt.PointingHandCursor)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(px(8), px(5), px(8), px(5))
+        h.setSpacing(px(8))
+        self.lbl_name = QLabel(item['description'])
+        self.lbl_name.setMinimumWidth(px(40))
+        self.lbl_name.setToolTip(item['description'])
+        cat = QLabel(cat_name)
+        cat.setObjectName('Small')
+        cat.setMinimumWidth(1)
+        self.lbl_left = QLabel(_left_text(item['budget'], item['spent']))
+        self.lbl_left.setStyleSheet(
+            f"color: {_money_color(_state(item['budget'], item['spent']))}; font-weight: 700;")
+        h.addWidget(self.lbl_name)
+        h.addWidget(cat)
+        h.addStretch(1)
+        h.addWidget(self.lbl_left)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.pos()):
+            self.clicked.emit()
 
 
 _IMAGE_EXTS = ('.png', '.jpg', '.jpeg', '.bmp', '.gif')
@@ -1330,6 +1513,9 @@ class BudgetWindow(QMainWindow):
         self._search = ''                 # 찾기 칸 글자 (산출내역 · 비목 · 내역)
         self._quick = None                # 빠른 보기: None · 'warn'(거의 다 씀) · 'over'(초과)
         self._sort_rem = self._load_flag('budget_sort_rem')   # 남은 돈 많은 순
+        self._home = False                # 전체를 카드로 보여 주는 중인가 (찾기 · 모아 보기 때는 항목 목록)
+        self._cards = {}                  # 세부항목 id → 전체 화면 카드
+        self._todo_all = False            # 「확인이 필요해요」를 모두 펼쳤는가
         self._overview_chips = {}
         self._img_worker = None
         self._ask_worker = None
@@ -1408,7 +1594,7 @@ class BudgetWindow(QMainWindow):
         root.setContentsMargins(22, 10 if self._caption_hidden else 16, 18 if self._caption_hidden else 22, 14)
         root.setSpacing(12)
 
-        # 머리줄: 제목 · 요약 글 | [가져오기] [⋯] ─ ✕  (Windows 제목표시줄 대신 — 빈 곳을 끌어 옮기기)
+        # 머리줄: 제목 · 안내 글 | [가져오기] [⋯] ─ ✕  (Windows 제목표시줄 대신 — 빈 곳을 끌어 옮기기)
         self._header = QWidget()
         self._header.setObjectName('Header')
         header = QHBoxLayout(self._header)
@@ -1476,68 +1662,24 @@ class BudgetWindow(QMainWindow):
                 self.win_btns.append(b)
         root.addWidget(self._header)
 
-        # 요약 한 줄: 남은 돈(크게) / 예산 ……… 막대 ……… 66%  (집행액은 남은 돈에 마우스를 올리면)
-        self.summary = QFrame()
-        self.summary.setObjectName('Card')
-        sl = QHBoxLayout(self.summary)
-        sl.setContentsMargins(18, 10, 18, 10)
-        sl.setSpacing(16)
-        box = QVBoxLayout()
-        box.setSpacing(0)
-        cap = QLabel('남은 돈')
-        cap.setObjectName('StatLabel')
-        line = QHBoxLayout()
-        line.setSpacing(6)
-        self.stat = {}
-        self.stat['remaining'] = QLabel('0원')
-        self.stat['remaining'].setObjectName('StatValue')
-        self.stat['budget'] = QLabel('0원')
-        self.stat['budget'].setObjectName('StatOf')
-        self.stat['spent'] = QLabel('0원')             # 화면에는 안 보임 (남은 돈 말풍선에)
-        self.stat['spent'].hide()
-        of = QLabel('/ 예산')
-        of.setObjectName('StatOf')
-        line.addWidget(self.stat['remaining'], 0, Qt.AlignBottom)
-        self.stat['budget'].hide()                    # 값만 들고 있고, 화면에는 「/ 예산 29,500,000원」 한 덩어리로
-        self.lbl_of = of
-        line.addWidget(of, 0, Qt.AlignBottom)
-        line.addStretch(1)
-        box.addWidget(cap)
-        box.addLayout(line)
-        sl.addLayout(box)
-        self.bar_total = QProgressBar()
-        self.bar_total.setRange(0, 100)
-        self.bar_total.setTextVisible(False)
-        self.bar_total.setFixedHeight(6)
-        sl.addWidget(self.bar_total, 1, Qt.AlignVCenter)
-        self.stat['pct'] = QLabel('0%')
-        self.stat['pct'].setObjectName('StatPct')
-        self.lbl_pct = self.stat['pct']
-        sl.addWidget(self.lbl_pct, 0, Qt.AlignVCenter)
-        root.addWidget(self.summary)
-
-        # 본문: 왼쪽 세부항목 목록 | 오른쪽 표
+        # 본문: 왼쪽 세부항목 목록 | 오른쪽 (머리 · 찾기 한 줄 · 내용)
         self.body = QWidget()
         bl = QHBoxLayout(self.body)
-        bl.setContentsMargins(0, 0, 0, 0)
-        bl.setSpacing(14)
+        bl.setContentsMargins(0, px(6), 0, 0)
+        bl.setSpacing(px(22))
         self.nav_card = QFrame()
         self.nav_card.setObjectName('Card')
         self.nav_card.setProperty('nav', 'true')          # 사무형에서는 진한 바탕
         self.nav_card.setFixedWidth(_sizes()['nav_w'])
         nl = QVBoxLayout(self.nav_card)
-        nl.setContentsMargins(8, 12, 8, 8)
-        nl.setSpacing(4)
-        cap = QLabel('  세부항목')
-        cap.setObjectName('StatLabel')
-        nl.addWidget(cap)
+        nl.setContentsMargins(0, 0, 0, 0)
         nav_scroll = QScrollArea()
         nav_scroll.setWidgetResizable(True)
         nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         nav_box = QWidget()
         self.nav_layout = QVBoxLayout(nav_box)
         self.nav_layout.setContentsMargins(0, 0, 0, 0)
-        self.nav_layout.setSpacing(2)
+        self.nav_layout.setSpacing(px(3))
         nav_scroll.setWidget(nav_box)
         nl.addWidget(nav_scroll, 1)
         bl.addWidget(self.nav_card)
@@ -1549,72 +1691,13 @@ class BudgetWindow(QMainWindow):
         self.sections_container = QWidget()
         self.sections_layout = QVBoxLayout(self.sections_container)
         self.sections_layout.setContentsMargins(0, 0, 4, 0)
-        self.sections_layout.setSpacing(12)
+        self.sections_layout.setSpacing(px(12))
         self.scroll.setWidget(self.sections_container)
-        right = QVBoxLayout()                        # 오른쪽: [▦ 비목별 보기] 한 줄 + 표
+        right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(8)
-        tools = QHBoxLayout()
-        tools.setContentsMargins(0, 0, 4, 0)
-        tools.setSpacing(6)
-        # 찾기 칸 (Ctrl+F) · 빠른 보기 [거의 다 씀] [초과] · [남은 돈 많은 순] ……… [비목별 보기]
-        self.search = QLineEdit()
-        self.search.setObjectName('Search')
-        self.search.setPlaceholderText('찾기 (Ctrl+F)')
-        self.search.setToolTip('산출내역 · 비목 · 내역으로 찾기 (Esc로 지우기)')
-        self.search.setClearButtonEnabled(True)
-        self.search.addAction(qta.icon('ph.magnifying-glass', color=C.FAINT), QLineEdit.LeadingPosition)
-        self.search.setFixedWidth(px(_sz(190)))
-        self.search.setFixedHeight(_sz(30))
-        self.search.setText(self._search)
-        self.search.textChanged.connect(self._on_search)
-        tools.addWidget(self.search)
-        self.lbl_found = QLabel()
-        self.lbl_found.setObjectName('Muted')
-        tools.addWidget(self.lbl_found)
-        tools.addSpacing(6)
-        self.quick_btns = {}
-        for key, text, tip in (('warn', '거의 다 씀', f'{WARN_PCT}% 이상 쓴 항목만'),
-                               ('over', '초과', '예산보다 많이 쓴 항목만')):
-            b = QPushButton(text)
-            b.setObjectName('Toggle')
-            b.setCheckable(True)
-            b.setChecked(self._quick == key)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda on, k=key: self._set_quick(k if on else None))
-            tools.addWidget(b)
-            self.quick_btns[key] = b
-        self.btn_sort = QPushButton('남은 돈 많은 순')
-        self.btn_sort.setObjectName('Toggle')
-        self.btn_sort.setCheckable(True)
-        self.btn_sort.setChecked(self._sort_rem)
-        self.btn_sort.setIcon(qta.icon('ph.sort-descending', color=C.MUTED))
-        self.btn_sort.setIconSize(QSize(_isz(13), _isz(13)))
-        self.btn_sort.setCursor(Qt.PointingHandCursor)
-        self.btn_sort.setToolTip('세부항목 안에서 남은 돈이 많은 항목부터 (학기말 소진 계획에)')
-        self.btn_sort.toggled.connect(self._set_sort_rem)
-        tools.addWidget(self.btn_sort)
-        tools.addStretch(1)
-        self.btn_leftover = QPushButton('남은 돈 정리')
-        self.btn_leftover.setObjectName('Toggle')
-        self.btn_leftover.setIcon(qta.icon('ph.wallet', color=C.MUTED))
-        self.btn_leftover.setIconSize(QSize(_isz(13), _isz(13)))
-        self.btn_leftover.setCursor(Qt.PointingHandCursor)
-        self.btn_leftover.setToolTip('아직 다 쓰지 않은 항목을 남은 돈이 많은 순으로 모아 봐요 (학기말 소진 계획)')
-        self.btn_leftover.clicked.connect(lambda: self._open_leftover())
-        tools.addWidget(self.btn_leftover)
-        self.btn_costs = QPushButton('비목별 보기')
-        self.btn_costs.setObjectName('Toggle')
-        self.btn_costs.setCheckable(True)
-        self.btn_costs.setChecked(self._show_costs)
-        self.btn_costs.setIcon(qta.icon('ph.squares-four', color=C.MUTED))
-        self.btn_costs.setIconSize(QSize(_isz(13), _isz(13)))
-        self.btn_costs.setCursor(Qt.PointingHandCursor)
-        self.btn_costs.setToolTip('원가통계비목(수당 · 수용비 · 여비 …)별 집행률을 보여 줘요')
-        self.btn_costs.toggled.connect(self._set_show_costs)
-        tools.addWidget(self.btn_costs)
-        right.addLayout(tools)
+        right.setSpacing(px(12))
+        right.addWidget(self._make_head())
+        right.addLayout(self._make_tools())
         right.addWidget(self.scroll, 1)
         bl.addLayout(right, 1)
         root.addWidget(self.body, 1)
@@ -1625,10 +1708,132 @@ class BudgetWindow(QMainWindow):
         self.ask_card = self._make_ask_panel()
         root.addWidget(self.ask_card)
 
+    def _make_head(self):
+        """오른쪽 맨 위: 전체면 총액 · 잔액만 가볍게, 세부항목(그룹)이면 원 그래프 · 「○원 남았어요」.
+        오른쪽 끝에는 [초과 n건] [거의 다 씀 n건] — 누르면 그 항목만 모아 보기."""
+        self.head = head = _Head()
+        h = QHBoxLayout(head.content)
+        h.setContentsMargins(0, 0, 0, 0)
+
+        self.summary = QWidget()                      # 전체
+        sl = QHBoxLayout(self.summary)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(px(44))
+        self.stat = {}
+        for key, text in (('budget', '총액'), ('remaining', '잔액')):
+            box = QVBoxLayout()
+            box.setSpacing(px(2))
+            cap = QLabel(text)
+            cap.setObjectName('Small')
+            self.stat[key] = QLabel('0원')
+            self.stat[key].setObjectName('StatValue')
+            box.addWidget(cap)
+            box.addWidget(self.stat[key])
+            sl.addLayout(box)
+            if key == 'budget':
+                self.lbl_total_cap = cap
+        sl.addStretch(1)
+        h.addWidget(self.summary)
+
+        self.detail = QWidget()                       # 세부항목 하나 · 그룹
+        dl = QHBoxLayout(self.detail)
+        dl.setContentsMargins(0, 0, 0, 0)
+        dl.setSpacing(px(20))
+        self.ring = _Ring(96, 12, 15.5)
+        dl.addWidget(self.ring, 0, Qt.AlignVCenter)
+        tv = QVBoxLayout()
+        tv.setSpacing(px(2))
+        self.lbl_name = QLabel()
+        self.lbl_name.setObjectName('CardName')
+        self.lbl_name.setWordWrap(True)
+        self.lbl_left = QLabel()
+        self.lbl_left.setObjectName('HeadMoney')
+        self.lbl_used = QLabel()
+        self.lbl_used.setObjectName('Muted')
+        tv.addStretch(1)
+        for lb in (self.lbl_name, self.lbl_left, self.lbl_used):
+            tv.addWidget(lb)
+        tv.addStretch(1)
+        dl.addLayout(tv, 1)
+        h.addWidget(self.detail)
+
+        ch = QHBoxLayout(head.chips)
+        ch.setContentsMargins(0, 0, 0, 0)
+        ch.setSpacing(px(8))
+        self.quick_btns = {}
+        for key, name, tip in (('over', 'ChipOver', '예산보다 많이 쓴 항목만 보기'),
+                               ('warn', 'ChipWarn', f'{WARN_PCT}% 이상 쓴 항목만 보기')):
+            b = QPushButton()
+            b.setObjectName(name)
+            b.setCheckable(True)
+            b.setChecked(self._quick == key)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(tip + ' (다시 누르면 전부)')
+            b.clicked.connect(lambda on, k=key: self._set_quick(k if on else None))
+            b.setFixedHeight(2 * px(_sz(14)) + 2)            # 둥근 끝(반지름)이 높이의 절반을 넘으면 네모로 그려진다
+            ch.addWidget(b)
+            self.quick_btns[key] = b
+        return head
+
+    def _make_tools(self):
+        """찾기 칸 (Ctrl+F) · [보기 ▾] ……… 전체: [남은 돈 정리] / 세부항목: [＋ 항목 추가]"""
+        tools = QHBoxLayout()
+        tools.setContentsMargins(0, 0, 4, 0)
+        tools.setSpacing(px(8))
+        self.search = QLineEdit()
+        self.search.setObjectName('Search')
+        self.search.setPlaceholderText('찾기 (Ctrl+F)')
+        self.search.setToolTip('산출내역 · 비목 · 내역으로 찾기 (Esc로 지우기)')
+        self.search.setClearButtonEnabled(True)
+        self.search.addAction(qta.icon('ph.magnifying-glass', color=C.FAINT), QLineEdit.LeadingPosition)
+        self.search.setFixedHeight(px(_sz(32)))
+        self.search.setMinimumWidth(px(150))
+        self.search.setMaximumWidth(px(_sz(230)))
+        self.search.setText(self._search)
+        self.search.textChanged.connect(self._on_search)
+        tools.addWidget(self.search, 20)
+
+        def button(text, icon, tip, slot):
+            b = QPushButton(text)
+            b.setObjectName('Toggle')
+            b.setIcon(qta.icon(icon, color=C.SOFT_TEXT))
+            b.setIconSize(QSize(_isz(12), _isz(12)))
+            b.setFixedHeight(px(_sz(32)))
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(tip)
+            b.clicked.connect(slot)
+            return b
+        self.btn_view = button('보기', 'ph.caret-down-bold', '남은 돈 많은 순 · 비목별 보기',
+                               lambda: self._exec_menu(self._view_menu(), self.btn_view))
+        self.btn_view.setLayoutDirection(Qt.RightToLeft)        # 아이콘을 글자 오른쪽에
+        tools.addWidget(self.btn_view)
+        self.lbl_found = QLabel()
+        self.lbl_found.setObjectName('Muted')
+        tools.addWidget(self.lbl_found)
+        tools.addStretch(1)
+        self.btn_leftover = button('남은 돈 정리', 'ph.wallet',
+                                   '아직 다 쓰지 않은 항목을 남은 돈이 많은 순으로 모아 봐요 (학기말 소진 계획)',
+                                   lambda: self._open_leftover())
+        self.btn_add = button('항목 추가', 'ph.plus-bold', '이 세부항목에 항목을 더해요', lambda: self._open_add_item())
+        tools.addWidget(self.btn_leftover)
+        tools.addWidget(self.btn_add)
+        return tools
+
+    def _view_menu(self):
+        m = self._menu()
+        for text, on, slot in (('남은 돈 많은 순', self._sort_rem, self._set_sort_rem),
+                               ('비목별 보기', self._show_costs, self._set_show_costs)):
+            a = m.addAction(text)
+            a.setCheckable(True)
+            a.setChecked(on)
+            a.toggled.connect(slot)
+        return m
+
     # ── AI에게 묻기 ────────────────────────────────────────────────
     def _make_ask_panel(self):
         card = QFrame()
         card.setObjectName('Card')
+        card.setProperty('soft', 'true')
         v = QVBoxLayout(card)
         v.setContentsMargins(14, 6, 8, 6)
         v.setSpacing(6)
@@ -1938,27 +2143,59 @@ class BudgetWindow(QMainWindow):
         if not self._tab_exists(self.active_tab):
             self.active_tab = 'ALL'
         has = bool(self.categories)
-        self.summary.setVisible(has)
         self.body.setVisible(has)
         self.empty.setVisible(not has)
         self.ask_card.setVisible(has)
         self._update_ask_enabled()
         self._rebuild_nav()
         self._rebuild_sections()
-        self._update_summary()
+        self._update_head()
         if keep_scroll:
             self.scroll.verticalScrollBar().setValue(pos)
 
-    def _update_meta(self):
-        if not self.categories:
-            self.lbl_meta.setText('세부항목을 가져오거나 직접 만들어 시작하세요')
-            return
-        done = sum(1 for it in self.items if it['completed'])
-        text = f'세부항목 {len(self.categories)}개 · 항목 {len(self.items)}개'
+    def _update_head(self):
+        """오른쪽 맨 위(총액 · 잔액 또는 세부항목 원 그래프)와 [초과] [거의 다 씀] 건수."""
+        tab = self.active_tab
+        home = tab == 'ALL'
         n_ex = len(self._excluded_ids())
-        if n_ex:
-            text += f' · 합계 제외 {n_ex}개'
-        self.lbl_meta.setText(text + (f' · 완료 {done}개' if done else ''))
+        self.lbl_meta.setText('' if self.categories else '세부항목을 가져오거나 직접 만들어 시작하세요')
+        self.lbl_total_cap.setText('총액' + (f' (합계 제외 {n_ex}개 뺌)' if n_ex else ''))
+        budget, spent = self._sum(self._total_items())
+        self.stat['budget'].setText(_won(budget))
+        self.stat['remaining'].setText(_won(budget - spent))
+        self.stat['remaining'].setStyleSheet(f'color: {C.OVER_TEXT if spent > budget else C.TEXT};')
+        for lb in self.stat.values():
+            lb.setToolTip(f'집행액 {_fmt(spent)}원')
+        if home:
+            items = self.items
+        else:
+            if isinstance(tab, tuple):
+                cats = self._group_members(tab[1])
+                name = next((g['name'] for g in self.groups if g['id'] == tab[1]), '')
+                self.lbl_name.setToolTip('묶인 세부항목: ' + ', '.join(c['name'] for c in cats))
+                extra = f'세부항목 {len(cats)}개 묶음'
+            else:
+                cats = [c for c in self.categories if c['id'] == tab]
+                name = cats[0]['name'] if cats else ''
+                self.lbl_name.setToolTip('')
+                extra = '합계 제외' if cats and cats[0].get('excluded') else ''
+            items = self._items_of({c['id'] for c in cats})
+            b, s = self._sum(items)
+            self.ring.set_values(b, s)
+            self.lbl_name.setText(name)
+            self.lbl_left.setText(_left_text(b, s))
+            self.lbl_left.setStyleSheet(f'color: {C.OVER_TEXT if s > b else C.TEXT};')
+            self.lbl_used.setText(f'{_fmt(b)}원 중 {_fmt(s)}원 썼어요' + (f' · {extra}' if extra else ''))
+        self.summary.setVisible(home)
+        self.detail.setVisible(not home)
+        self.btn_leftover.setVisible(home)
+        self.btn_add.setVisible(not home)
+        for key, text in (('over', '초과'), ('warn', '거의 다 씀')):
+            n = sum(1 for it in items if _state(it['budget'], it['spent'], it['completed']) == key)
+            self.quick_btns[key].setText(f'{text} {n}건')
+            self.quick_btns[key].setChecked(self._quick == key)
+            self.quick_btns[key].setVisible(n > 0 or self._quick == key)
+        self.head.fit()
 
     # ── 왼쪽 목록 ──────────────────────────────────────────────────
     def _rebuild_nav(self):
@@ -1977,12 +2214,6 @@ class BudgetWindow(QMainWindow):
             self._nav_refs[key] = nav
 
         add('ALL', _NavItem('전체', total=True))
-        div = QFrame()                        # 「전체」와 목록 사이 구분선
-        div.setObjectName('NavDivider')
-        div.setFixedHeight(1)
-        self.nav_layout.addSpacing(4)
-        self.nav_layout.addWidget(div)
-        self.nav_layout.addSpacing(4)
         for g in self.groups:
             members = self._group_members(g['id'])
             if not members:
@@ -2003,30 +2234,45 @@ class BudgetWindow(QMainWindow):
     def _update_nav(self):
         for key, nav in self._nav_refs.items():
             if key == 'ALL':
-                b, s = self._sum(self._total_items())
-                n_ex = len(self._excluded_ids())
-                extra = ''
-                if n_ex:
-                    extra += f'<br><span style="color:{C.FAINT}">합계 제외 {n_ex}개 뺌</span>'
-                nav.set_values(b, s, extra)
+                nav.set_values(*self._sum(self._total_items()))
             elif isinstance(key, tuple):
-                members = self._group_members(key[1])
-                b, s = self._sum(self._items_of({c['id'] for c in members}))
-                nav.set_values(b, s)
+                ids = {c['id'] for c in self._group_members(key[1])}
+                folded = not ids & set(self._nav_refs)             # 접어 두면 안의 점이 안 보이므로 그룹에
+                nav.set_values(*self._sum(self._items_of(ids)), over=folded and self._over_count(ids) > 0)
             else:
-                b, s = self._cat_totals(key)
-                n_over = self._over_count({key})
-                nav.set_values(b, s, f' · <span style="color:{C.NAV_OVER if C.OFFICE else C.OVER_TEXT}">초과 {n_over}건</span>' if n_over else '')
+                nav.set_values(*self._cat_totals(key), over=self._over_count({key}) > 0)
             nav.set_active(key == self.active_tab)
 
-    def _set_tab(self, tab):
-        if tab == self.active_tab:
+    def _set_tab(self, tab, keep_filter=False):
+        """보는 칸 바꾸기. 왼쪽 목록이나 카드를 누르면 찾던 글자 · 모아 보기는 풀고 그 칸을 다 보여 준다."""
+        was = self._filtering()
+        if not keep_filter:
+            self._quick = None
+            if self._search:
+                self._search = ''
+                self.search.blockSignals(True)
+                self.search.clear()
+                self.search.blockSignals(False)
+        if tab == self.active_tab and was == self._filtering():
             return
         self.active_tab = tab
         self._update_nav()
         self._rebuild_sections()
+        self._update_head()
         self.scroll.verticalScrollBar().setValue(0)
         self._schedule_save()
+
+    def _show_item(self, item_id):
+        """그 항목이 있는 세부항목으로 가서 그 줄이 보이게."""
+        item = self._items_by_id.get(item_id)
+        if not item:
+            return
+        self._set_tab(item['category_id'])
+        cell = (self._row_refs.get(item_id) or {}).get('desc')
+        if cell is not None:
+            self.sections_container.adjustSize()
+            self.scroll.ensureWidgetVisible(cell)
+            cell._table.set_hover_row(cell._row)
 
     # ── 합계 제외 · 그룹 ───────────────────────────────────────────
     def _tab_exists(self, tab):
@@ -2093,6 +2339,9 @@ class BudgetWindow(QMainWindow):
             sub.addAction('새 그룹 만들기…', lambda: self._move_to_new_group(key))
             if cat.get('group_id') is not None:
                 m.addAction('그룹에서 빼기', lambda: self._move_to_group(key, None))
+            m.addSeparator()
+            m.addAction('항목 추가…', lambda: self._open_add_item(key))
+            m.addAction('세부항목 지우기…', lambda: self._delete_category(key))
         m.exec_(pos)
 
     def _set_excluded(self, cat_ids, excluded):
@@ -2172,66 +2421,125 @@ class BudgetWindow(QMainWindow):
         self._overview_chips = {}
         self._overview_row = None
         tab = self.active_tab
+        self._home = tab == 'ALL' and not self._filtering()
         if tab == 'ALL':
             target = self.categories
             self._overview_scope = None
-            if self.items and self._show_costs:
-                self.sections_layout.addWidget(self._make_cost_overview())
         elif isinstance(tab, tuple):
             target = self._group_members(tab[1])
             self._overview_scope = {c['id'] for c in target}
-            self.sections_layout.addWidget(self._make_group_head(tab[1]))
-            if self._items_of(self._overview_scope) and self._show_costs:
-                self.sections_layout.addWidget(self._make_cost_overview())
         else:
             target = [c for c in self.categories if c['id'] == tab]
-        for cat in target:
-            cat_items = [it for it in self.items if it['category_id'] == cat['id']]
-            self.sections_layout.addWidget(self._make_section(cat, cat_items))
+        many = tab == 'ALL' or isinstance(tab, tuple)
+        if many and self._show_costs and self._overview_items():
+            self.sections_layout.addWidget(self._make_cost_overview())
+        if self._home:
+            self._add_home()
+        else:
+            for cat in target:
+                self.sections_layout.addWidget(self._make_section(cat, self._items_of({cat['id']}), titled=many))
         self.sections_layout.addStretch()
         self._apply_all_filters()
 
-    def _make_section(self, cat, cat_items):
+    # ── 전체: 세부항목 카드 + 확인이 필요해요 ──────────────────────
+    TODO_SHOW = 5
+
+    def _add_home(self):
+        self._cards = {}
+
+        def grid(cats):
+            if self._sort_rem:
+                cats = sorted(cats, key=lambda c: -(lambda b, s: b - s)(*self._cat_totals(c['id'])))
+            cards = []
+            for c in cats:
+                card = _CatCard(c, self._items_of({c['id']}))
+                card.clicked.connect(lambda cid=c['id']: self._set_tab(cid))
+                card.menuRequested.connect(lambda pos, cid=c['id']: self._nav_menu(cid, pos))
+                self._cards[c['id']] = card
+                cards.append(card)
+            self.sections_layout.addWidget(_CardGrid(cards))
+
+        def heading(text):
+            lb = QLabel(text)
+            lb.setObjectName('SectionTitle')
+            lb.setContentsMargins(px(4), px(6), 0, 0)
+            self.sections_layout.addWidget(lb)
+        grouped = set()
+        for g in self.groups:
+            members = self._group_members(g['id'])
+            if members:
+                heading(g['name'])
+                grid(members)
+                grouped |= {c['id'] for c in members}
+        rest = [c for c in self.categories if c['id'] not in grouped]
+        if rest:
+            if grouped:
+                heading('그룹 없음')
+            grid(rest)
+        todo = self._make_todo()
+        if todo is not None:
+            self.sections_layout.addWidget(todo)
+
+    def _todo_items(self):
+        """초과 · 거의 다 쓴 항목 (많이 쓴 것부터)."""
+        rows = [it for it in self.items
+                if _state(it['budget'], it['spent'], it['completed']) in ('over', 'warn')]
+        return sorted(rows, key=lambda it: (it['spent'] <= it['budget'], -_pct(it['spent'], it['budget'])))
+
+    def _make_todo(self):
+        rows = self._todo_items()
+        if not rows:
+            return None
+        names = {c['id']: c['name'] for c in self.categories}
         card = QFrame()
-        card.setObjectName('Card')
+        card.setObjectName('Todo')
+        v = QVBoxLayout(card)
+        v.setContentsMargins(px(12), px(12), px(12), px(10))
+        v.setSpacing(0)
+        title = QLabel('확인이 필요해요')
+        title.setObjectName('CardName')
+        title.setContentsMargins(px(8), 0, 0, px(4))
+        v.addWidget(title)
+        for it in rows if self._todo_all else rows[:self.TODO_SHOW]:
+            row = _TodoRow(it, names.get(it['category_id'], ''))
+            row.clicked.connect(lambda iid=it['id']: self._show_item(iid))
+            v.addWidget(row)
+        if len(rows) > self.TODO_SHOW:
+            more = QPushButton('접기' if self._todo_all else f'더 보기 ({len(rows) - self.TODO_SHOW}개 더)')
+            more.setObjectName('Link')
+            more.setCursor(Qt.PointingHandCursor)
+            more.setStyleSheet(f'QPushButton {{ padding: {px(5)}px {px(8)}px; }}')
+            more.clicked.connect(self._toggle_todo)
+            v.addWidget(more, 0, Qt.AlignLeft)
+        return card
+
+    def _toggle_todo(self):
+        self._todo_all = not self._todo_all
+        self.refresh()
+
+    # ── 항목 목록 ──────────────────────────────────────────────────
+    def _make_section(self, cat, cat_items, titled):
+        """세부항목 하나의 항목 목록. titled면(그룹 · 모아 보기) 위에 이름과 남은 돈 한 줄."""
+        card = QWidget()
         card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)   # 남는 높이로 늘어나지 않게 (찾기로 하나만 남을 때)
         v = QVBoxLayout(card)
-        v.setContentsMargins(1, 0, 1, 1)
+        v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
-
-        # 머리 한 줄: 이름 [합계 제외] ……… [초과 N건] [79.6%] + 🗑
-        head = QWidget()
-        hl = QHBoxLayout(head)
-        hl.setContentsMargins(16, 10, 10, 10)
-        hl.setSpacing(8)
-        name = QLabel(cat['name'])
-        name.setObjectName('SectionTitle')
-        name.setWordWrap(True)
-        meta = QLabel()                                   # 이름 옆 「남은 돈 3,250,000원 · 초과 1건」
-        meta.setObjectName('SectionRem')
-        meta.setTextFormat(Qt.RichText)
-        over = QLabel()
-        over.setObjectName('Pill')
-        chip = QLabel()
-        chip.setObjectName('Pill')
-        add = _icon_btn('ph.plus-bold', '이 세부항목에 항목 추가', color=C.MUTED, size=12)
-        add.clicked.connect(lambda _, cid=cat['id']: self._open_add_item(cid))
-        drop = _icon_btn('ph.trash', '이 세부항목 지우기 (안의 항목과 사용 내역도 함께 지워요)',
-                         color=C.FAINT, size=11)
-        drop.clicked.connect(lambda _, cid=cat['id']: self._delete_category(cid))
-        hl.addWidget(name)
-        hl.addWidget(meta, 0, Qt.AlignVCenter)
-        if cat.get('excluded'):
-            tag = QLabel('합계 제외')
-            tag.setObjectName('ExTag')
-            tag.setToolTip('전체 합계에 넣지 않는 세부항목이에요 (왼쪽 목록에서 우클릭 → 전체 합계에 넣기)')
-            hl.addWidget(tag, 0, Qt.AlignVCenter)
-        hl.addStretch(1)
-        over.hide()                                       # 초과는 이름 옆 글에, 집행률은 표의 막대 옆에
-        chip.hide()
-        hl.addWidget(add)
-        hl.addWidget(drop)
-        v.addWidget(head)
+        if titled:
+            b, s = self._sum(cat_items)
+            hl = QHBoxLayout()
+            hl.setContentsMargins(px(12), px(6), px(12), px(4))
+            name = QLabel(cat['name'])
+            name.setObjectName('SectionTitle')
+            name.setWordWrap(True)
+            left = QLabel(('합계 제외 · ' if cat.get('excluded') else '') + _left_text(b, s))
+            left.setObjectName('Muted')
+            left.setToolTip(f'예산 {_fmt(b)}원 · 집행액 {_fmt(s)}원')
+            if s > b:
+                left.setStyleSheet(f'color: {C.OVER_TEXT}; font-weight: 700;')
+            hl.addWidget(name, 1)
+            hl.addWidget(left, 0, Qt.AlignVCenter)
+            v.addLayout(hl)
 
         # 원가통계비목이 둘 이상이면 작은 칩 (누르면 그 비목의 줄만 보기)
         chips = {}
@@ -2239,94 +2547,47 @@ class BudgetWindow(QMainWindow):
         if len(costs) > 1 and self._show_costs:
             chip_box = QWidget()
             flow = _FlowLayout(chip_box, spacing=5)
-            flow.setContentsMargins(16, 0, 16, 8)
-            for cost in costs:
-                b = QPushButton()
+            flow.setContentsMargins(px(12), 0, px(12), px(8))
+            for cost, (cb, cs, n) in costs.items():
+                b = QPushButton(_cost_chip_text(cost, cb, cs))
                 b.setCheckable(True)
                 b.setCursor(Qt.PointingHandCursor)
                 b.setIcon(_cost_icon(cost))
                 b.setIconSize(_cost_icon_size())
+                b.setToolTip(_cost_chip_tip(cost, cb, cs, n) + '\n\n누르면 이 비목의 줄만 보여요')
+                b.setStyleSheet(_cost_chip_qss(cb, cs))
                 b.clicked.connect(lambda _, cid=cat['id'], c=cost: self._toggle_cost_filter(cid, c))
                 flow.addWidget(b)
                 chips[cost] = b
             v.addWidget(chip_box)
-        tables = []
 
+        def note(text):
+            lbl = QLabel(text)
+            lbl.setObjectName('Muted')
+            lbl.setContentsMargins(px(12), px(6), px(12), px(6))
+            v.addWidget(lbl)
+        tables = []
         active = [it for it in cat_items if not it['completed']]
         if self._sort_rem:                                # 남은 돈 많은 순 (같으면 원래 순서)
             active.sort(key=lambda it: -(it['budget'] - it['spent']))
         done = [it for it in cat_items if it['completed']]
-        main = None
         if not cat_items:
-            lbl = QLabel('아직 항목이 없어요. 오른쪽 위 + 로 추가하세요.')
-            lbl.setObjectName('Muted')
-            lbl.setContentsMargins(16, 2, 16, 12)
-            v.addWidget(lbl)
+            note('아직 항목이 없어요.' if titled else '아직 항목이 없어요. 오른쪽 위 [항목 추가]로 넣으세요.')
         elif active:
-            main = self._make_table(active)
-            tables.append(main)
-            v.addWidget(main)
+            tables.append(self._make_table(active))
         else:
-            lbl = QLabel('모든 항목을 완료했어요.')
-            lbl.setObjectName('Muted')
-            lbl.setContentsMargins(16, 2, 16, 6)
-            v.addWidget(lbl)
-        if done:
-            # 완료한 항목은 진행 중인 항목 아래에 늘 보이게 (접기 단추 없음)
-            dtable = self._make_table(done, finished=True)
-            if main is not None:
-                dtable.follow = main
-                main.followers.append(dtable)
-            else:
-                main = dtable
+            note('모든 항목을 완료했어요.')
+        if done:                                          # 완료한 항목은 진행 중인 항목 아래에 늘 보이게
+            dtable = self._make_table(done)
+            if tables:
+                dtable.follow = tables[0]
+                tables[0].followers.append(dtable)
             tables.append(dtable)
-            v.addWidget(dtable)
-        total = None
-        if cat_items:
-            total = self._make_total_table(main)
-            v.addWidget(total)
-        self._sec_refs[cat['id']] = {'meta': meta, 'chip': chip, 'over': over, 'chips': chips,
-                                     'tables': tables, 'total': total, 'card': card}
-        self._update_section(cat['id'])
+        for t in tables:
+            v.addWidget(t)
+        self._sec_refs[cat['id']] = {'chips': chips, 'tables': tables, 'card': card}
         self._apply_cost_filter(cat['id'])
         return card
-
-    def _make_total_table(self, follow):
-        """세부항목 맨 아래 합계 줄: 예산현액 · 집행액 · 잔액을 각 칸 바로 밑에 (열 폭은 위 표를 따름)."""
-        t = _BudgetTable()
-        t.setColumnCount(len(_COLS))
-        t.horizontalHeader().hide()
-        t.verticalHeader().setVisible(False)
-        t.setSelectionMode(QAbstractItemView.NoSelection)
-        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        t.setFocusPolicy(Qt.NoFocus)
-        t.setShowGrid(False)
-        t.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        hdr = t.horizontalHeader()
-        for col in range(len(_COLS)):
-            hdr.setSectionResizeMode(col, QHeaderView.Fixed)
-        hdr.setStretchLastSection(True)
-        t.setShowGrid(C.OFFICE)                          # 사무형: 격자선
-        t.setStyleSheet(f'QTableWidget {{ background: {C.TOTAL_BG}; border-top: 1px solid {C.LINE}; '
-                        f'border-bottom-left-radius: {C.R_CARD}px; border-bottom-right-radius: {C.R_CARD}px; }}'
-                        f'QTableWidget::item {{ border: none; padding: 0 10px; }}')
-        t.setRowCount(1)
-        t.setRowHeight(0, px(36))
-        f = QFont(t.font())
-        f.setBold(True)
-        for col in range(len(_COLS)):
-            it = QTableWidgetItem('합계' if col == 0 else '')
-            it.setFlags(Qt.ItemIsEnabled)
-            it.setFont(f)
-            it.setForeground(QColor(C.BODY))
-            it.setTextAlignment((Qt.AlignLeft if col == 0 else Qt.AlignRight) | Qt.AlignVCenter)
-            t.setItem(0, col, it)
-        if follow is not None:
-            t.follow = follow
-            follow.followers.append(t)
-        t.sync_geometry()
-        return t
 
     # ── 원가통계비목 ───────────────────────────────────────────────
     def _toggle_cost_filter(self, cat_id, cost):
@@ -2377,10 +2638,7 @@ class BudgetWindow(QMainWindow):
         if self._quick is not None:
             if item['completed']:
                 return False
-            pct = _pct(item['spent'], item['budget'])
-            if self._quick == 'over' and not item['spent'] > item['budget']:
-                return False
-            if self._quick == 'warn' and not (WARN_PCT <= pct and item['spent'] <= item['budget']):
+            if _state(item['budget'], item['spent']) != self._quick:
                 return False
         q = ''.join(self._search.split()).lower()
         if q:
@@ -2410,13 +2668,21 @@ class BudgetWindow(QMainWindow):
             except RuntimeError:
                 pass
 
+    def _refilter(self):
+        """거르기가 바뀜: 전체에서는 카드 ↔ 맞는 항목 목록을 바꿔 그린다."""
+        if self.active_tab == 'ALL' and self._home == self._filtering():
+            self._rebuild_sections()
+            self.scroll.verticalScrollBar().setValue(0)
+        else:
+            self._apply_all_filters()
+
     def _on_search(self, text):
         was = bool(self._search.strip())
         self._search = text
         if text.strip() and not was and self.active_tab != 'ALL':
-            self._set_tab('ALL')                          # 찾기는 전체에서
+            self._set_tab('ALL', keep_filter=True)        # 찾기는 전체에서
             return
-        self._apply_all_filters()
+        self._refilter()
 
     def _focus_search(self):
         self.search.setFocus()
@@ -2424,9 +2690,8 @@ class BudgetWindow(QMainWindow):
 
     def _set_quick(self, key):
         self._quick = key
-        for k, b in self.quick_btns.items():
-            b.setChecked(k == key)
-        self._apply_all_filters()
+        self._refilter()
+        self._update_head()
 
     def _set_sort_rem(self, on):
         self._sort_rem = bool(on)
@@ -2469,40 +2734,6 @@ class BudgetWindow(QMainWindow):
         scope = getattr(self, '_overview_scope', None)
         return self._total_items() if scope is None else self._items_of(scope)
 
-    def _make_group_head(self, group_id):
-        """그룹을 볼 때 맨 위: 그룹 이름과 묶인 세부항목을 합친 금액."""
-        g = next((g for g in self.groups if g['id'] == group_id), {'name': ''})
-        members = self._group_members(group_id)
-        b, s = self._sum(self._items_of({c['id'] for c in members}))
-        rem, pct = b - s, _pct(s, b)
-        card = QFrame()
-        card.setObjectName('Card')
-        hl = QHBoxLayout(card)
-        hl.setContentsMargins(18, 14, 18, 14)
-        hl.setSpacing(10)
-        tv = QVBoxLayout()
-        tv.setSpacing(2)
-        name = QLabel(f'{g["name"]} (그룹)')
-        name.setObjectName('SectionTitle')
-        names = ', '.join(c['name'] + (' (합계 제외)' if c.get('excluded') else '') for c in members)
-        sub = QLabel(f'묶인 세부항목 {len(members)}개: {names}')
-        sub.setObjectName('SectionMeta')
-        sub.setWordWrap(True)
-        tv.addWidget(name)
-        tv.addWidget(sub)
-        hl.addLayout(tv, 1)
-        rem_html = f'<span style="color:{C.NEG}"><b>{_fmt(rem)}원</b></span>' if rem < 0 else f'{_fmt(rem)}원'
-        meta = QLabel(f'예산 {_fmt(b)}원 · 남은 돈 {rem_html}')
-        meta.setToolTip(f'집행액 {_fmt(s)}원')
-        meta.setObjectName('SectionMeta')
-        meta.setTextFormat(Qt.RichText)
-        chip = QLabel(f'{pct:.1f}%')
-        chip.setObjectName('Pill')
-        chip.setStyleSheet(_pill_qss(pct))
-        hl.addWidget(meta)
-        hl.addWidget(chip)
-        return card
-
     def _update_cost_overview(self):
         totals = _cost_totals(self._overview_items())
         for cost, lb in getattr(self, '_overview_chips', {}).items():
@@ -2514,14 +2745,11 @@ class BudgetWindow(QMainWindow):
             except RuntimeError:          # 이미 지운 칩
                 pass
 
-    def _make_table(self, items, finished=False):
+    def _make_table(self, items):
         t = _BudgetTable()
         t.setColumnCount(len(_COLS))
         t.setHorizontalHeaderLabels(list(_COLS))
-        for col in range(len(_COLS)):
-            h = t.horizontalHeaderItem(col)
-            h.setTextAlignment((Qt.AlignRight if 1 <= col < _COL_PCT else Qt.AlignLeft) | Qt.AlignVCenter)
-            h.setToolTip({1: '예산현액', 2: '잔액 (마우스를 올리면 집행액)', 3: '집행률'}.get(col, ''))
+        t.horizontalHeader().hide()
         t.verticalHeader().setVisible(False)
         t.verticalHeader().setDefaultSectionSize(_sizes()['row_h'])
         t.setSelectionMode(QAbstractItemView.NoSelection)
@@ -2538,8 +2766,6 @@ class BudgetWindow(QMainWindow):
         for col in range(len(_COLS)):
             hdr.setSectionResizeMode(col, QHeaderView.Fixed)
         hdr.setStretchLastSection(True)          # 반올림으로 남는 몇 px까지 채움 (오른쪽 끝 틈 없게)
-        if finished:
-            hdr.hide()
         t.setRowCount(2 * len(items))                               # 항목마다 줄 + 사용 내역 숨은 줄
         t.action_buttons = [None] * (2 * len(items))
         t.row_costs = [it['cost_type'] or '일반' for it in items]     # 비목 칩으로 거를 때
@@ -2590,22 +2816,10 @@ class BudgetWindow(QMainWindow):
 
     def _fill_row(self, t, r, item):
         done = bool(item['completed'])
-        rem = item['budget'] - item['spent']
-        pct = _pct(item['spent'], item['budget'])
-        R = Qt.AlignRight | Qt.AlignVCenter
+        budget, spent = item['budget'], item['spent']
+        state = _state(budget, spent, done)
 
-        def cell(text, align, color=C.TEXT, bold=False):
-            it = QTableWidgetItem(text)
-            it.setFlags(Qt.ItemIsEnabled)
-            it.setTextAlignment(align)
-            f = QFont(t.font())
-            f.setBold(bold)
-            it.setFont(f)
-            it.setForeground(QColor(C.FAINT if done else color))
-            return it
-
-        # 산출내역(이름 + 비목 꼬리표) — 글자는 칸 위젯(_DescCell)이 그린다
-        t.setItem(r, 0, cell('', Qt.AlignLeft | Qt.AlignVCenter))
+        # 이름 + 「비목 · 예산」 — 글자는 칸 위젯(_DescCell)이 그린다
         dcell = _DescCell(t, r, item, self._expense_ui.setdefault(item['id'], {}),
                           self._expenses_by_item.get(item['id'], []), self._delete_expense, done,
                           on_edit=lambda ex, iid=item['id']: self._edit_expense(iid, ex),
@@ -2613,70 +2827,53 @@ class BudgetWindow(QMainWindow):
                                    'edit': lambda iid=item['id']: self._open_edit_item(iid),
                                    'done': lambda iid=item['id']: self._toggle_complete(iid)})
         t.setCellWidget(r, 0, dcell)
-        t.setSpan(r + 1, 0, 1, 3)                                  # 숨은 줄: 산출내역 ~ 잔액 칸을 하나로
+        t.setSpan(r + 1, 0, 1, len(_COLS))                         # 숨은 줄: 모든 칸을 하나로
         t.setCellWidget(r + 1, 0, dcell.detail)
-        t.setItem(r, _COL_BUDGET, cell(_fmt(item['budget']), R))
-        rem_it = cell(_fmt(rem), R, _bal_color(rem, pct=pct), bold=rem < 0)
-        rem_it.setToolTip(f"집행액 {_fmt(item['spent'])}원")
-        t.setItem(r, _COL_REM, rem_it)
+
+        rem = QTableWidgetItem(_fmt(budget - spent))
+        rem.setFlags(Qt.ItemIsEnabled)
+        rem.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        f = QFont(t.font())
+        f.setPointSizeF(_pt(12))
+        f.setBold(True)
+        rem.setFont(f)
+        rem.setForeground(QColor(_money_color(state)))
+        rem.setToolTip(f'{_left_text(budget, spent)}\n집행액 {_fmt(spent)}원')
+        t.setItem(r, _COL_REM, rem)
 
         wrap = QWidget()
         pl = QHBoxLayout(wrap)
-        pl.setContentsMargins(6, 0, 4, 0)
-        pl.setSpacing(8)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(px(10))
         bar = QProgressBar()
         bar.setRange(0, 100)
         bar.setTextVisible(False)
-        bar.setFixedSize(px(60), 5)
-        lbl = QLabel()
+        bar.setFixedHeight(px(8))
+        bar.setMinimumWidth(px(_BAR_MIN))
+        bar.setValue(100 if done or state == 'over' else int(round(min(_pct(spent, budget), 100))))
+        bar.setStyleSheet(_bar_qss(_bar_color(state)))
+        lbl = QLabel('완료' if done else _pct_text(budget, spent))
         lbl.setFixedWidth(_sizes()['pct_lbl'])
         lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        pl.addWidget(bar)
+        lbl.setStyleSheet(f"color: {C.MUTED if state == 'ok' else _money_color(state)};")
+        lbl.setToolTip(f'집행률 {_pct(spent, budget):.1f}%')
+        pl.addWidget(bar, 1)
         pl.addWidget(lbl)
-        pl.addStretch()
-        spend = dcell.btn_spend                          # [＋ 지출 추가]는 산출내역 이름 옆 (완료한 줄은 None)
-        t.setItem(r, _COL_PCT, cell('', R))
         t.setCellWidget(r, _COL_PCT, wrap)
-        self._set_pct(bar, lbl, pct, done)
         t.pct_labels.append(lbl)
 
-        sz = _sizes()
         for wdg in (dcell, wrap):                        # 칸 속 위젯 위에 있어도 그 줄을 '마우스 올린 줄'로
             t.watch_row(wdg)
         t.row_items[r] = item['id']
-        # 줄 아이콘(＋ 쓴 돈 추가 · ✓ 완료 / ↺ 완료 취소)은 마우스를 올린 줄에만 (set_hover_row)
+        # 줄 단추(✎ 수정 · ＋ 지출 / ↺ 완료 취소)는 마우스를 올린 줄에만 (set_hover_row)
         t.action_buttons[r] = tuple(dcell.row_buttons.values())
         for b in t.action_buttons[r]:
             b.setVisible(r == t._hover_row)
-        if C.OFFICE and _level(pct, done) == 'warn':        # 사무형: 거의 다 쓴 줄은 연한 주황 바탕
+        if C.OFFICE and state == 'warn':                 # 사무형: 거의 다 쓴 줄은 연한 주황 바탕
             t.tint_rows[r] = C.WARN_BG
-        t.setRowHeight(r, sz['row_h'])
-        self._row_refs[item['id']] = {'rem': rem_it, 'bar': bar, 'pct': lbl, 'desc': dcell, 'spend': spend}
+        t.setRowHeight(r, _sizes()['row_h'])
+        self._row_refs[item['id']] = {'rem': rem, 'bar': bar, 'pct': lbl, 'desc': dcell, 'spend': dcell.btn_spend}
         dcell._fit_row()                                   # 펼쳐 둔 줄은 다시 펼친 높이로
-
-    @staticmethod
-    def _set_pct(bar, lbl, pct, done=False):
-        bar.setValue(100 if done else int(round(min(pct, 100))))
-        bar.setStyleSheet(_bar_qss(_bar_color(pct, done)))
-        lbl.setText('완료' if done else f'{pct:.1f}%')
-        lbl.setToolTip(f'집행률 {pct:.1f}%' if done else '')
-        lbl.setStyleSheet(f'color: {_text_color(pct, done)}; font-weight: {500 if done else 700};')
-
-    def _update_row(self, item_id):
-        refs = self._row_refs.get(item_id)
-        item = self._items_by_id.get(item_id)
-        if not refs or not item:
-            return
-        rem = item['budget'] - item['spent']
-        pct = _pct(item['spent'], item['budget'])
-        refs['rem'].setText(_fmt(rem))
-        refs['rem'].setForeground(QColor(_bal_color(rem, item['completed'], pct)))
-        f = refs['rem'].font()
-        f.setBold(rem < 0)
-        refs['rem'].setFont(f)
-        refs['rem'].setToolTip(f"집행액 {_fmt(item['spent'])}원")
-        self._set_pct(refs['bar'], refs['pct'], pct, bool(item['completed']))
-        refs['desc'].set_expenses(self._expenses_by_item.get(item_id, []))
 
     # ── 합계 ───────────────────────────────────────────────────────
     def _cat_totals(self, cat_id):
@@ -2690,57 +2887,6 @@ class BudgetWindow(QMainWindow):
     def _over_count(self, cat_ids):
         return sum(1 for it in self.items
                    if it['category_id'] in cat_ids and not it['completed'] and it['spent'] > it['budget'])
-
-    def _update_section(self, cat_id):
-        refs = self._sec_refs.get(cat_id)
-        if not refs:
-            return
-        budget, spent = self._cat_totals(cat_id)
-        rem = budget - spent
-        pct = _pct(spent, budget)
-        n_over = self._over_count({cat_id})
-        over_html = f' · <span style="color:{C.OVER_TEXT}; font-weight:700;">초과 {n_over}건</span>' if n_over else ''
-        refs['meta'].setText(f'남은 돈 <b style="color:{_bal_color(rem)}">{_fmt(rem)}원</b>{over_html}')
-        refs['meta'].setToolTip(f'예산 {_fmt(budget)}원 · 집행액 {_fmt(spent)}원 · 집행률 {pct:.1f}%')
-        refs['chip'].setText(f'{pct:.1f}%')
-        refs['chip'].setStyleSheet(_pill_qss(pct))
-        n_over = self._over_count({cat_id})
-        refs['over'].setText(f'초과 {n_over}건')
-        refs['over'].setStyleSheet(f'background: {C.OVER_SOFT}; color: {C.OVER_TEXT};')
-        refs['over'].setToolTip('예산보다 많이 쓴 항목이에요')
-        refs['over'].setVisible(False)
-        total = refs.get('total')
-        if total is not None:
-            try:
-                total.item(0, _COL_BUDGET).setText(_fmt(budget))
-                total.item(0, _COL_REM).setText(_fmt(rem))
-                total.item(0, _COL_REM).setForeground(QColor(_bal_color(rem)))
-                total.item(0, _COL_REM).setToolTip(f'집행액 {_fmt(spent)}원')
-            except RuntimeError:
-                pass
-        totals = _cost_totals([it for it in self.items if it['category_id'] == cat_id])
-        for cost, b in refs.get('chips', {}).items():
-            cb, cs, n = totals.get(cost, (0, 0, 0))
-            b.setText(_cost_chip_text(cost, cb, cs))
-            b.setToolTip(_cost_chip_tip(cost, cb, cs, n) + '\n\n누르면 이 비목의 줄만 보여요')
-            b.setStyleSheet(_cost_chip_qss(cb, cs))
-
-    def _update_summary(self):
-        budget, spent = self._sum(self._total_items())
-        rem = budget - spent
-        pct = _pct(spent, budget)
-        self.stat['budget'].setText(_won(budget))
-        self.lbl_of.setText(f'/ 예산 {_won(budget)}')
-        self.stat['spent'].setText(_won(spent))
-        self.stat['remaining'].setText(_won(rem))
-        self.stat['remaining'].setStyleSheet(f'color: {_bal_color(rem)};')
-        self.stat['remaining'].setToolTip(f'집행액 {_won(spent)}')
-        self.lbl_pct.setText(f'{pct:.0f}%')
-        self.lbl_pct.setToolTip(f'집행률 {pct:.1f}%')
-        self.lbl_pct.setStyleSheet(f'color: {_text_color(pct)};')
-        self.bar_total.setValue(int(round(min(pct, 100))))
-        self.bar_total.setStyleSheet(_bar_qss(_bar_color(pct)))
-        self._update_meta()
 
     # ── 동작: 항목/세부항목 ────────────────────────────────────────
     def _toggle_complete(self, item_id):
@@ -3630,50 +3776,6 @@ class _EntryRow(QWidget):
         super().leaveEvent(e)
 
 
-class _CostTag(QFrame):
-    """산출내역 옆 원가통계비목 꼬리표. 자주 쓰는 11개는 글자 아이콘(옅은 색 바탕 + 색 줄임말,
-    4글자는 두 줄), 나머지는 원래 이름을 회색으로. 마우스를 올리면 원래 이름."""
-
-    def __init__(self, cost=''):
-        super().__init__()
-        from budget_types import cost_style
-        self.cost = cost
-        st = cost_style(cost)
-        self._short = st[0] if st else cost
-        h = QHBoxLayout(self)
-        h.setSpacing(0)
-        self.icon = QLabel()
-        self.label = QLabel(cost)
-        if not (cost or '').strip():                 # 비목 없음: 아이콘 폭만큼 빈 칸 (이름 시작을 맞춤)
-            hh = px(_sz(COST_ICON_PX))
-            h.setContentsMargins(0, 0, 0, 0)
-            self.icon.hide()
-            self.label.hide()
-            self.setFixedSize(_cost_badge_w(hh), hh)
-            self.setStyleSheet('QFrame { background: transparent; }')
-        elif st:
-            hh = px(_sz(COST_ICON_PX))
-            h.setContentsMargins(0, 0, 0, 0)
-            self.icon.setPixmap(_cost_pixmap(cost, hh))
-            self.icon.setFixedSize(_cost_badge_w(hh), hh)
-            self.icon.setStyleSheet('background: transparent;')
-            self.setStyleSheet('QFrame { background: transparent; }')
-            h.addWidget(self.icon)
-            self.label.hide()
-        else:
-            h.setContentsMargins(6, 1, 6, 1)
-            self.icon.hide()
-            self.setStyleSheet(f'QFrame {{ background: {C.TAG_BG}; border-radius: {C.R_TAG}px; }}'
-                               f'QLabel {{ background: transparent; color: {C.MUTED}; font-size: {_pt(10)}pt; }}')
-            h.addWidget(self.label)
-            self.setMinimumWidth(_cost_badge_w(px(_sz(COST_ICON_PX))))
-        if cost:
-            self.setToolTip(cost)
-
-    def text(self):
-        return self._short
-
-
 class _RowIconButton(QPushButton):
     """사용 내역 줄의 작은 선 아이콘 단추 (연필 · 휴지통). 벡터 아이콘이라 화면 배율이 커도 선명.
     평소엔 옅은 회색, 마우스를 올리면 옅은 바탕의 둥근 네모와 진한 색 아이콘."""
@@ -3765,7 +3867,7 @@ class _SelectableName(QLabel):
 
 
 class _DescCell(QWidget):
-    """산출내역 칸: 이름 한 줄 + 사용 내역 요약. 누르면 명목별 사용 내역이 펼쳐진다.
+    """이름 칸: 이름(굵게) + 아래에 「비목 · 예산」. 누르면 명목별 사용 내역이 펼쳐진다.
     펼침·더 보기 상태는 state(창을 여는 동안만 유지)에 둔다."""
     SHOW = 5                                       # 펼쳤을 때 먼저 보여 줄 건수
 
@@ -3774,71 +3876,74 @@ class _DescCell(QWidget):
         self._table, self._row, self._item = table, row, item
         self._state, self._on_delete, self._done = state, on_delete, done
         self._on_edit = on_edit                    # 사용 내역 고치기 (기록 dict, 명목 없음이면 id None)
-        self.setStyleSheet('background: transparent;')
-        v = QVBoxLayout(self)
-        v.setContentsMargins(6, 0, 6, 0)
-        v.setSpacing(2)
-
-        head = QVBoxLayout()
-        head.setSpacing(0)
-        name_row = QHBoxLayout()
-        name_row.setSpacing(6)
-        # ▸ 화살표: 펼치기/접기 · 이름: 드래그해서 고를 수 있는 글자 (그냥 한 번 누르면 펼치기)
-        self.btn_toggle = QPushButton()
-        self.btn_toggle.setCursor(Qt.PointingHandCursor)
-        self.btn_toggle.setFlat(True)
-        self.btn_toggle.setFixedSize(px(_sz(16)), px(_sz(20)))
-        self.btn_toggle.setToolTip('사용 내역 펼치기/접기')
-        self.btn_toggle.setStyleSheet('QPushButton { border: none; background: transparent; padding: 0; }')
-        self.btn_toggle.clicked.connect(self._toggle)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(px(2), 0, 0, 0)
+        h.setSpacing(px(6))
+        # 이름: 드래그해서 고를 수 있는 글자 (그냥 한 번 누르면 펼치기) · ▸: 사용 내역이 있을 때만 펼치기/접기
         self.lbl_name = _SelectableName(item['description'])
         self.lbl_name.clicked.connect(self._toggle)
+        self.lbl_name.setMinimumWidth(1)               # 좁으면 글자 끝을 자르고, 단추 자리는 지킨다
         self.lbl_name.setToolTip(f"{item['description']}\n드래그 · 더블클릭으로 고른 뒤 Ctrl+C로 복사\n우클릭: 지출 추가 · 수정 · 완료 · 삭제")
         self.lbl_name.setStyleSheet(
-            f'QLabel {{ background: transparent; color: {C.FAINT if done else C.TEXT}; font-weight: 600; }} '
-            f'QLabel:hover {{ color: {C.ACCENT}; }}')
+            f'QLabel {{ background: transparent; color: {C.FAINT if done else C.TEXT}; '
+            f'font-size: {_pt(11)}pt; font-weight: 600; }} QLabel:hover {{ color: {C.ACCENT}; }}')
         name_font = self.lbl_name.font()
         name_font.setStrikeOut(done)
         self.lbl_name.setFont(name_font)
-        self.lbl_sum = QLabel()
-        self.lbl_sum.setStyleSheet(f'color: {C.MUTED}; font-size: {_pt(10)}pt; background: transparent;')
-        name_row.setSpacing(2)
-        name_row.addWidget(self.btn_toggle)
-        # 원가통계비목은 이름 왼쪽: 자주 쓰는 비목의 글자 아이콘은 고정 폭이라 이름 시작이 줄마다 같고,
-        # 비목이 없는 줄은 같은 폭의 빈 칸, 나머지 비목은 회색 이름 꼬리표
-        self.lbl_cost = _CostTag(item.get('cost_type') or '')
-        name_row.addWidget(self.lbl_cost)
-        name_row.addSpacing(6)
-        name_row.addWidget(self.lbl_name)
-        # 이름 오른쪽, 마우스를 올린 줄에만: [✎ 수정] [＋ 지출 추가] (완료한 항목은 [↺ 완료 취소]만)
+        self.btn_toggle = QPushButton()
+        self.btn_toggle.setCursor(Qt.PointingHandCursor)
+        self.btn_toggle.setFlat(True)
+        self.btn_toggle.setFixedSize(px(_sz(18)), px(_sz(18)))
+        self.btn_toggle.setToolTip('사용 내역 펼치기/접기')
+        self.btn_toggle.setStyleSheet('QPushButton { border: none; background: transparent; padding: 0; }')
+        self.btn_toggle.clicked.connect(self._toggle)
+        cost = (item.get('cost_type') or '').strip()
+        self.lbl_cost = _ElideLabel()
+        self.lbl_cost.setObjectName('Small')
+        self.lbl_cost.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.lbl_cost.setMinimumWidth(1)
+        self.lbl_cost.setText((f'{cost} · ' if cost else '') + f"예산 {_fmt(item['budget'])}")
+        self.lbl_sum = QLabel()                        # 「⚠ 기록 초과」 (기록 합계가 집행액보다 클 때만)
+        self.lbl_sum.setStyleSheet(f'color: {C.NEG}; font-size: {_pt(10)}pt; background: transparent;')
+        text = QVBoxLayout()
+        text.setSpacing(px(2))
+        text.addStretch(1)
+        for pair, gap in (((self.lbl_name, self.btn_toggle), 4), ((self.lbl_cost, self.lbl_sum), 8)):
+            line = QHBoxLayout()
+            line.setSpacing(px(gap))
+            for w in pair:
+                line.addWidget(w)
+            line.addStretch(1)
+            text.addLayout(line)
+        text.addStretch(1)
+        h.addLayout(text, 1)
+        # 이름 칸 오른쪽 끝, 마우스를 올린 줄에만: [✎] [＋ 지출] (완료한 항목은 [↺ 완료 취소]만)
         # 완료 · 삭제는 우클릭 메뉴, 복사는 이름을 드래그(또는 더블클릭)한 뒤 Ctrl+C
         actions = actions or {}
         self.row_buttons = {}
-        name_row.addSpacing(2)
-        if done:
-            specs = (('done', 'ph.arrow-counter-clockwise', C.ACCENT, C.ACCENT_SOFT, '완료 취소'),)
-        else:
-            specs = (('edit', 'ph.pencil-simple', C.ACCENT, C.ACCENT_SOFT, '수정'),
-                     ('spend', 'ph.plus', '#2F6FDB', '#E8F0FD', '지출 추가'))
-        for key, icon, color, bg, tip in specs:
+        for key in ('done',) if done else ('edit', 'spend'):
             if key not in actions:
                 continue
-            b = _RowIconButton(icon, color, bg, tip, icon_px=15, side=24)
+            if key == 'spend':
+                b = QPushButton('＋ 지출')
+                b.setObjectName('RowAdd')
+                b.setFixedHeight(px(_sz(27)))
+                b.setCursor(Qt.PointingHandCursor)
+                b.setFocusPolicy(Qt.NoFocus)
+                b.setToolTip('지출 추가')
+            else:
+                icon, tip = {'done': ('ph.arrow-counter-clockwise', '완료 취소'),
+                             'edit': ('ph.pencil-simple', '수정')}[key]
+                b = _RowIconButton(icon, C.ACCENT, C.ACCENT_SOFT, tip, icon_px=15, side=27)
             b.clicked.connect(lambda _, f=actions[key]: f())
-            name_row.addWidget(b)
+            h.addWidget(b, 0, Qt.AlignVCenter)
             self.row_buttons[key] = b
         self.btn_spend = self.row_buttons.get('spend')   # 완료한 줄은 None
-        name_row.addStretch(1)
-        head.addLayout(name_row)
-        head.addWidget(self.lbl_sum)
-        v.addStretch(1)                            # 이름을 칸 세로 가운데에 (다른 칸 글자와 줄 맞춤)
-        v.addLayout(head)
-        v.addStretch(1)
 
         self.detail = QWidget()                    # 항목 줄 아래의 숨은 줄에 들어간다 (_fill_row)
         self.detail.setStyleSheet('background: transparent;')
         self._dv = QVBoxLayout(self.detail)
-        self._dv.setContentsMargins(px(14), px(2), px(6), px(6))
+        self._dv.setContentsMargins(px(2), px(2), 0, px(6))
         self._dv.setSpacing(px(3))
         self.set_expenses(expenses)
 
@@ -3850,12 +3955,8 @@ class _DescCell(QWidget):
         self._expenses = list(expenses)
         used = sum(e['amount'] for e in self._expenses)
         unassigned = int(self._item['spent']) - used
-        if unassigned < 0:
-            self.lbl_sum.setText('⚠ 기록 초과')
-            self.lbl_sum.setStyleSheet(f'color: {C.NEG}; font-size: {_pt(10)}pt; background: transparent;')
-        else:
-            self.lbl_sum.setText('')
-        self.lbl_sum.setVisible(unassigned < 0)    # 빈 줄이 자리를 차지하면 이름이 위로 밀린다
+        self.lbl_sum.setText('⚠ 기록 초과' if unassigned < 0 else '')
+        self.btn_toggle.setVisible(bool(self._expenses) or unassigned != 0)   # 펼칠 것이 있을 때만 ▸
         self.lbl_name.setText(self._item['description'])
         self.btn_toggle.setIcon(qta.icon('ph.caret-down-bold' if self._open() else 'ph.caret-right-bold', color=C.MUTED))
         ip = px(_sz(12))                          # 화면 배율에 맞는 크기로 바로 그려 선명하게
@@ -3969,7 +4070,7 @@ class _DescCell(QWidget):
         hidden = (not open_) or t.isRowHidden(r)
         t.setRowHidden(r + 1, hidden)
         if not hidden:
-            span = sum(t.columnWidth(c) for c in range(0, _COL_PCT))   # 산출내역 ~ 잔액 칸 폭
+            span = sum(t.columnWidth(c) for c in range(t.columnCount()))
             h = self.detail.heightForWidth(span)
             if h < 0:
                 h = self.detail.sizeHint().height()

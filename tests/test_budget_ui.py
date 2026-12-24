@@ -43,29 +43,24 @@ def test_import_modes(win):
 
 
 def test_columns_name_first_no_spent_and_total_row(win):
-    """표 순서: 산출내역(+비목 꼬리표) · 예산 · 남은 돈 · 쓴 비율(+[지출 추가]) (집행액 칸 없음). 맨 아래 합계 줄."""
+    """한 줄: 이름(아래에 비목 · 예산) · 쓴 비율 막대 · 남은 돈. 칸 이름 줄과 합계 줄은 없음 (합계는 위 원 그래프 옆)."""
     w, db, budget, app = win
     w._apply_import(CATS, 'append')
     w.show()
+    w._set_tab(db.get_budget_items()[0]['category_id'])
     app.processEvents()
     table = [t for t in w.findChildren(budget._BudgetTable)][0]
     headers = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
-    assert headers[:4] == ['산출내역', '예산', '남은 돈', '쓴 비율'] and '집행액' not in headers
-    assert table.horizontalHeaderItem(1).toolTip() == '예산현액'                  # 에듀파인 이름은 말풍선에
+    assert headers == ['산출내역', '쓴 비율', '남은 돈'] and table.horizontalHeader().isHidden()
     item = next(i for i in db.get_budget_items() if i['description'] == '강사 수당')
     db.set_budget_item_spent(item['id'], 700)
     w.refresh()
     table = [t for t in w.findChildren(budget._BudgetTable)][0]
-    assert w.stat['spent'].text() == '700원' and w.stat['remaining'].text() == '800원'
+    assert w.stat['remaining'].text() == '800원'
     assert table.item(0, 2).text() == '300' and '700' in table.item(0, 2).toolTip()   # 집행액은 잔액에 마우스를 올리면
     cell = table.cellWidget(0, 0)
-    from budget_types import short_name
-    assert cell.lbl_name.text() == '강사 수당' and cell.lbl_cost.text() == short_name(item['cost_type'])
-    total = w._sec_refs[item['category_id']]['total']
-    assert total.item(0, 0).text() == '합계'
-    assert total.item(0, 2).text() == _fmt_sum(db, item['category_id'])
-    for c in range(3):                                             # 합계 줄 칸이 위 표 칸과 같은 폭
-        assert total.columnWidth(c) == table.columnWidth(c)
+    assert cell.lbl_name.text() == '강사 수당' and cell.lbl_cost.toolTip() == f"{item['cost_type']} · 예산 1,000"
+    assert w.lbl_left.text() == f"{_fmt_sum(db, item['category_id'])}원 남았어요"
 
 
 def _fmt_sum(db, cat_id):
@@ -81,12 +76,13 @@ def test_completed_items_always_shown_below_without_toggle(win):
     w.refresh()
     w.show()
     app.processEvents()
-    done = [t for t in w.findChildren(budget._BudgetTable)
-            if t.horizontalHeader().isHidden() and t.row_items]
-    assert len(done) == 1 and done[0].isVisible()                 # 완료 항목은 늘 보임 (접기 단추 없음)
+    w._set_tab(first['category_id'])
+    app.processEvents()
+    done = w._sec_refs[first['category_id']]['tables'][-1:]
+    assert list(done[0].row_items.values()) == [first['id']] and done[0].isVisible()                 # 완료 항목은 늘 보임 (접기 단추 없음)
     from PyQt5.QtWidgets import QPushButton
     assert not [b for b in w.findChildren(QPushButton) if '완료한 항목' in b.text()]
-    assert done[0].cellWidget(0, 3).findChild(budget.QLabel).text() == '완료'   # 집행률 대신 「완료」
+    assert done[0].cellWidget(0, 1).findChild(budget.QLabel).text() == '완료'   # 집행률 대신 「완료」
 
 
 def test_no_row_buttons_hover_tints_row(win):
@@ -95,8 +91,10 @@ def test_no_row_buttons_hover_tints_row(win):
     w._apply_import(CATS, 'append')
     w.show()
     app.processEvents()
+    w._set_tab(w.categories[0]['id'])
+    app.processEvents()
     t = w.findChildren(budget._BudgetTable)[0]
-    assert t.columnCount() == 4
+    assert t.columnCount() == 3
     from PyQt5.QtWidgets import QPushButton
     assert not [b for b in w.findChildren(QPushButton) if b.text() == '쓴 돈 추가']
     btns = t.action_buttons[0]
@@ -140,6 +138,8 @@ def test_row_right_click_menu(win, monkeypatch):
     w._apply_import(CATS, 'append')
     w.show()
     app.processEvents()
+    w._set_tab(w.categories[0]['id'])
+    app.processEvents()
     t = w.findChildren(budget._BudgetTable)[0]
     iid = t.row_items[0]
     shown = {}
@@ -156,6 +156,8 @@ def test_pct_label_fits_text(win):
     from PyQt5.QtGui import QFontMetrics
     w._apply_import(CATS, 'append')
     w.show()
+    app.processEvents()
+    w._set_tab(w.categories[0]['id'])
     app.processEvents()
     lbl = next(iter(w._row_refs.values()))['pct']
     lbl.setText('100.0%')
@@ -262,8 +264,8 @@ def test_cost_chips_totals_and_filter(win):
     w._apply_import(cats, 'append')
     w.show()
     app.processEvents()
-    assert not w._overview_chips and not w._sec_refs[w.categories[0]['id']]['chips']   # 기본은 숨김
-    w.btn_costs.click()                                          # ▦ 비목별 보기
+    assert not w._overview_chips                                  # 기본은 숨김
+    next(a for a in w._view_menu().actions() if a.text() == '비목별 보기').trigger()
     app.processEvents()
     assert db.get_setting('budget_show_costs') == '1'
     assert '교육운영비' in w._overview_chips                      # '전체'일 때 맨 위 한 줄
@@ -271,6 +273,8 @@ def test_cost_chips_totals_and_filter(win):
     assert w._overview_chips['교육운영비'].text().endswith('60%')   # 900 / 1500 (글자 아이콘 + 집행률)
     assert '<img' in w._overview_chips['교육운영비'].text()
     cid = w.categories[0]['id']
+    w._set_tab(cid)
+    app.processEvents()
     chips = w._sec_refs[cid]['chips']
     assert list(chips) == ['교육운영비', '운영수당']
     assert chips['교육운영비'].text() == '60%' and not chips['교육운영비'].icon().isNull() and '잔액 600원' in chips['교육운영비'].toolTip()
@@ -529,8 +533,8 @@ def test_excluded_category_left_out_of_totals(win):
     w._apply_import(CATS, 'replace')
     w._set_excluded([_cat_id(db, 'B')], True)
     assert w.stat['budget'].text() == '1,000원'               # B(500)는 빠짐
-    assert w.stat['spent'].text() == '200원'
-    assert '합계 제외 1개' in w.lbl_meta.text()
+    assert w.stat['remaining'].text() == '800원'
+    assert '합계 제외 1개' in w.lbl_total_cap.text()
     assert sum(i['budget'] for i in db.get_budget_items_in_total()) == 1000
     import dashboard
     s = dashboard.build_summary([], db.get_budget_items_in_total())
@@ -562,9 +566,10 @@ def test_group_nav_totals_and_tab(win):
     w._move_to_group(_cat_id(db, 'B'), gid)
     key = ('G', gid)
     assert key in w._nav_refs
-    assert '남은 돈' in w._nav_refs[key].lbl_meta.text() and '1,300원' in w._nav_refs[key].lbl_meta.text()
+    assert '1,300원 남았어요' in w._nav_refs[key].toolTip()
     w._set_tab(key)
     assert set(w._sec_refs) == {_cat_id(db, 'A'), _cat_id(db, 'B')}
+    assert w.lbl_name.text() == '묶음' and w.lbl_left.text() == '1,300원 남았어요' and '2개 묶음' in w.lbl_used.text()
     w._fold_group(gid, True)                                   # 접으면 안의 세부항목 줄은 숨김
     assert _cat_id(db, 'A') not in w._nav_refs and key in w._nav_refs
     w._delete_group(gid)                                       # 그룹을 풀어도 세부항목은 남음
@@ -760,7 +765,8 @@ def test_row_icon_buttons_edit_and_undo_done(win, monkeypatch):
     w.refresh()
     w.show()
     app.processEvents()
-    open_items = [i for i in db.get_budget_items() if not i['completed']]
+    open_items = [i for i in w.items if not i['completed']]
+    w._set_tab(open_items[0]['category_id'])
     cell = w._row_refs[open_items[0]['id']]['desc']
     assert list(cell.row_buttons) == ['edit', 'spend'] and not hasattr(cell, 'btn_copy')
     assert cell.row_buttons['edit'].toolTip() == '수정' and cell.row_buttons['spend'].toolTip() == '지출 추가'
@@ -773,30 +779,24 @@ def test_row_icon_buttons_edit_and_undo_done(win, monkeypatch):
     w._row_refs[open_items[0]['id']]['spend'].click()
     cell.row_buttons['edit'].click()
     assert calls == [('spend', open_items[0]['id']), ('edit', open_items[0]['id'])]
+    w._set_tab(first['category_id'])
     done_cell = w._row_refs[first['id']]['desc']
     assert list(done_cell.row_buttons) == ['done'] and done_cell.row_buttons['done'].toolTip() == '완료 취소'
 
 
 def test_cost_text_badge(win):
-    """자주 쓰는 비목은 글자 아이콘 하나 (4글자는 두 줄), 나머지는 회색 이름."""
+    """비목별 보기의 칩: 자주 쓰는 비목은 글자 아이콘, 나머지는 이름 그대로."""
     import budget
-    t = budget._CostTag('교육운영비')
-    assert t.text() == '교육운영' and not t.icon.isHidden() and t.label.isHidden() and t.toolTip() == '교육운영비'
-    pm = t.icon.pixmap()
+    pm = budget._cost_pixmap('교육운영비', 26)
     assert pm is not None and pm.width() > pm.height()
-    g = budget._CostTag('전기요금')
-    assert g.text() == '전기요금' and g.icon.isHidden() and not g.label.isHidden()
     assert budget._cost_chip_text('여비', 100, 50) == '50%'
     assert budget._cost_chip_text('전기요금', 100, 50) == '전기요금  50%'
 
 
 def test_cost_badge_six_letters(win):
     """기간제교원법정부담금은 「기간제 / 부담금」 두 줄 글자 아이콘 (자홍)."""
-    import budget
     from budget_types import cost_style
     assert cost_style('기간제교원법정부담금')[0] == '기간제부담금' and cost_style('기간제교원법정부담금')[2] == '#A21CAF'
-    t = budget._CostTag('기간제교원법정부담금')
-    assert t.text() == '기간제부담금' and not t.icon.isHidden() and t.toolTip() == '기간제교원법정부담금'
 
 
 # ── 금액 칸: 진짜 0 대신 흐린 0, 칸을 누르면 사라짐 ──

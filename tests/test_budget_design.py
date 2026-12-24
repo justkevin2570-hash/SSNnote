@@ -47,6 +47,7 @@ def _flush():
 def test_switch_keeps_layout_and_is_remembered(win):
     w, db, budget = win
     from budget import _BudgetTable
+    w._set_tab(w.categories[0]['id'])
     cols = [t.columnCount() for t in w.findChildren(_BudgetTable)]
     tab = w.active_tab
     w.set_design('office')
@@ -109,16 +110,21 @@ def test_text_size_menu_and_scaling(win):
     assert w.font().pointSizeF() == base_font
 
 
-def test_nav_total_and_group_have_no_bar(win):
+def test_nav_has_names_only(win):
+    """왼쪽 목록은 이름만. 금액은 마우스를 올리면, 초과한 항목이 있으면 빨간 점 (그룹을 접으면 그룹에)."""
     w, db, budget = win
     gid = db.add_budget_group('묶음')
     cid = db.get_budget_categories()[0]['id']
     db.set_budget_category_group(cid, gid)
     w.refresh()
-    w.show()
-    refs = w._nav_refs
-    assert refs['ALL'].bar.isHidden() and refs['ALL'].lbl_pct.isHidden()
-    assert refs[('G', gid)].bar.isHidden() and refs[('G', gid)].lbl_pct.isHidden()
-    other = next(k for k in refs if isinstance(k, int))
-    assert refs[other].bar.isHidden() and refs[other].lbl_pct.isHidden()        # 목록에는 남은 돈만
-    assert all('남은 돈' in refs[k].lbl_meta.text() for k in ('ALL', ('G', gid), other))
+    for nav in w._nav_refs.values():
+        assert '남았어요' in nav.toolTip() and nav.dot.isHidden()
+        assert not any('원' in lb.text() for lb in nav.findChildren(budget.QLabel))
+    db.set_budget_item_spent(db.get_budget_items()[0]['id'], 1200)
+    w.refresh()
+    first = db.get_budget_items()[0]['category_id']
+    over = {k for k, nav in w._nav_refs.items() if not nav.dot.isHidden()}
+    assert over == {first}
+    db.set_budget_category_group(first, gid)
+    w._fold_group(gid, True)
+    assert not w._nav_refs[('G', gid)].dot.isHidden()

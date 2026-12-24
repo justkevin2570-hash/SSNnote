@@ -15,11 +15,21 @@ def test_level(pct, done, expected):
 
 
 def test_one_color_per_meaning():
-    from budget import _bar_color, _text_color, C
-    assert _bar_color(0) == _bar_color(50) == _bar_color(89) == C.OK_BAR          # 진행 중은 같은 파랑
-    assert _bar_color(95) == C.WARN_BAR and _text_color(95) == C.WARN_TEXT
-    assert _bar_color(120) == C.OVER_BAR and _text_color(120) == C.OVER_TEXT
-    assert _bar_color(50, done=True) == C.DONE_BAR != _bar_color(50)               # 완료는 회색
+    from budget import _bar_color, _money_color, _state, _text_color, C
+    assert _bar_color(_state(100, 0)) == _bar_color(_state(100, 89)) == C.OK_BAR   # 진행 중은 같은 파랑
+    assert _bar_color(_state(100, 95)) == C.WARN_BAR and _text_color(95) == C.WARN_TEXT
+    assert _bar_color(_state(100, 120)) == C.OVER_BAR and _text_color(120) == C.OVER_TEXT
+    assert _bar_color(_state(100, 50, True)) == C.DONE_BAR != C.OK_BAR               # 완료는 회색
+    assert _money_color(_state(100, 50)) == C.TEXT                                  # 보통 금액은 검정, 경고만 색
+    assert _money_color(_state(100, 95)) == C.WARN_TEXT and _money_color(_state(100, 120)) == C.OVER_TEXT
+
+
+def test_percent_and_left_words():
+    from budget import _left_text, _pct_text, _state
+    assert [_pct_text(1000, x) for x in (0, 650, 996, 1000, 1004, 1300)] == ['0%', '65%', '99%', '100%', '101%', '130%']
+    assert _pct_text(0, 0) == '0%' and _pct_text(0, 500) == '초과' and _state(0, 500) == 'over'   # 예산 0인데 썼을 때
+    assert _left_text(1000, 200) == '800원 남았어요' and _left_text(1000, 1000) == '다 썼어요'
+    assert _left_text(1000, 1450) == '450원 넘었어요' and _left_text(0, 0) == '0원 남았어요'
 
 
 def test_state_text_readable_on_white_and_balance_colors():

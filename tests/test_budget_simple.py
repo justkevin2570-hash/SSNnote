@@ -40,8 +40,12 @@ def test_header_and_summary_line(win):
     assert w.btn_import.isVisible() and w.btn_more.isVisible() and not w.btn_manage.isVisible()
     assert w.btn_ai.isVisible() and w.ask_card.isAncestorOf(w.btn_ai)          # AI 연결은 아래 묻기 줄에
     assert w.stat['remaining'].text() == '1,300원' and w.stat['budget'].text() == '2,000원'
-    assert not w.stat['spent'].isVisible() and '700' in w.stat['remaining'].toolTip()   # 집행액은 말풍선
-    assert w.lbl_pct.text() == '35%'
+    assert w.summary.isVisible() and w.detail.isHidden()                       # 전체: 총액 · 잔액만 (그래프 없음)
+    assert '700' in w.stat['remaining'].toolTip() and not hasattr(w, 'bar_total')   # 집행액은 말풍선
+    w._set_tab(w.categories[0]['id'])
+    assert w.summary.isHidden() and w.detail.isVisible()                       # 세부항목: 원 그래프와 「남았어요」
+    assert w.lbl_name.text() == 'A' and w.lbl_left.text() == '800원 남았어요'
+    assert w.lbl_used.text() == '1,500원 중 700원 썼어요' and w.ring.text == '47%'
 
 
 def test_spend_button_on_every_open_row(win, monkeypatch):
@@ -51,9 +55,10 @@ def test_spend_button_on_every_open_row(win, monkeypatch):
     w.refresh()
     w.show()
     app.processEvents()
+    w._set_tab(w.categories[0]['id'])
     open_id, done_id = _item(db, '강사 수당')['id'], _item(db, '교재')['id']
     b = w._row_refs[open_id]['spend']
-    assert not b.isVisible() and b.toolTip() == '지출 추가'                      # + 아이콘, 마우스를 올린 줄에만
+    assert not b.isVisible() and b.toolTip() == '지출 추가'                      # 마우스를 올린 줄에만
     assert w._row_refs[done_id]['spend'] is None                               # 완료한 줄에는 없음
     assert b.parent() is w._row_refs[open_id]['desc']                          # 산출내역 이름 옆
     calls = []
@@ -196,7 +201,7 @@ def test_search_filters_rows_and_hides_empty_sections(win):
     from PyQt5.QtTest import QTest
     from PyQt5.QtCore import Qt
     QTest.keyClick(w.search, Qt.Key_Escape)                         # Esc → 지우기
-    assert w.search.text() == '' and len(_visible(w)) == 4 and w.lbl_found.text() == ''
+    assert w.search.text() == '' and w._home and len(w._cards) == 2 and w.lbl_found.text() == ''   # 다시 카드로
 
 
 def test_quick_views_and_sort(win):
@@ -206,11 +211,14 @@ def test_quick_views_and_sort(win):
     app.processEvents()
     w.quick_btns['warn'].click()
     assert _visible(w) == ['강사 수당']                              # 95%
+    assert w.quick_btns['warn'].text() == '거의 다 씀 1건' and w.quick_btns['over'].text() == '초과 1건'
     w.quick_btns['over'].click()                                    # 하나만 고름
     assert not w.quick_btns['warn'].isChecked() and _visible(w) == ['교재']
     w.quick_btns['over'].click()
-    assert w._quick is None and len(_visible(w)) == 4
-    w.btn_sort.click()                                              # 남은 돈 많은 순
+    assert w._quick is None and w._home and _visible(w) == []        # 다시 누르면 카드로
+    w._set_tab(w.categories[0]['id'])
+    assert len(_visible(w)) == 3
+    next(a for a in w._view_menu().actions() if a.text() == '남은 돈 많은 순').trigger()
     assert db.get_setting('budget_sort_rem') == '1'
     t = w._sec_refs[w.categories[0]['id']]['tables'][0]
     order = [w._items_by_id[t.row_items[2 * i]]['description'] for i in range(len(t.row_costs))]
@@ -304,7 +312,7 @@ def test_esc_clears_search_then_closes(win):
 def test_cream_design_colors(win):
     w, db, budget, app = win
     C = budget.C
-    assert C.BG == '#FFFDF8' and C.PRIMARY == '#2F3437' and C.SIDE_BG == '#FFF7E6'
+    assert C.BG == '#FFFDF8' and C.PRIMARY == '#2F3437'
     assert f'background: {C.PRIMARY}' in budget.STYLE                     # 주 단추는 먹색
     assert 'fa5s.' not in open(budget.__file__, encoding='utf-8').read()   # 아이콘은 모두 선 아이콘(Phosphor)
     assert hasattr(w, '_header') and w._header.isAncestorOf(w.btn_import)

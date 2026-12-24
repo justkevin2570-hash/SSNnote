@@ -156,6 +156,7 @@ def test_delete_category_asks_then_removes_items_and_records(win, monkeypatch):
 
 
 def _cell(w, iid):
+    w._set_tab(w._items_by_id[iid]['category_id'])           # 항목 줄은 세부항목 화면에
     return w._row_refs[iid]['desc']
 
 
