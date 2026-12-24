@@ -121,15 +121,17 @@ def test_groups_and_excluded_on_home(win):
 def test_card_columns_follow_width(win):
     w, db, budget, app = win
     w._apply_import(CATS, 'append')
-    grid = w.sections_container.findChildren(budget._CardGrid)[0]
-    w.show()
-    seen = {}
-    for width in (budget.px(1000), budget.px(1700)):
-        w.resize(width, budget.px(760))
+    # 창이 아니라 카드 칸의 폭을 바로 바꿔 본다 (Windows는 창을 화면보다 넓게 만들지 못해 작은 화면에서는 3장이 안 나옴)
+    grid = budget._CardGrid([budget._CatCard(c, []) for c in w.categories])
+    seen = []
+    for width in (500, 700, 1100, 700):
+        grid.resize(budget.px(width), budget.px(400))
+        grid.show()
         app.processEvents()
-        grid = next(g for g in w.sections_container.findChildren(budget._CardGrid) if g.isVisible())
-        seen[width] = grid.columns
-    assert list(seen.values()) == [2, 3]
+        seen.append(grid.columns)
+    grid.close()
+    assert seen == [1, 2, 3, 2]
+    w.show()
     db.set_budget_item_spent(w.items[0]['id'], 0)
     w._apply_import([{'name': 'D', 'items': [_it('큰 금액', 912345678, 0)]}], 'append')
     w.set_text_size('huge')
