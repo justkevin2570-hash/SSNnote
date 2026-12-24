@@ -17,7 +17,8 @@ from PyQt5.QtGui import QFont, QTextCursor, QTextCharFormat, QColor, QSyntaxHigh
 from ai_client import (AiStreamThread, PROVIDER_LABELS,
                         load_ai_mode, save_ai_mode, legacy_ai_name, load_external_model_name,
                         claude_code_status, claude_code_login, claude_code_logout,
-                        install_claude_code, test_claude_code, CLAUDE_CODE_MODELS, claude_code_model_options, CLAUDE_CODE_INSTALL_PAGE,
+                        install_claude_code, test_claude_code, CLAUDE_CODE_MODELS, claude_code_model_options,
+                        check_claude_code_versions, update_claude_code, claude_code_outdated, CLAUDE_CODE_INSTALL_PAGE,
                         load_claude_code_model, save_claude_code_model,
                         load_claude_code_path, save_claude_code_path, masking_required,
                         codex_status, codex_login, codex_logout, install_codex, test_codex,
@@ -34,6 +35,7 @@ _SUB_SPECS = {
         'status': 'claude_code_status', 'login': 'claude_code_login', 'logout': 'claude_code_logout',
         'install': 'install_claude_code', 'test': 'test_claude_code', 'page': CLAUDE_CODE_INSTALL_PAGE,
         'opt_label': 'AI 모델', 'options': claude_code_model_options,     # 실제로 쓴 버전을 함께 보여 줌
+        'versions': 'check_claude_code_versions', 'update': 'update_claude_code', 'outdated': 'claude_code_outdated',
         'load_opt': load_claude_code_model, 'save_opt': save_claude_code_model,
         'load_path': load_claude_code_path, 'save_path': save_claude_code_path,
         'path_hint': '예: C:\\Users\\내이름\\.local\\bin\\claude.exe'},
@@ -833,6 +835,23 @@ class ClaudeCodeDialog(QDialog):
         test_row.addWidget(self.btn_test)
         test_row.addWidget(self.lbl_test, 1)
         layout.addLayout(test_row)
+        # Claude 구독: 세 모델 버전을 한 번에 확인 · Claude Code가 옛 버전이면 업데이트
+        ver_row = QHBoxLayout()
+        ver_row.setSpacing(8)
+        self.btn_versions = QPushButton('버전 확인')
+        self.btn_versions.setToolTip('Opus · Sonnet · Haiku에 아주 짧게 한 번씩 물어 실제 버전을 알아봐요 (구독 사용량 조금)')
+        self.btn_versions.clicked.connect(self._check_versions)
+        self.btn_update = QPushButton(f"{sp['cli']} 업데이트")
+        self.btn_update.setIcon(qta.icon('fa5s.sync-alt', color=C.ACCENT))
+        self.btn_update.setToolTip(f"최신 모델을 쓰려면 {sp['cli']}를 최신으로 바꿔요 (공식 업데이트 명령)")
+        self.btn_update.clicked.connect(self._update_cli)
+        ver_row.addWidget(self.btn_versions)
+        ver_row.addWidget(self.btn_update)
+        ver_row.addStretch()
+        layout.addLayout(ver_row)
+        has_ver = 'versions' in sp
+        self.btn_versions.setVisible(has_ver)
+        self.btn_update.setVisible(has_ver and globals()[sp['outdated']]())
         layout.addSpacing(6)
 
         btn_row = QHBoxLayout()
@@ -869,7 +888,8 @@ class ClaudeCodeDialog(QDialog):
 
     def _set_busy(self, busy, progress=''):
         self.lbl_progress.setText(progress)
-        for w in (self.btn_install, self.btn_account, self.btn_test, self.btn_save):
+        for w in (self.btn_install, self.btn_account, self.btn_test, self.btn_save,
+                  self.btn_versions, self.btn_update):
             w.setEnabled(not busy)
 
     def _finish(self, on_done, result):
@@ -904,6 +924,8 @@ class ClaudeCodeDialog(QDialog):
             plan = st['plan'].capitalize() if st['plan'] else ''
             who = ' · '.join(x for x in (st['email'], f'{plan} 구독' if plan else '') if x)
             text, color = '✓ 로그인됨' + (f' ({who})' if who else ''), C.OK
+            if st.get('version'):
+                text += f" · {self._sp['cli']} {st['version']}"
         else:
             text, color = f"로그인 필요 — [{self._sp['brand']}로 로그인]을 눌러 주세요.", C.WARN
         self.lbl_status.setText(text)
@@ -950,6 +972,38 @@ class ClaudeCodeDialog(QDialog):
             self.cmb_model.addItem(label, value)
         self.cmb_model.setCurrentIndex(max(0, self.cmb_model.findData(current)))
         self.cmb_model.blockSignals(False)
+
+    def _check_versions(self):
+        self.lbl_test.setText('세 모델 버전을 확인하는 중… (10~30초)')
+        self._run(globals()[self._sp['versions']], progress='Opus · Sonnet · Haiku에 차례로 물어보는 중…',
+                  on_done=self._after_versions,
+                  on_fail=lambda m: self._show_test((False, m)))
+
+    def _after_versions(self, found):
+        self._fill_options(self.cmb_model.currentData() or '')
+        outdated = globals()[self._sp['outdated']]()
+        self.btn_update.setVisible(outdated)
+        if not found:
+            self._show_test((False, f"{self._sp['cli']}가 버전을 알려 주지 않았어요. [{self._sp['cli']} 업데이트]를 해 보세요."))
+            self.btn_update.setVisible(True)
+        elif outdated:
+            self._show_test((False, f"최신이 아닌 모델이 있어요. [{self._sp['cli']} 업데이트]를 누르면 최신 모델을 써요."))
+        else:
+            self._show_test((True, '모두 최신 버전이에요.'))
+
+    def _update_cli(self):
+        cli = self._sp['cli']
+        self.lbl_test.setText('')
+        self._run(globals()[self._sp['update']], progress=f'{cli}를 최신으로 바꾸는 중… (1~2분 걸릴 수 있어요)',
+                  on_done=self._after_update,
+                  on_fail=lambda m: self._show_error(f'{cli} 업데이트 실패', m))
+
+    def _after_update(self, version):
+        self._fill_options(self.cmb_model.currentData() or '')
+        self.lbl_progress.setText(f"{self._sp['cli']}를 업데이트했어요" + (f' ({version})' if version else '') + '.')
+        if self._job is not None:
+            self._job.wait(3000)                  # 업데이트 작업이 완전히 끝난 뒤에
+        self._check_versions()                    # 바뀐 버전을 바로 다시 확인
 
     def _show_test(self, result):
         ok, msg = result

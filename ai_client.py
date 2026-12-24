@@ -473,6 +473,68 @@ def claude_code_version(alias: str = None) -> str:
     return claude_model_name(mid, short=True) if mid else ''
 
 
+def claude_latest_version(family: str):
+    """앱이 아는 그 종류의 최신 버전 (예비 목록 기준, 예: 'sonnet' → (5, 6)). 모르면 None."""
+    vs = [v[1] for v in map(_claude_version, CLAUDE_DEFAULT_MODELS) if v and v[0] == family]
+    return max(vs) if vs else None
+
+
+def _claude_behind(mid: str) -> str:
+    """mid가 그 종류의 최신보다 옛 버전이면 최신 번호('5.6'), 아니면 ''."""
+    v = _claude_version(mid)
+    latest = claude_latest_version(v[0]) if v else None
+    if not v or not latest or v[1] >= latest:
+        return ''
+    return f'{latest[0]}.{latest[1]}' if latest[1] else str(latest[0])
+
+
+def claude_code_outdated() -> bool:
+    """Claude Code가 고른 모델 중 하나라도 최신보다 옛 버전이면 True (Claude Code 업데이트가 필요할 때)."""
+    return any(_claude_behind(m) for m in load_claude_code_seen().values())
+
+
+def check_claude_code_versions() -> dict:
+    """Opus · Sonnet · Haiku에 아주 짧게 한 번씩 물어 실제 버전을 알아내고 기억한다 → {별칭: 모델 id}.
+    셋 다 실패하면 ClaudeCodeError. 구독 사용량을 조금 쓴다."""
+    found, errors = {}, []
+    for alias in ('opus', 'sonnet', 'haiku'):
+        try:
+            _claude_ask('간단히 답하세요.', '안녕이라고만 답해', model=alias, timeout=CLAUDE_CODE_TIMEOUT)
+        except ClaudeCodeError as e:
+            errors.append(str(e))
+            continue
+        if _claude_version(_claude_last_used):
+            found[alias] = _claude_last_used
+    if not found and errors:
+        raise ClaudeCodeError(errors[0])
+    return found
+
+
+def claude_code_cli_version() -> str:
+    """이 PC에 깔린 Claude Code 버전 ('2.1.3'). 모르면 ''."""
+    try:
+        p = _run_claude(['--version'], timeout=30)
+    except ClaudeCodeError:
+        return ''
+    m = re.search(r'\d+\.\d+\.\d+', p.stdout or '')
+    return m.group(0) if m and p.returncode == 0 else ''
+
+
+def update_claude_code() -> str:
+    """공식 명령 `claude update`로 Claude Code를 최신으로 바꾼다 → 바뀐 뒤 버전.
+    별칭이 가리키는 모델이 바뀔 수 있으니 기억해 둔 버전은 지운다."""
+    p = _run_claude(['update'], timeout=600)
+    if p.returncode != 0:
+        tail = ((p.stderr or p.stdout or '').strip())[-200:]
+        raise ClaudeCodeError('Claude Code 업데이트에 실패했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'
+                              + (f'\n{tail}' if tail else ''))
+    try:
+        os.remove(_claude_code_seen_file())
+    except OSError:
+        pass
+    return claude_code_cli_version()
+
+
 def claude_code_model_options() -> list:
     """구독 연결 창의 모델 고르기 목록: [(별칭, 「Opus — 가장 똑똑함 (지금: Claude Opus 5.6)」)]."""
     seen = load_claude_code_seen()
@@ -480,7 +542,11 @@ def claude_code_model_options() -> list:
     for alias, label in CLAUDE_CODE_MODELS:
         text = f'{label} — {_CLAUDE_CODE_HINTS.get(alias, "")}'
         mid = seen.get(alias)
-        text += f' (지금: {claude_model_name(mid)})' if mid else ' (쓰면 버전이 표시돼요)'
+        if mid:
+            behind = _claude_behind(mid)
+            text += f' (지금: {claude_model_name(mid)}' + (f' · 최신은 {behind})' if behind else ')')
+        else:
+            text += ' (쓰면 버전이 표시돼요)'
         out.append((alias, text))
     return out
 
@@ -1161,6 +1227,7 @@ def claude_code_status() -> dict:
             and data.get('authMethod') == 'claude.ai':
         st.update(logged_in=True, email=str(data.get('email') or ''),
                   plan=str(data.get('subscriptionType') or data.get('planTier') or ''))
+    st['version'] = claude_code_cli_version()
     return st
 
 

@@ -150,3 +150,37 @@ def test_model_list_shows_version_after_test(ui, monkeypatch):
     _settle(dlg)
     assert dlg.cmb_model.currentData() == 'opus'
     assert dlg.cmb_model.currentText() == 'Opus — 가장 똑똑함 (지금: Claude Opus 5.6)'
+
+
+def test_version_check_and_update_buttons(ui, monkeypatch):
+    """[버전 확인]: 세 모델 버전을 채우고, 옛 버전이 있으면 [Claude Code 업데이트]가 나온다. 업데이트 뒤 다시 확인."""
+    de, ai = ui['de'], ui['ai']
+    answers = {'opus': 'claude-opus-5-6', 'sonnet': 'claude-sonnet-5-5', 'haiku': 'claude-haiku-5-5'}
+
+    def fake_check():
+        for alias, mid in answers.items():
+            ai._remember_claude_code_model(alias, mid)
+        return dict(answers)
+    monkeypatch.setattr(de, 'check_claude_code_versions', fake_check)
+    updated = []
+
+    def fake_update():
+        updated.append(1)
+        answers['sonnet'] = 'claude-sonnet-5-6'
+        import os
+        os.remove(ai._claude_code_seen_file())
+        return '2.3.1'
+    monkeypatch.setattr(de, 'update_claude_code', fake_update)
+    dlg = _open(ui)
+    assert dlg.btn_versions.isVisibleTo(dlg) and not dlg.btn_update.isVisibleTo(dlg)
+    dlg._check_versions()
+    _settle(dlg)
+    texts = [dlg.cmb_model.itemText(i) for i in range(dlg.cmb_model.count())]
+    assert 'Sonnet — 균형 (지금: Claude Sonnet 5.5 · 최신은 5.6)' in texts
+    assert dlg.btn_update.isVisibleTo(dlg) and '최신이 아닌' in dlg.lbl_test.text()
+    dlg._update_cli()
+    _settle(dlg)
+    _settle(dlg)
+    assert updated and not dlg.btn_update.isVisibleTo(dlg)
+    assert '모두 최신' in dlg.lbl_test.text()
+    assert 'Sonnet — 균형 (지금: Claude Sonnet 5.6)' in [dlg.cmb_model.itemText(i) for i in range(dlg.cmb_model.count())]

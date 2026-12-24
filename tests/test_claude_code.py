@@ -197,7 +197,8 @@ def test_status_reads_auth_status_json(cc, monkeypatch):
     st = cc.claude_code_status()
     assert st['installed'] is True and st['logged_in'] is True
     assert st['email'] == 'a@b.c' and st['plan'] == 'pro'
-    assert FakeProc.calls[-1].args[1:] == ['auth', 'status', '--json']
+    assert FakeProc.calls[-2].args[1:] == ['auth', 'status', '--json']
+    assert FakeProc.calls[-1].args[1:] == ['--version']          # 로그인돼 있으면 Claude Code 버전도
 
     FakeProc.script = {'stdout': json.dumps({'loggedIn': False})}
     assert cc.claude_code_status()['logged_in'] is False
@@ -315,3 +316,45 @@ def test_claude_model_names_and_choices(cc):
     assert got[0] == ('claude-opus-5-6', 'Claude Opus 5.6  · 최신')
     assert ('claude-sonnet-5-5', 'Claude Sonnet 5.5') in got and ('claude-haiku-5-5', 'Claude Haiku 5.5  · 최신') in got
     assert cc.CLAUDE_DEFAULT_MODELS[:2] == ['claude-opus-5-6', 'claude-sonnet-5-6']
+
+
+def _fake_cli(cc, monkeypatch, usage_by_alias, version='2.1.0'):
+    """claude 실행을 흉내: --model 별칭마다 다른 모델로 답하고, --version · update에도 답한다."""
+    import subprocess
+    calls = []
+
+    def run(args, stdin_text=None, timeout=None):
+        calls.append(list(args))
+        if args == ['--version']:
+            return subprocess.CompletedProcess(args, 0, f'{version} (Claude Code)', '')
+        if args == ['update']:
+            return subprocess.CompletedProcess(args, 0, 'updated', '')
+        alias = args[args.index('--model') + 1] if '--model' in args else ''
+        mid = usage_by_alias.get(alias)
+        data = {'is_error': False, 'result': '안녕'}
+        if mid:
+            data['modelUsage'] = {mid: {'outputTokens': 5}}
+        return subprocess.CompletedProcess(args, 0, json.dumps(data), '')
+    monkeypatch.setattr(cc, '_run_claude', run)
+    return calls
+
+
+def test_check_versions_fills_all_three_and_flags_old(cc, monkeypatch):
+    _fake_cli(cc, monkeypatch, {'opus': 'claude-opus-5-6', 'sonnet': 'claude-sonnet-5-5', 'haiku': 'claude-haiku-5-5'})
+    found = cc.check_claude_code_versions()
+    assert found == {'opus': 'claude-opus-5-6', 'sonnet': 'claude-sonnet-5-5', 'haiku': 'claude-haiku-5-5'}
+    opts = dict(cc.claude_code_model_options())
+    assert opts['opus'] == 'Opus — 가장 똑똑함 (지금: Claude Opus 5.6)'
+    assert opts['sonnet'] == 'Sonnet — 균형 (지금: Claude Sonnet 5.5 · 최신은 5.6)'
+    assert opts['haiku'] == 'Haiku — 빠르고 가벼움 (지금: Claude Haiku 5.5)'
+    assert cc.claude_code_outdated() is True
+
+
+def test_update_runs_official_command_and_forgets_versions(cc, monkeypatch):
+    calls = _fake_cli(cc, monkeypatch, {'sonnet': 'claude-sonnet-5-5'}, version='2.3.1')
+    cc.check_claude_code_versions()
+    assert cc.claude_code_outdated()
+    assert cc.update_claude_code() == '2.3.1'
+    assert ['update'] in calls
+    assert cc.load_claude_code_seen() == {} and not cc.claude_code_outdated()
+    assert cc.claude_code_cli_version() == '2.3.1'
