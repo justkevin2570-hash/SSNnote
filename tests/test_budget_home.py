@@ -179,3 +179,15 @@ def test_clicking_any_part_of_card_opens_it(win):
         QTest.mouseClick(w.windowHandle(), Qt.LeftButton, Qt.NoModifier, lb.mapTo(w, lb.rect().center()))
         app.processEvents()
         assert w.active_tab == cid, part
+
+
+def test_group_menu_is_short(win, monkeypatch):
+    w, db, budget, app = win
+    w._apply_import(CATS, 'append')
+    gid = db.add_budget_group('묶음')
+    db.set_budget_category_group(_ids(w)['A'], gid)
+    w.refresh()
+    shown = []
+    monkeypatch.setattr(budget.QMenu, 'exec_', lambda self, *a: shown.extend(x.text() for x in self.actions()))
+    w._nav_menu(('G', gid), budget.QPoint(0, 0))
+    assert shown == ['그룹 이름 바꾸기…', '그룹 풀기']

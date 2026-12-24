@@ -237,9 +237,9 @@ def _BASE_QSS():
     QPushButton#ChipWarn {{ background: {C.WARN_SOFT}; color: {C.WARN_TEXT}; }}
     QPushButton#ChipOver:hover, QPushButton#ChipOver:checked {{ border-color: {C.OVER_BAR}; }}
     QPushButton#ChipWarn:hover, QPushButton#ChipWarn:checked {{ border-color: {C.WARN_BAR}; }}
-    QPushButton#RowAdd {{ background: {C.PRIMARY}; color: white; border: none; border-radius: {C.R_ROW}px;
-                          padding: 0 12px; font-size: {_pt(10)}pt; font-weight: 600; }}
-    QPushButton#RowAdd:hover {{ background: {C.PRIMARY_HI}; }}
+    QPushButton#RowAdd {{ background: transparent; color: {C.BODY}; border: none; border-radius: {min(C.R_ICON, 6)}px;
+                          padding: 0 8px; font-size: {_pt(10)}pt; font-weight: 600; }}
+    QPushButton#RowAdd:hover {{ background: {C.ACCENT_SOFT}; color: black; }}
     QPushButton#WinBtn {{ background: transparent; border: none; border-radius: 6px; padding: 0; }}
     QPushButton#WinBtn:hover {{ background: {C.HOVER}; }}
     QPushButton#WinBtn[close="true"]:hover {{ background: #E5484D; }}
@@ -2312,15 +2312,10 @@ class BudgetWindow(QMainWindow):
         if isinstance(key, tuple):
             gid = key[1]
             g = next((g for g in self.groups if g['id'] == gid), None)
-            members = self._group_members(gid)
             if not g:
                 return
-            all_ex = bool(members) and all(c.get('excluded') for c in members)
-            m.addAction('그룹 전체를 전체 합계에 넣기' if all_ex else '그룹 전체를 전체 합계에서 빼기',
-                        lambda: self._set_excluded([c['id'] for c in members], not all_ex))
-            m.addSeparator()
             m.addAction('그룹 이름 바꾸기…', lambda: self._rename_group(gid))
-            m.addAction('그룹 풀기 (세부항목은 그대로 남아요)', lambda: self._delete_group(gid))
+            m.addAction('그룹 풀기', lambda: self._delete_group(gid))
         else:
             cat = next((c for c in self.categories if c['id'] == key), None)
             if not cat:
@@ -4622,7 +4617,7 @@ class _CategoryManagerDialog(QDialog):
             n = sum(1 for c in cats if c.get('group_id') == g['id'])
             cnt = QLabel(f'세부항목 {n}개')
             cnt.setObjectName('Muted')
-            btn_del = _icon_btn('ph.x-bold', '그룹 풀기 (세부항목은 그대로 남아요)', color=C.MUTED, size=13)
+            btn_del = _icon_btn('ph.x-bold', '그룹 풀기', color=C.MUTED, size=13)
             btn_del.clicked.connect(lambda _, gid=g['id']: self._delete_group(gid))
             rl.addWidget(edit, 1)
             rl.addWidget(cnt)
