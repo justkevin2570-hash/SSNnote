@@ -34,7 +34,7 @@ from db import (get_budget_categories, add_budget_category, rename_budget_catego
                 get_budget_expenses, add_budget_expense, save_budget_item_edit, delete_budget_expense,
                 update_budget_expense, record_unassigned_expense)
 from ui.theme import keep_light  # 예산·공문 창은 라이트 전용
-from ui.common import px
+from ui.common import px, load_jua
 
 
 # ── 예산 창 글꼴 ──────────────────────────────────────────────────
@@ -69,6 +69,7 @@ def _load_pretendard():
             low = fn.lower()
             if low.startswith('pretendard') and low.endswith(('.ttf', '.otf')):
                 QFontDatabase.addApplicationFont(os.path.join(dirpath, fn))
+    load_jua()                     # 이름 · 단추의 둥근 글꼴
 
 
 # ── 색 (공문 작성 창과 같은 결: 회색 바탕 + 포인트 색 하나) ─────────────
@@ -205,7 +206,7 @@ def _big_r():
 
 # ── 전체 QSS ─────────────────────────────────────────────────────
 def _build_style():
-    return _BASE_QSS() + (_OFFICE_QSS() if C.OFFICE else '')
+    return _BASE_QSS() + (_OFFICE_QSS() if C.OFFICE else _GAME_QSS())
 
 
 def _BASE_QSS():
@@ -258,6 +259,7 @@ def _BASE_QSS():
     QLabel#SectionMeta {{ color: {C.MUTED}; font-size: {_pt(10)}pt; }}
     QLabel#Muted {{ color: {C.MUTED}; }}
     QLabel#EmptyTitle {{ font-size: {_pt(13)}pt; font-weight: 800; }}
+    QLabel#AskTitle {{ color: {C.AI}; font-weight: 700; }}
 
     QPushButton {{
         background: {C.SURFACE}; border: 1px solid {C.BORDER}; border-radius: {C.R_BTN}px;
@@ -353,6 +355,58 @@ def _BASE_QSS():
     QScrollBar:horizontal {{ height: 10px; background: transparent; margin: 2px; }}
     QScrollBar::handle:horizontal {{ background: #E8DCC3; border-radius: 4px; min-width: 24px; }}
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
+"""
+
+
+def _GAME_QSS():
+    """기본 디자인 「크림 게임」: 색은 크림 그대로, 단추 · 카드는 아래쪽이 도톰하고 이름은 둥근 글꼴(주아). 금액은 Pretendard."""
+    jua = f"font-family: 'Jua', {_UI_FONT_QSS}; font-weight: 400;"
+    edge, big = '#EADBC0', _big_r()                       # 도톰한 아래 두께 색 · 큰 모서리
+    btn = 'QPushButton#Round, QPushButton#Toggle'
+    combo = ''
+    if QApplication.instance():                           # 고르는 칸 화살표 (그림은 앱이 켜진 뒤에만 만들 수 있다)
+        from ui.common import icon_png
+        combo = (f'QComboBox::drop-down {{ border: none; width: {px(24)}px; }}'
+                 f'QComboBox::down-arrow {{ image: url({icon_png("ph.caret-down-bold", C.MUTED, 24)});'
+                 f' width: {px(12)}px; height: {px(12)}px; }}')
+    return f"""
+    QWidget#Header {{ background: #FFF0D6; border-bottom: 4px solid #F0DDB8; }}
+    QLabel#Title {{ {jua} font-size: {_pt(18)}pt; padding-top: 3px; }}
+    QLabel#CardName, QLabel#SectionTitle, QLabel#EmptyTitle {{ {jua} font-size: {_pt(13)}pt; }}
+    QLabel#AskTitle {{ {jua} font-size: {_pt(12)}pt; color: {C.AI}; padding-top: 2px; }}
+    QLabel#NavName {{ {jua} font-size: {_pt(12)}pt; padding-top: 3px; }}
+    QFrame#Nav[group="true"] QLabel#NavName {{ {jua} }}
+    QFrame#Nav {{ border-radius: 12px; border-bottom: 3px solid transparent; }}
+    QFrame#Nav[active="true"] {{ background: #FFE3AE; border-bottom: 3px solid #EDC67C; }}
+
+    QFrame#CatCard, QFrame#Todo, QFrame#ListCard {{ background: {C.SURFACE}; border: 1px solid {C.BORDER};
+        border-bottom: 4px solid {C.BORDER}; border-radius: {big}px; }}
+    QFrame#CatCard:hover {{ background: {C.HOVER}; border-color: {C.BORDER_HI}; }}
+    QFrame#Card[soft="true"] {{ background: {C.SURFACE}; border: 1px solid {C.BORDER};
+        border-bottom: 4px solid {C.BORDER}; border-radius: 16px; }}
+
+    QPushButton {{ {jua} border-bottom: 3px solid {edge}; padding-top: 7px; padding-bottom: 4px; }}
+    QPushButton:pressed {{ border-top: 3px solid transparent; border-bottom: 1px solid {edge}; }}
+    {btn} {{ background: {C.SURFACE}; {jua} font-size: {_pt(11)}pt; border: 1px solid {C.BORDER};
+        border-bottom: 3px solid {edge}; border-radius: 11px; padding: 3px 13px 0 13px; }}
+    {btn.replace(',', ':hover,')}:hover {{ background: {C.HOVER}; }}
+    QPushButton#Primary {{ {jua} border-bottom: 3px solid #14171A; }}
+    QPushButton#Primary:hover {{ border-bottom: 3px solid #0B0D0F; }}
+    QPushButton#Primary:disabled {{ border-bottom: 3px solid #B3AC9C; }}
+    QPushButton#ChipOver, QPushButton#ChipWarn {{ {jua} font-size: {_pt(11)}pt; border: 1px solid transparent;
+        padding: 3px 14px 0 14px; }}
+    QPushButton#ChipOver {{ border-bottom: 3px solid #F3BFBF; }}
+    QPushButton#ChipWarn {{ border-bottom: 3px solid #F2CD9B; }}
+    QPushButton#ChipOver:hover, QPushButton#ChipOver:checked {{ border: 1px solid {C.OVER_BAR}; border-bottom: 3px solid {C.OVER_BAR}; }}
+    QPushButton#ChipWarn:hover, QPushButton#ChipWarn:checked {{ border: 1px solid {C.WARN_BAR}; border-bottom: 3px solid {C.WARN_BAR}; }}
+    QPushButton#Chip {{ border-radius: 9px; padding: 5px 11px 2px 11px; }}
+    {combo}
+    QPushButton#RowAdd {{ {jua} font-size: {_pt(11)}pt; padding: 2px 8px 0 8px; border: none; }}
+    QPushButton#Link, QPushButton#NavFold, QPushButton#IconBtn, QPushButton#WinBtn {{ border: none; }}
+    QPushButton#WinBtn:hover {{ background: #FFE3AE; }}
+    QPushButton#WinBtn[close="true"]:hover {{ background: #E5484D; }}
+    QLineEdit#Search {{ background: {C.SURFACE}; border: 1px solid {C.BORDER}; border-radius: 11px; }}
+    QLineEdit#Search:focus {{ border-color: {C.FOCUS}; }}
 """
 
 
@@ -462,9 +516,33 @@ def _bal_color(rem, done=False, pct=None):
     return C.OK_TEXT
 
 
-def _bar_qss(color, track=None):
-    return (f'QProgressBar {{ background: {track or C.TRACK}; border: none; border-radius: {C.R_BAR}px; }}'
-            f'QProgressBar::chunk {{ background: {color}; border-radius: {C.R_BAR}px; }}')
+class _Bar(QProgressBar):
+    """쓴 비율 막대: 둥글고 위쪽이 살짝 반짝인다. 아주 조금 썼어도 둥근 점으로 보인다."""
+
+    def __init__(self, color):
+        super().__init__()
+        self.color = color
+        self.setRange(0, 100)
+        self.setTextVisible(False)
+
+    def paintEvent(self, e):
+        from PyQt5.QtCore import QRectF
+        from PyQt5.QtGui import QPainter
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        w, h = self.width(), self.height()
+        rad = 0 if C.OFFICE else h / 2
+        p.setBrush(QColor(C.TRACK))
+        p.drawRoundedRect(QRectF(0, 0, w, h), rad, rad)
+        if self.value() > 0:
+            fill = max(2 * rad, w * self.value() / 100)
+            p.setBrush(QColor(self.color))
+            p.drawRoundedRect(QRectF(0, 0, fill, h), rad, rad)
+            if not C.OFFICE and fill > h * 1.5:
+                p.setBrush(QColor(255, 255, 255, 85))
+                p.drawRoundedRect(QRectF(h * .4, h * .18, fill - h * .8, h * .28), h * .14, h * .14)
+        p.end()
 
 
 def _won(n):
@@ -1006,7 +1084,8 @@ def _cost_chip_qss(budget, spent, selector='QPushButton'):
     color = C.BODY if _level(pct) == 'ok' else _text_color(pct)
     return (f'{selector} {{ background: {C.SURFACE}; color: {color};'
             f' border: 1px solid {C.BORDER}; border-radius: {C.R_PILL}px; padding: 3px 10px;'
-            f' font-weight: 600; font-size: {_pt(10)}pt; }}'
+            f' min-height: {px(_sz(COST_CHIP_PX))}px;'
+            f' font-family: {_UI_FONT_QSS}; font-weight: 600; font-size: {_pt(10)}pt; }}'
             f'{selector}:hover {{ border-color: {C.BORDER_HI}; }}'
             f'{selector}:checked {{ background: {C.OK_SOFT}; border: 1px solid {C.OK_BAR}; color: {C.OK_TEXT}; }}')
 
@@ -1101,6 +1180,17 @@ class _BudgetTable(QTableWidget):
             for r, color in self.tint_rows.items():
                 if 0 <= r < self.rowCount() and not self.isRowHidden(r):
                     p.fillRect(QRect(0, self.rowViewportPosition(r), w, self.rowHeight(r)), QColor(color))
+            p.end()
+        if not C.OFFICE:                                        # 항목 사이 옅은 선
+            from PyQt5.QtGui import QPainter
+            p = QPainter(self.viewport())
+            first = self.follow is None                          # 완료 항목 표는 첫 줄 위에도 선
+            for r in sorted(self.row_items):
+                if self.isRowHidden(r):
+                    continue
+                if not first:
+                    p.fillRect(QRect(px(6), self.rowViewportPosition(r), self.viewport().width() - px(12), 1), QColor(C.LINE))
+                first = False
             p.end()
         if self._hover_row in self.row_items:
             from PyQt5.QtGui import QPainter
@@ -1291,6 +1381,10 @@ class _Ring(QWidget):
         elif self._ratio > 0:
             p.setPen(QPen(QColor(self._color), self._thick, Qt.SolidLine, Qt.RoundCap))
             p.drawArc(box, 90 * 16, -max(1, int(round(self._ratio * 360 * 16))))
+        if self._ratio > 0 and not C.OFFICE:                    # 바깥쪽 살짝 반짝임
+            g = self._thick * 0.22
+            p.setPen(QPen(QColor(255, 255, 255, 105), self._thick * 0.24, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(box.adjusted(-g, -g, g, g), 90 * 16, -max(1, int(round(self._ratio * 360 * 16))))
         f = QFont(self.font())
         f.setPointSizeF(_pt(self._pt_size))
         f.setBold(True)
@@ -1591,14 +1685,14 @@ class BudgetWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(22, 10 if self._caption_hidden else 16, 18 if self._caption_hidden else 22, 14)
-        root.setSpacing(12)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
         # 머리줄: 제목 · 안내 글 | [가져오기] [⋯] ─ ✕  (Windows 제목표시줄 대신 — 빈 곳을 끌어 옮기기)
         self._header = QWidget()
         self._header.setObjectName('Header')
         header = QHBoxLayout(self._header)
-        header.setContentsMargins(0, 4, 0, 0)
+        header.setContentsMargins(22, 9, 14 if self._caption_hidden else 22, 9)     # 머리줄 바탕은 창 끝까지
         header.setSpacing(8)
         tb = QHBoxLayout()
         tb.setSpacing(10)
@@ -1661,6 +1755,10 @@ class BudgetWindow(QMainWindow):
                 header.addWidget(b)
                 self.win_btns.append(b)
         root.addWidget(self._header)
+        inner = QVBoxLayout()                        # 머리줄 아래는 양옆에 여백
+        inner.setContentsMargins(22, 8, 22, 14)
+        inner.setSpacing(12)
+        root.addLayout(inner, 1)
 
         # 본문: 왼쪽 세부항목 목록 | 오른쪽 (머리 · 찾기 한 줄 · 내용)
         self.body = QWidget()
@@ -1700,13 +1798,13 @@ class BudgetWindow(QMainWindow):
         right.addLayout(self._make_tools())
         right.addWidget(self.scroll, 1)
         bl.addLayout(right, 1)
-        root.addWidget(self.body, 1)
+        inner.addWidget(self.body, 1)
 
         self.empty = self._make_empty()
-        root.addWidget(self.empty, 1)
+        inner.addWidget(self.empty, 1)
 
         self.ask_card = self._make_ask_panel()
-        root.addWidget(self.ask_card)
+        inner.addWidget(self.ask_card)
 
     def _make_head(self):
         """오른쪽 맨 위: 전체면 총액 · 잔액만 가볍게, 세부항목(그룹)이면 원 그래프 · 「○원 남았어요」.
@@ -1855,7 +1953,7 @@ class BudgetWindow(QMainWindow):
         icon = QLabel()
         icon.setPixmap(qta.icon('ph.chat-circle-dots', color=C.AI).pixmap(14, 14))
         title = QLabel('AI에게 묻기')
-        title.setStyleSheet(f'color: {C.AI}; font-weight: 700;')
+        title.setObjectName('AskTitle')
         self.quick_buttons = []           # 빠른 질문 버튼은 없앰 (AI 대화 창과 같게)
         self.ask_input = QLineEdit()
         self.ask_input.setFixedHeight(_sz(32))
@@ -2515,10 +2613,12 @@ class BudgetWindow(QMainWindow):
     # ── 항목 목록 ──────────────────────────────────────────────────
     def _make_section(self, cat, cat_items, titled):
         """세부항목 하나의 항목 목록. titled면(그룹 · 모아 보기) 위에 이름과 남은 돈 한 줄."""
-        card = QWidget()
+        card = QFrame()
+        card.setObjectName('ListCard')
         card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)   # 남는 높이로 늘어나지 않게 (찾기로 하나만 남을 때)
         v = QVBoxLayout(card)
-        v.setContentsMargins(0, 0, 0, 0)
+        m = 0 if C.OFFICE else px(6)
+        v.setContentsMargins(m, m, m, m)
         v.setSpacing(0)
         if titled:
             b, s = self._sum(cat_items)
@@ -2542,7 +2642,7 @@ class BudgetWindow(QMainWindow):
         if len(costs) > 1 and self._show_costs:
             chip_box = QWidget()
             flow = _FlowLayout(chip_box, spacing=5)
-            flow.setContentsMargins(px(12), 0, px(12), px(8))
+            flow.setContentsMargins(px(12), 0 if titled or C.OFFICE else px(8), px(12), px(8))
             for cost, (cb, cs, n) in costs.items():
                 b = QPushButton(_cost_chip_text(cost, cb, cs))
                 b.setCheckable(True)
@@ -2840,13 +2940,10 @@ class BudgetWindow(QMainWindow):
         pl = QHBoxLayout(wrap)
         pl.setContentsMargins(0, 0, 0, 0)
         pl.setSpacing(px(10))
-        bar = QProgressBar()
-        bar.setRange(0, 100)
-        bar.setTextVisible(False)
-        bar.setFixedHeight(px(8))
+        bar = _Bar(_bar_color(state))
+        bar.setFixedHeight(px(8 if C.OFFICE else 12))
         bar.setMinimumWidth(px(_BAR_MIN))
         bar.setValue(100 if done or state == 'over' else int(round(min(_pct(spent, budget), 100))))
-        bar.setStyleSheet(_bar_qss(_bar_color(state)))
         lbl = QLabel('완료' if done else _pct_text(budget, spent))
         lbl.setFixedWidth(_sizes()['pct_lbl'])
         lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -4853,6 +4950,7 @@ class _CostTypeDialog(QDialog):
         hint = QLabel('캡처를 읽을 때 한두 글자 틀린 비목 이름을 이 목록에 맞춰 고치고,\n'
                       '항목을 입력할 때 목록에서 고를 수 있어요.')
         hint.setObjectName('Muted')
+        hint.setWordWrap(True)
         v.addWidget(hint)
         row = QHBoxLayout()
         self.edit_new = QLineEdit()

@@ -191,3 +191,21 @@ def test_group_menu_is_short(win, monkeypatch):
     monkeypatch.setattr(budget.QMenu, 'exec_', lambda self, *a: shown.extend(x.text() for x in self.actions()))
     w._nav_menu(('G', gid), budget.QPoint(0, 0))
     assert shown == ['그룹 이름 바꾸기…', '그룹 풀기']
+
+
+def test_cream_game_design(win):
+    """크림 게임 디자인: 둥근 글꼴 이름, 흰 목록 카드, 도톰한 막대, 창 끝까지 닿는 머리줄."""
+    from PyQt5.QtWidgets import QFrame
+    w, db, budget, app = win
+    cid = db.add_budget_category('방과후')
+    db.add_budget_item(cid, '운영수당', '강사 수당', 1000, 500)
+    w.refresh()
+    w._set_tab(cid)
+    w.show()
+    app.processEvents()
+    assert w.findChild(QFrame, 'ListCard') is not None
+    bar = w.findChild(budget._Bar)
+    assert bar.value() == 50
+    assert bar.color == budget.C.OK_BAR
+    assert "'Jua'" in budget.STYLE and 'QComboBox::down-arrow' in budget.STYLE
+    assert w._header.width() == w.centralWidget().width()
