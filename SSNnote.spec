@@ -33,6 +33,8 @@ a = Analysis(
         ('assets/font/Pretendard-Bold.ttf', 'assets/font'),
         ('assets/font/Pretendard-ExtraBold.ttf', 'assets/font'),
         ('assets/font/Pretendard-Black.ttf', 'assets/font'),
+        ('assets/font/Jua-Regular.ttf', 'assets/font'),     # 공문 창 「하늘하늘」 단추 · 이름 글꼴 (OFL)
+        ('assets/font/Jua-OFL.txt', 'assets/font'),
         ('assets/ic_fluent_star_emphasis_20_filled.svg', 'assets'),
         ('assets/icons.png', 'assets'),
         ('assets/clip.png', 'assets'),

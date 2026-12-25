@@ -58,12 +58,12 @@ from html import escape as html_escape  # noqa: E402
 import doc_attach  # 붙임 줄을 붙임 개수에 맞춤
 import doc_style   # 내 공문 스타일: 비슷한 저장 공문 + 나만의 작성 규칙을 AI에 함께 보냄
 from ui.theme import keep_light  # 예산·공문 창은 라이트 전용
-from ui.common import fit_to_screen, default_geometry, px, icon_png, icon_label, scaled_size
+from ui.common import fit_to_screen, default_geometry, px, icon_png, icon_label, scaled_size, load_jua
 
 
-# ── 색 · 디자인 (⋯ → 디자인): 포스트잇(기본, 메모장) · 결재판(문서) · 처음(기존). 틀과 기능은 같고 색과 모양만 다르다 ──
+# ── 색 · 디자인 (⋯ → 디자인): 포스트잇(기본) · 하늘하늘. 틀과 기능은 같고 색과 모양만 다르다 ──
 class C:
-    """지금 디자인의 색표. apply_design()이 값을 바꾼다 (아래 기본값 = 「기존」)."""
+    """지금 디자인의 색표. apply_design()이 값을 바꾼다 (아래 기본값 = 디자인을 고르기 전)."""
     BG        = '#F5F6F8'    # 창 바탕
     SURFACE   = '#FFFFFF'    # 카드·종이
     BORDER    = '#E3E6EB'
@@ -83,25 +83,26 @@ class C:
     WARN      = '#D97706'
     PRIMARY, PRIMARY_HI, PRIMARY_OFF = '#4F46E5', '#4338CA', '#C7CCF7'   # [공문 작성] · [저장 후 나가기]
     HEADER    = '#FFFFFF'    # 머리줄 바탕
+    HEADER_TEXT, HEADER_SUB = '', ''   # 머리줄 글자 · 아이콘 ('' = TEXT · MUTED)
     TOP       = '#FFFFFF'    # 위쪽(제목 · 관련 번호 · 도구줄)과 펼친 아래쪽 바탕
     SAVED_BG, SAVED_LINE, SAVED_TEXT, SAVED_HOVER = '#E6F6F3', '#A7DED4', '#0F766E', '#D3EFE9'   # [저장한 공문]
     KBD_BG, KBD_LINE, KBD_TEXT = '#F1F3F6', '#E3E6EB', '#2B3443'      # 단축키 글자 상자
     RULE      = ''           # 본문 줄 공책 선 색 ('' = 없음)
     R, R_CARD = 7, 10        # 둥근 모서리 (단추 · 칸 / 본문 · 요청 칸)
-    FIELDS    = 'box'        # 제목 · 관련 번호 칸: box(네모 칸) · line(밑줄) · table(표)
+    FIELDS    = 'box'        # 제목 · 관련 번호 칸: box(네모 칸) · line(밑줄) · card(흰 카드 한 장)
     EDITOR_FONT = ''         # 본문 글꼴 ('' = 창 글꼴 Pretendard)
     SHOW_KEYS = False        # 단추에 단축키 글자 상자 보이기
     APP_ICON  = True         # 머리줄 왼쪽 아이콘
     ASK_LABEL = ''           # 요청 칸 앞 글자 ('' = 말풍선 아이콘)
+    PROGRESS  = False        # 상태 줄에 「3 / 5 ▬▬ 다음은 …」 진행 막대
 
 
 DESIGN_KEY = 'doc_design'
 DEFAULT_DESIGN = 'note'
-DESIGN_LABELS = {'note': '포스트잇', 'paper': '결재판', 'base': '처음'}   # 메모장 · 문서 · 기존
+DESIGN_LABELS = {'note': '포스트잇', 'sky': '하늘하늘'}
 _BASE_COLORS = {k: v for k, v in vars(C).items() if k.isupper()}
 _DESIGNS = {
-    'base': {},
-    # B안 메모장: 노란 메모지 · 갈색 단추 · 줄 공책 본문 — 서서니 메모와 같은 결
+    # 포스트잇: 노란 메모지 · 갈색 단추 · 줄 공책 본문 — 서서니 메모와 같은 결
     'note': dict(
         BG='#FFF4BF', SURFACE='#FFFFFF', BORDER='#D9BC3C', BORDER_HI='#B89A22',
         TEXT='#3A2E12', BODY='#2A2410', MUTED='#6B561A', FAINT='#8C7A44', HOVER='#FFEB99',
@@ -112,23 +113,23 @@ _DESIGNS = {
         SAVED_BG='#FFE680', SAVED_LINE='#D9BC3C', SAVED_TEXT='#4A3A0C', SAVED_HOVER='#FFDA4D',
         KBD_BG='#FFF9DC', KBD_LINE='#C9AE45', KBD_TEXT='#4A3A0C',
         RULE='#F1E7BE', R=3, R_CARD=3, FIELDS='line', SHOW_KEYS=True, APP_ICON=False, ASK_LABEL='부탁'),
-    # A안 문서: 회색 바탕 위 흰 종이 · 표 모양 칸 · 바탕체 본문 · 검정 단추
-    'paper': dict(
-        BG='#E8E7E3', SURFACE='#FFFFFF', BORDER='#CFCDC6', BORDER_HI='#A9A79F',
-        TEXT='#222222', BODY='#111111', MUTED='#55534E', FAINT='#8A8882', HOVER='#F0EFEC',
-        ACCENT='#2B4C7E', ACCENT_HI='#1B3358', ACCENT_SOFT='#EEF2F8', ACCENT_LINE='#C9D3E3', FOCUS='#2B4C7E',
-        OK='#3E6B2E', OFF='#8A8882', WARN='#A4510B',
-        PRIMARY='#222222', PRIMARY_HI='#000000', PRIMARY_OFF='#A9A79F',
-        HEADER='#FFFFFF', TOP='#E8E7E3',
-        SAVED_BG='#FFFFFF', SAVED_LINE='#BEBCB5', SAVED_TEXT='#222222', SAVED_HOVER='#F4F3F0',
-        KBD_BG='#F3F2EF', KBD_LINE='#CFCDC6', KBD_TEXT='#444444',
-        RULE='', R=4, R_CARD=2, FIELDS='table', EDITOR_FONT='바탕체', SHOW_KEYS=True, APP_ICON=False,
-        ASK_LABEL='고칠 내용'),
+    # 하늘하늘: 하늘색 바탕 · 통통한 단추(아래 두께) · 둥근 흰 카드 · 아래 진행 막대 — 모양은 _sky_qss()
+    'sky': dict(
+        BG='#D9F0FF', SURFACE='#FFFFFF', BORDER='#C3DDF0', BORDER_HI='#8FBDE0',
+        TEXT='#27406B', BODY='#22375C', MUTED='#365C8C', FAINT='#6F8DB3', HOVER='#EAF4FF',
+        ACCENT='#1F6CC4', ACCENT_HI='#17549B', ACCENT_SOFT='#E3F1FF', ACCENT_LINE='#B5D8F7', FOCUS='#8FBDE0',
+        OK='#2BB463', OFF='#8AA5C4', WARN='#B85008',
+        PRIMARY='#EE6C1A', PRIMARY_HI='#DF5F0F', PRIMARY_OFF='#F5B78F',
+        HEADER='#2F86EA', HEADER_TEXT='#FFFFFF', HEADER_SUB='#FFFFFF', TOP='transparent',
+        SAVED_BG='#FFD23F', SAVED_LINE='#E0AE12', SAVED_TEXT='#5E4100', SAVED_HOVER='#FFDB66',
+        KBD_BG='#DFECF8', KBD_LINE='#DFECF8', KBD_TEXT='#2F5487',
+        RULE='', R=12, R_CARD=18, FIELDS='card', SHOW_KEYS=True, APP_ICON=False, ASK_LABEL='부탁',
+        PROGRESS=True),
 }
 
 
 def current_design() -> str:
-    """저장해 둔 디자인 (처음에는 메모장)."""
+    """저장해 둔 디자인 (처음에는 포스트잇 — 없어진 결재판 · 처음을 고른 PC도 포스트잇)."""
     try:
         from db import get_setting
         name = get_setting(DESIGN_KEY, DEFAULT_DESIGN)
@@ -146,6 +147,8 @@ def apply_design(name: str) -> str:
     for k, v in _DESIGNS[name].items():
         setattr(C, k, v)
     C.NAME = name
+    if name == 'sky' and QApplication.instance() is not None:
+        load_jua()
     return name
 
 
@@ -163,23 +166,82 @@ def _arrow_png(name: str, icon: str, color: str = None, size: int = 12) -> str:
 
 # ── 전체 QSS 테마 ─────────────────────────────────────────────────
 def _fields_qss() -> str:
-    """제목 · 관련 번호 줄 모양: 기존(네모 칸) · 메모장(점선 밑줄) · 문서(표)."""
+    """제목 · 관련 번호 줄 모양: 포스트잇(점선 밑줄) · 하늘하늘(흰 카드 한 장)."""
     if C.FIELDS == 'line':
         return f"""
     QFrame#FormRow {{ background: transparent; border: none; border-bottom: 1px dashed {C.BORDER}; }}
     QFrame#FormRow QLineEdit {{ background: transparent; border: none; border-radius: 0; padding: 4px 6px; }}
     QFrame#FormRow QLineEdit:focus {{ background: {C.SURFACE}; }}
 """
-    if C.FIELDS == 'table':
+    if C.FIELDS == 'card':
         return f"""
-    QFrame#FormRow {{ background: {C.SURFACE}; border: 1px solid {C.BORDER}; border-radius: 0; }}
-    QFrame#FormRow[first="false"] {{ border-top: none; }}
-    QFrame#FormRow QLabel#FormKey {{ background: #F6F5F2; border: none; border-right: 1px solid {C.BORDER};
-        color: {C.MUTED}; font-weight: 500; padding: 0 12px; }}
-    QFrame#FormRow QLineEdit {{ background: transparent; border: none; border-radius: 0; padding: 4px 10px; }}
-    QFrame#FormRow[focused="true"] {{ background: {C.ACCENT_SOFT}; }}"""
+    QFrame#FormRow {{ background: {C.SURFACE}; border: none; }}
+    QFrame#FormRow[first="true"] {{ border-bottom: 2px solid {C.HOVER};
+        border-top-left-radius: {C.R_CARD}px; border-top-right-radius: {C.R_CARD}px; }}
+    QFrame#FormRow[first="false"] {{ border-bottom: 3px solid #A9D0EE;
+        border-bottom-left-radius: {C.R_CARD}px; border-bottom-right-radius: {C.R_CARD}px; }}
+    QFrame#FormRow QLineEdit {{ background: transparent; border: none; border-radius: 8px; padding: 4px 8px; font-weight: 500; }}
+    QFrame#FormRow QLineEdit:focus {{ background: #F1F8FF; }}"""
     return """
     QFrame#FormRow { background: transparent; border: none; }"""
+
+
+def _chunky(sel, bg, edge, hover, color='', depth=3) -> str:
+    """통통한 단추: 아래쪽만 진한 색으로 두껍게, 누르면 그 두께만큼 내려간다."""
+    ink = f'color: {color};' if color else ''
+    parts = [p.strip() for p in sel.split(',')]
+    on = lambda state: ', '.join(p + state for p in parts)
+    return f"""
+    {sel} {{ background: {bg}; border: none; border-bottom: {depth}px solid {edge}; {ink} }}
+    {on(':hover')} {{ background: {hover}; border: none; border-bottom: {depth}px solid {edge}; {ink} }}
+    {on(':pressed')} {{ background: {hover}; border: none; border-top: {depth}px solid transparent; {ink} }}"""
+
+
+def _sky_qss() -> str:
+    """「하늘하늘」만의 모양 (공통 QSS 뒤에 덧붙인다)."""
+    jua = "font-family: 'Jua', 'Pretendard'; font-weight: 400;"
+    chip = 'QPushButton#StartChip, QPushButton#TypeChip'
+    main = 'QPushButton#Primary, QPushButton#SaveButton'
+    return f"""
+    QWidget#DocCentral {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #A9E0FF, stop:1 #E6F7FF); }}
+    QFrame#Header {{ border-bottom: 4px solid #1F6CC4; }}
+    QPushButton {{ {jua} }}
+    QLabel#WindowTitle {{ {jua} font-size: 16pt; padding-top: 3px; }}
+    QLabel#FormKey {{ {jua} color: {C.ACCENT}; font-size: 11pt; padding: 3px 2px 0 14px; }}
+    QLabel#AskLabel {{ {jua} color: {C.ACCENT}; font-size: 12pt; }}
+    QLabel#StartHint {{ color: {C.MUTED}; padding: 0 4px; }}
+    {_chunky('QPushButton', C.SURFACE, '#C3DAF0', '#F6FBFF', '#2F5487')}
+    QPushButton#StartChip, QPushButton#TypeChip, QPushButton#SavedDocs, QPushButton#Chip {{ padding-top: 3px; }}
+    QPushButton:disabled {{ background: #F2F8FD; border: none; border-bottom: 3px solid #DCEAF6; color: {C.FAINT}; }}
+    QPushButton#Ghost, QPushButton#More, QPushButton#WinButton {{ background: transparent; border: none; color: white; }}
+    QPushButton#Ghost:hover, QPushButton#More:hover, QPushButton#WinButton:hover {{
+        background: rgba(255,255,255,0.20); border: none; border-radius: 10px; color: white; }}
+    QPushButton#WinButton[close="true"]:hover {{ background: #E5484D; }}
+    {_chunky(chip, C.SURFACE, '#C3DAF0', '#F6FBFF', '#2F5487')}
+    {chip} {{ {jua} font-size: 10.5pt; min-height: 27px; max-height: 27px; }}
+    {_chunky('QPushButton#Chip', C.SURFACE, '#BCD8F2', '#F1F8FF', '#2F5487')}
+    QPushButton#Chip {{ {jua} border-radius: 12px; }}
+    {_chunky('QPushButton#FieldCopy', '#EAF4FF', '#C3DAF0', '#DDEDFD', '#2F5487', 2)}
+    QPushButton#FieldCopy {{ {jua} min-height: 25px; max-height: 25px; border-radius: 10px; }}
+    {_chunky('QPushButton#SavedDocs', C.SAVED_BG, C.SAVED_LINE, C.SAVED_HOVER, C.SAVED_TEXT)}
+    QPushButton#SavedDocs {{ {jua} font-size: 10.5pt; min-height: 27px; max-height: 27px; }}
+    {_chunky(main, C.PRIMARY, '#C04E08', '#F47B2D', 'white', 4)}
+    {main} {{ {jua} font-size: 11pt; }}
+    QPushButton#Primary:disabled, QPushButton#SaveButton:disabled {{
+        background: {C.PRIMARY_OFF}; border: none; border-bottom: 4px solid #E3A079; color: white; }}
+    {_chunky('QPushButton#AIPrimaryButton', '#2BB463', '#1D8C4A', '#37C871', 'white')}
+    QPushButton#AIPrimaryButton:disabled {{ background: #BFD6EA; border: none; border-bottom: 3px solid #A6C2DB; }}
+    QPushButton[copied="true"], QPushButton#FieldCopy[copied="true"], QPushButton#StartChip[copied="true"] {{ background: #DDF8E7; border: none; border-bottom: 3px solid #A5DFBC; color: #11693A; }}
+    QTextEdit#editor, QTextEdit#editor:focus {{ border: none; border-bottom: 3px solid #A9D0EE; }}
+    QFrame#ChatBar {{ border: 2px solid {C.SURFACE}; border-bottom: 3px solid #A9D0EE; border-radius: {C.R_CARD}px; }}
+    QFrame#ChatBar[focused="true"] {{ border: 2px solid #8FC5F5; border-bottom: 3px solid #6CAFEA; }}
+    QLabel#Kbd {{ border: none; border-radius: 5px; padding: 1px 4px; }}
+    QPushButton#Primary QLabel#Kbd, QPushButton#SaveButton QLabel#Kbd {{ background: rgba(120,40,0,0.28); color: white; }}
+    QPushButton#Ghost QLabel#Kbd {{ background: rgba(255,255,255,0.22); color: white; }}
+    QStatusBar {{ background: {C.SURFACE}; border-top: none; min-height: {px(32)}px; }}
+    QLabel#StepCount {{ {jua} color: #2F5487; font-size: 11pt; padding: 0 2px 0 8px; }}
+    QLabel#StepNext {{ color: {C.MUTED}; font-size: 9.5pt; font-weight: 600; }}
+"""
 
 
 def _style_template() -> str:
@@ -188,7 +250,7 @@ def _style_template() -> str:
     QMainWindow, QDialog {{ background-color: {C.BG}; }}
     QWidget {{ font-family: {_FONT}; font-size: 11pt; color: {C.TEXT}; }}
     QLabel {{ background: transparent; color: {C.MUTED}; font-size: 10pt; }}
-    QLabel#WindowTitle {{ color: {C.TEXT}; font-size: 13pt; font-weight: 700; }}
+    QLabel#WindowTitle {{ color: {C.HEADER_TEXT or C.TEXT}; font-size: 13pt; font-weight: 700; }}
     QLabel#FieldLabel {{ color: {C.MUTED}; font-size: 10pt; font-weight: 600; }}
     QLabel#DialogTitle {{ color: {C.TEXT}; font-size: 12pt; font-weight: 700; }}
     QLabel#Hint {{ color: {C.MUTED}; font-size: 9pt; }}
@@ -342,7 +404,7 @@ def _style_template() -> str:
     QLabel#FormKey {{ color: {C.MUTED}; font-size: 10pt; font-weight: 700; padding: 0 2px 0 4px; }}
     {_fields_qss()}
     QToolTip {{ background: {C.TEXT}; color: white; border: none; padding: 4px 8px; }}
-"""
+""" + (_sky_qss() if C.NAME == 'sky' else '')
 
 
 def _style() -> str:
@@ -583,7 +645,7 @@ class _SpaceWidth(QSyntaxHighlighter):
 
 
 class PlainPasteDocEdit(QTextEdit):
-    rule_color = ''          # 줄 공책 선 색 (메모장 디자인). '' = 선 없음
+    rule_color = ''          # 줄 공책 선 색 (포스트잇 디자인). '' = 선 없음
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1299,7 +1361,7 @@ class PastDocumentsDialog(QDialog):
 
 
 def _attach_kbd(btn, key: str):
-    """단추 오른쪽 안에 단축키 글자 상자를 붙인다 (메모장 · 문서 디자인에서만 보임)."""
+    """단추 오른쪽 안에 단축키 글자 상자를 붙인다."""
     lab = QLabel(key, btn)
     lab.setObjectName('Kbd')
     lab.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -1327,7 +1389,9 @@ def _fit_kbd(btn, show=None):
     if show:
         lab.ensurePolished()
         pad = lab.sizeHint().width() + 13
-        btn.setStyleSheet(btn._base_qss + f' QPushButton {{ padding-right: {pad}px; }}')
+        sky = C.NAME == 'sky'                       # 통통한 단추: 아래 두께만큼 글자 · 상자를 맞춤
+        btn.layout().setContentsMargins(0, 0, 7, 3 if sky else 0)
+        btn.setStyleSheet(btn._base_qss + f' QPushButton {{ padding-right: {pad}px;{" padding-top: 3px; padding-bottom: 0;" if sky else ""} }}')
     else:
         btn.setStyleSheet(btn._base_qss)
 
@@ -1336,6 +1400,47 @@ def _fit_kbd(btn, show=None):
 from ui.native_frame import (CAPTION_HIDDEN as _CAPTION_HIDDEN, HT as _HT, HTCAPTION as _HTCAPTION,  # noqa: E402
                              setup_native_frame as _setup_native_frame,
                              caption_native_event as _caption_native_event, hit_test as _hit_test)
+
+
+class _Gauge(QWidget):
+    """둥근 진행 막대 (하늘하늘 디자인의 상태 줄)."""
+
+    def __init__(self):
+        super().__init__()
+        self._part = 0.0
+        self.setFixedSize(px(170), px(14))
+
+    def set_part(self, part):
+        self._part = max(0.0, min(1.0, part))
+        self.update()
+
+    def paintEvent(self, _event):
+        from PyQt5.QtGui import QPainter
+        from PyQt5.QtCore import QRectF
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        w, h = self.width(), self.height()
+        p.setBrush(QColor('#DCEBF8'))
+        p.drawRoundedRect(QRectF(0, 0, w, h), h / 2, h / 2)
+        if self._part > 0:
+            fill = max(h, w * self._part)
+            p.setBrush(QColor('#37C871'))
+            p.drawRoundedRect(QRectF(0, 0, fill, h), h / 2, h / 2)
+            p.setBrush(QColor(255, 255, 255, 80))            # 위쪽 반짝임
+            p.drawRoundedRect(QRectF(h * 0.35, h * 0.18, fill - h * 0.7, h * 0.28), h * 0.14, h * 0.14)
+        p.end()
+
+
+def _doc_steps(title, ref, body, issues, saved):
+    """공문 쓰기 다섯 단계 → (끝낸 수, 다음 할 일 안내). 관련 번호는 선택이라 본문을 쓰기 시작하면 끝낸 것으로 본다."""
+    steps = ((bool(title), '다음은 공문 제목이에요'),
+             (bool(ref or body), '다음은 관련 번호예요 (없으면 넘어가요)'),
+             (bool(body), '다음은 본문이에요'),
+             (bool(body) and not issues, f'다음은 서식 검사예요 — 고칠 곳 {issues}곳' if issues else '다음은 서식 검사예요'),
+             (bool(title and body and saved), '저장하면 끝이에요'))
+    done = sum(ok for ok, _ in steps)
+    return done, next((text for ok, text in steps if not ok), '저장까지 다 했어요!')
 
 
 def _capture_result_hint(got):
@@ -1362,7 +1467,7 @@ class DocumentEditorWindow(QMainWindow):
         self._polish_undo = None       # 마지막 다듬기 적용 (되돌리기용)
         self._capturing = False
         DocumentEditorWindow._instance = self
-        self.design = apply_design(current_design())   # 메모장(기본) · 문서 · 기존 (⋯ → 디자인)
+        self.design = apply_design(current_design())   # 포스트잇(기본) · 하늘하늘 (⋯ → 디자인)
         if _CAPTION_HIDDEN:                             # Windows 제목표시줄 숨기기 (머리줄이 대신함)
             self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint)
         self.init_ui()
@@ -1383,6 +1488,7 @@ class DocumentEditorWindow(QMainWindow):
         _input_h = 36
 
         central = QWidget()
+        central.setObjectName('DocCentral')
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setSpacing(0)
@@ -1506,7 +1612,6 @@ class DocumentEditorWindow(QMainWindow):
 
         self.title_input = QLineEdit()
         self.title_input.setFixedHeight(_input_h)
-        self.title_input.setPlaceholderText("공문 제목  (예: 2026학년도 교무회의 운영 계획)")
         self.title_input.textChanged.connect(self._update_draft_button)
         self.title_input.textChanged.connect(self._on_title_changed)
         self.title_input.returnPressed.connect(self._on_return)
@@ -1515,7 +1620,6 @@ class DocumentEditorWindow(QMainWindow):
 
         self.ref_input = QLineEdit()
         self.ref_input.setFixedHeight(_input_h)
-        self.ref_input.setPlaceholderText("관련 번호 (선택)")
         self.ref_input.textChanged.connect(self._update_draft_button)
         self.ref_input.returnPressed.connect(self._on_return)
         self.btn_move_to_title = QPushButton()
@@ -1613,7 +1717,7 @@ class DocumentEditorWindow(QMainWindow):
         spark = icon_label(qta.icon('fa5s.comment-dots', color=C.FAINT), 16, top=8)
         ai_frame_layout.addWidget(spark, 0, Qt.AlignTop)
         self._spark = spark
-        # 메모장 · 문서: 아이콘 대신 「부탁 Ctrl+L」 / 「고칠 내용 Ctrl+L」 글자
+        # 아이콘 대신 「부탁 Ctrl+L」 글자
         self.lbl_ask = QLabel()
         self.lbl_ask.setObjectName('AskLabel')
         self.lbl_ask.setContentsMargins(0, 7, 0, 0)
@@ -1702,6 +1806,26 @@ class DocumentEditorWindow(QMainWindow):
         self._format_timer.setInterval(400)
         self._format_timer.timeout.connect(self._refresh_format_check)
         self.editor.textChanged.connect(self._schedule_format_check)
+        # 진행 막대 (하늘하늘): 알림이 뜨면 잠깐 자리를 내주고 다시 나온다
+        self.step_box = QWidget()
+        sb = QHBoxLayout(self.step_box)
+        sb.setContentsMargins(0, 0, 0, 0)
+        sb.setSpacing(8)
+        self.lbl_step = QLabel()
+        self.lbl_step.setObjectName('StepCount')
+        self.gauge = _Gauge()
+        self.lbl_next = QLabel()
+        self.lbl_next.setObjectName('StepNext')
+        for x in (self.lbl_step, self.gauge, self.lbl_next):
+            sb.addWidget(x, 0, Qt.AlignVCenter)
+        self.statusBar().addWidget(self.step_box)
+        self.step_box.hide()
+        self._msg_timer = QTimer(self)
+        self._msg_timer.setSingleShot(True)
+        self._msg_timer.timeout.connect(self._message_done)
+        self.statusBar().messageChanged.connect(self._on_message)
+        for field in (self.title_input, self.ref_input):
+            field.textChanged.connect(lambda _t: self._schedule_format_check())
         self.statusBar().showMessage("준비 완료")
         self._apply_ai_mode()
         ai_connect.on_change(self._on_ai_changed)   # 예산 창 등 다른 곳에서 바꿔도 맞춤
@@ -1783,8 +1907,7 @@ class DocumentEditorWindow(QMainWindow):
         self._recall_docs = {}
         v.addWidget(self.lbl_recall)
         # 제목 · 관련 번호 칸은 늘 이 위쪽에 (작성 화면으로 펼쳐도 그대로)
-        # 안내 글은 디자인마다 (_apply_design_widgets): 칸 이름이 보이면 「(선택)」만, 처음(네모 칸)은 칸 이름 대신 안내 글
-        # 한 줄 = [공문 제목/관련 번호] 글자 · 입력 칸 · [복사]. 메모장은 점선 밑줄, 문서는 표, 기존은 네모 칸
+        # 한 줄 = [공문 제목/관련 번호] 글자 · 입력 칸 · [복사]. 포스트잇은 점선 밑줄, 하늘하늘은 흰 카드
         self._form_rows, self._form_keys = [], []
         for i, (key, field, copy) in enumerate((('공문 제목', self.title_input, self.btn_copy_title),
                                                 ('관련 번호', self.ref_input, self.btn_copy_ref))):
@@ -1802,7 +1925,6 @@ class DocumentEditorWindow(QMainWindow):
             copy.setParent(None)
             h.addWidget(copy)
             field.setFixedHeight(36)                     # 제목 · 관련 번호 칸 높이를 똑같이
-            field.installEventFilter(self)               # 누르면 줄 바탕 강조 (eventFilter)
             field.textChanged.connect(lambda _t: self._update_field_copy())
             copy.hide()                                  # 칸이 비면 복사 단추도 숨김
             self._start_fields.addWidget(row)
@@ -1860,13 +1982,13 @@ class DocumentEditorWindow(QMainWindow):
 
     # ── 디자인 (⋯ → 디자인) ──
     def _show_more_menu(self):
-        """⋯ 메뉴: 디자인(메모장 · 문서 · 기존) · 사용 방법."""
+        """⋯ 메뉴: 디자인(포스트잇 · 하늘하늘) · 사용 방법."""
         from PyQt5.QtWidgets import QMenu
         menu = QMenu(self)
         menu.setStyleSheet(_style())
         dm = menu.addMenu('디자인')
         self._design_actions = {}
-        for key in ('note', 'paper', 'base'):
+        for key in DESIGN_LABELS:
             label = DESIGN_LABELS[key] + ('  (기본)' if key == DEFAULT_DESIGN else '')
             act = dm.addAction(('✓  ' if key == self.design else '     ') + label)
             act.triggered.connect(lambda _=False, k=key: self.set_design(k))
@@ -1891,36 +2013,33 @@ class DocumentEditorWindow(QMainWindow):
         """QSS 밖에서 색 · 글꼴 · 보이기를 정하는 것들을 지금 디자인에 맞춘다."""
         self._app_icon.setIcon(qta.icon('fa5s.file-signature', color=C.ACCENT))
         self._app_icon.setVisible(C.APP_ICON)
-        self.btn_more.setIcon(qta.icon('fa5s.ellipsis-h', color=C.TEXT))
-        self.btn_win_min.setIcon(qta.icon('ph.minus', color=C.MUTED))
-        self.btn_win_close.setIcon(qta.icon('ph.x', color=C.MUTED))
-        self.btn_new.setIcon(qta.icon('fa5s.plus', color=C.MUTED))
+        sub = C.HEADER_SUB or C.MUTED
+        self.btn_more.setIcon(qta.icon('fa5s.ellipsis-h', color=C.HEADER_SUB or C.TEXT))
+        self.btn_win_min.setIcon(qta.icon('ph.minus', color=sub))
+        self.btn_win_close.setIcon(qta.icon('ph.x', color=sub))
+        self.btn_new.setIcon(qta.icon('fa5s.plus', color=sub))
         self._update_attach_button()
         self._update_doc_type_chip()
-        # 제목 · 관련 번호 줄: 표는 줄끼리 붙이고, 처음(네모 칸)은 「공문 제목/관련 번호」 글자 없이 안내 글로
-        table = C.FIELDS == 'table'
-        boxed = C.FIELDS == 'box'
-        self._start_fields.setSpacing(0 if table else 7)
+        # 제목 · 관련 번호 줄: 하늘하늘은 두 줄을 붙여 흰 카드 한 장으로
+        card = C.FIELDS == 'card'
+        self._start_fields.setSpacing(0 if card else 7)
         for k in self._form_keys:
-            k.setVisible(not boxed)
             k.ensurePolished()
-            k.setFixedWidth(k.fontMetrics().horizontalAdvance('관련 번호') + (34 if table else 12))
-        self.title_input.setPlaceholderText('공문 제목' if boxed else '')
-        self.ref_input.setPlaceholderText('관련 번호 (선택)' if boxed else '')
+            k.setFixedWidth(k.fontMetrics().horizontalAdvance('관련 번호') + (24 if card else 12))
         for r in self._form_rows:
-            r.layout().setContentsMargins(0, 0, 6 if table else 0, 0)
-            r.layout().setSpacing(0 if table else 6)      # 표: 칸 이름 칸과 입력 칸 사이 틈 없이
-        # 요청 칸 앞: 말풍선 아이콘(기존) ↔ 「부탁」 · 「고칠 내용」 + Ctrl+L
-        self._spark.setIcon(qta.icon('fa5s.comment-dots', color=C.FAINT))
+            r.layout().setContentsMargins(0, 2 if card else 0, 12 if card else 0, 2 if card else 0)
+        # 요청 칸 앞: 「부탁」 + Ctrl+L
         self._spark.setVisible(not C.ASK_LABEL)
         self.lbl_ask.setText(C.ASK_LABEL)
         self.lbl_ask.setVisible(bool(C.ASK_LABEL))
         self.lbl_ask_key.setVisible(bool(C.ASK_LABEL) and C.SHOW_KEYS)
         self._lbl_esc.setVisible(C.SHOW_KEYS)
+        self._update_progress()
+        self._on_message(self.statusBar().currentMessage())
         for b in (self.btn_past, self.btn_start_go, self.btn_copy, self.btn_new, self.btn_save_exit,
                   self.btn_copy_title, self.btn_copy_ref):
             _fit_kbd(b)
-        # 본문: 글꼴(메모장 · 기존 Pretendard, 문서 바탕체 — QSS가 정함) · 줄 공책 선.
+        # 본문: 글꼴(Pretendard — QSS가 정함) · 줄 공책 선.
         # 붙여 넣은 글은 글꼴이 글자마다 박혀 있으므로 지금 디자인 글꼴로 맞춘다
         self.editor.ensurePolished()
         if self.editor.toPlainText():
@@ -2070,6 +2189,7 @@ class DocumentEditorWindow(QMainWindow):
         if self.check_panel.isVisible():
             self.check_panel.set_issues(self._format_issues)
         self._paint_format_issues()
+        self._update_progress()
 
     def _paint_format_issues(self, current=None):
         """검사 칸이 열려 있을 때만 본문의 고칠 곳을 주황으로 칠한다 (고르면 더 진하게)."""
@@ -2160,6 +2280,37 @@ class DocumentEditorWindow(QMainWindow):
         n = len(self._format_issues)
         done = '고쳤어요' + (f' — 남은 곳 {n}곳' if n else ' — ✓ 서식에 맞아요')
         self.statusBar().showMessage(done + ' (Ctrl+Z: 되돌리기)')
+
+    # ── 진행 막대 (하늘하늘 디자인) ──
+    def _ai_busy(self):
+        return bool(self._polish is not None or (self.ai_thread and self.ai_thread.isRunning()))
+
+    def _on_message(self, text):
+        self.step_box.setVisible(C.PROGRESS and not text)
+        if C.PROGRESS and text:
+            self._msg_timer.start(5000)
+        else:
+            self._msg_timer.stop()
+
+    def _message_done(self):
+        """알림을 지우고 진행 막대를 다시 보인다. AI가 쓰는 중이거나 잘 안 됐다는 알림이면 그대로 둔다."""
+        text = self.statusBar().currentMessage()
+        if self._ai_busy():
+            self._msg_timer.start(2000)
+        elif C.PROGRESS and not re.search('오류|빈 답|못했|없|않았', text):
+            self.statusBar().clearMessage()
+
+    def _update_progress(self):
+        if not C.PROGRESS:
+            return
+        if self.statusBar().currentMessage() and not self._msg_timer.isActive() and not self._ai_busy():
+            self.statusBar().clearMessage()           # 남아 있던 알림은 글을 고치면 지움
+        body = self.editor.toPlainText().strip()
+        done, text = _doc_steps(self.title_input.text().strip(), self.ref_input.text().strip(), body,
+                                len(self._format_issues), bool(body) and self._saved_now())
+        self.lbl_step.setText(f'{done} / 5')
+        self.gauge.set_part(done / 5)
+        self.lbl_next.setText(text)
 
     def _update_count(self):
         text = self.editor.toPlainText()
@@ -2721,11 +2872,6 @@ class DocumentEditorWindow(QMainWindow):
 
     # ── AI 입력창 Enter 키 → 전송 ──
     def eventFilter(self, obj, event):
-        if event.type() in (QEvent.FocusIn, QEvent.FocusOut) and obj in (self.title_input, self.ref_input):
-            row = obj.parentWidget()                   # 결재판: 칸을 누르면 그 줄(칸 이름 오른쪽 전체)을 옅게 칠함
-            row.setProperty('focused', event.type() == QEvent.FocusIn)
-            row.style().unpolish(row)
-            row.style().polish(row)
         if obj is self.ai_input and event.type() in (QEvent.FocusIn, QEvent.FocusOut):
             self.ai_frame.setProperty('focused', event.type() == QEvent.FocusIn)   # 요청 칸 테두리 강조
             self.ai_frame.style().unpolish(self.ai_frame)
@@ -3152,7 +3298,7 @@ class DocumentEditorWindow(QMainWindow):
             ('fa5s.keyboard', '단축키 · 디자인',
              'Ctrl+1 제목 복사 · Ctrl+2 관련 번호 복사 · Ctrl+3 본문 복사 · Ctrl+N 새 공문 · Ctrl+O 저장한 공문 · '
              'Ctrl+R 다시 초안 · Ctrl+E 서식 검사 · Ctrl+L 요청 칸으로 · Ctrl+S 저장 후 나가기. 번호 줄에서 Enter는 다음 번호, Tab · Shift+Tab은 단계 아래 · 위. '
-             '오른쪽 위 ⋯ → 디자인에서 메모장 · 문서 · 기존 중에 고를 수 있어요 (고른 것은 기억).'),
+             '오른쪽 위 ⋯ → 디자인에서 포스트잇 · 하늘하늘 중에 고를 수 있어요 (고른 것은 기억).'),
             ('fa5s.stop-circle', '취소·닫기', 'AI가 쓰는 중에 Esc를 누르면 멈추고 원래 내용으로 되돌립니다. '
              '그 밖에는 Esc로 창을 닫습니다.'),
             ('fa5s.shield-alt', '개인정보 보호',
@@ -3237,7 +3383,7 @@ class DocumentEditorWindow(QMainWindow):
             self.ai_input.setPlaceholderText('AI 다시 연결 필요')   # 자세한 안내는 단추 툴팁 · 연결 창에서
         else:
             self.btn_apikey.setText('AI 꺼짐 · 연결하기')
-            self.ai_input.setPlaceholderText('AI 꺼짐')   # 짧게: 「부탁」 · 「고칠 내용」 글자가 있어도 잘리지 않게
+            self.ai_input.setPlaceholderText('AI 꺼짐')   # 짧게: 「부탁」 글자가 있어도 잘리지 않게
         self.btn_apikey.setIconSize(scaled_size(9) if not legacy else scaled_size(12))
 
     # ── AI 설정 메뉴 ──
@@ -3353,6 +3499,7 @@ class DocumentEditorWindow(QMainWindow):
 
         # 저장한 공문은 다음 자동 초안 때 '내 공문' 예시로 쓰인다 (doc_style)
         save_official_document(title, doc_number, content, self._current_doc_type())
+        self._update_progress()
         self.statusBar().showMessage('저장되었습니다.')
         self._later(1000, lambda: self.statusBar().showMessage(''))
 

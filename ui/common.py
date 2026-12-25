@@ -77,6 +77,15 @@ def _load_pretendard():
                 if fid != -1 and low == 'pretendard-regular.ttf':
                     _PR_FONT_ID = fid
 
+_JUA_LOADED = False
+
+def load_jua():
+    """「하늘하늘」 디자인의 둥근 글꼴(주아, OFL)을 등록한다. 1회만. QSS에서는 font-family: 'Jua'."""
+    global _JUA_LOADED
+    if not _JUA_LOADED:
+        _JUA_LOADED = True
+        QFontDatabase.addApplicationFont(os.path.join(_base_path(), 'assets', 'font', 'Jua-Regular.ttf'))
+
 def pr_font(size=11):
     """Pretendard Regular QFont 반환."""
     _load_pretendard()

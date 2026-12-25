@@ -1,4 +1,4 @@
-"""공문 작성 창 디자인 고르기 (⋯ → 디자인): 메모장(기본) · 문서 · 기존 + 단축키 · 상태 줄."""
+"""공문 작성 창 디자인 고르기 (⋯ → 디자인): 포스트잇(기본) · 하늘하늘 + 단축키 · 상태 줄."""
 import sys
 
 import pytest
@@ -39,7 +39,7 @@ def _menu_texts(w, monkeypatch):
     return top, {k: a.text() for k, a in w._design_actions.items()}
 
 
-def test_default_is_note_and_menu_has_three_designs(ed, monkeypatch):
+def test_default_is_note_and_menu_has_two_designs(ed, monkeypatch):
     w, de, db, app = ed
     assert w.design == 'note' and de.C.NAME == 'note' and de.C.SHOW_KEYS
     assert not hasattr(w, 'btn_help') and w.btn_more.isVisible()          # ? 단추 대신 ⋯ 메뉴
@@ -47,8 +47,14 @@ def test_default_is_note_and_menu_has_three_designs(ed, monkeypatch):
     assert top == ['디자인', '사용 방법']
     assert designs['note'].startswith('✓') and '(기본)' in designs['note']
     assert '포스트잇' in designs['note']
-    assert '결재판' in designs['paper'] and '처음' in designs['base']
-    assert not designs['paper'].startswith('✓')
+    assert list(designs) == ['note', 'sky'] and designs['sky'].strip() == '하늘하늘'
+
+
+def test_removed_designs_fall_back_to_note(ed):
+    w, de, db, app = ed
+    for old in ('paper', 'base'):                                         # 없어진 결재판 · 처음을 고른 PC
+        db.set_setting(de.DESIGN_KEY, old)
+        assert de.current_design() == 'note' and de.apply_design(old) == 'note'
 
 
 def test_texts_changed(ed):
@@ -63,22 +69,61 @@ def test_switch_keeps_text_and_is_remembered(ed):
     w.title_input.setText('2026학년도 진로 특강 운영 계획')
     w._start_go()
     w.editor.setPlainText('1. 본문입니다.')
-    w.set_design('paper')
-    assert de.C.NAME == 'paper' and db.get_setting(de.DESIGN_KEY) == 'paper' and de.current_design() == 'paper'
+    w.set_design('sky')
+    assert de.C.NAME == 'sky' and db.get_setting(de.DESIGN_KEY) == 'sky' and de.current_design() == 'sky'
     assert w.title_input.text() == '2026학년도 진로 특강 운영 계획' and w.editor.toPlainText() == '1. 본문입니다.'
-    assert w._mode == 'edit' and w.editor.font().family() == '바탕체' and not w.editor.rule_color
-    assert w.lbl_ask.text() == '고칠 내용' and not w.lbl_ask.isHidden()
-    w.set_design('base')
-    assert de.C.PRIMARY == '#4F46E5' and not de.C.SHOW_KEYS and w.btn_save_exit._kbd.isHidden()
-    assert w.lbl_ask.isHidden() and not w._spark.isHidden()            # 기존: 말풍선 아이콘
+    assert w._mode == 'edit' and not w.editor.rule_color and w.lbl_ask.text() == '부탁'
+    from PyQt5.QtGui import QFontInfo
+    assert QFontInfo(w.btn_copy.font()).family() == 'Jua'                  # 앱에 넣은 글꼴로 실제로 그려짐
+    assert QFontInfo(w.editor.font()).family() != 'Jua'                    # 본문은 읽기 편한 글꼴 그대로
     w.set_design('note')
-    assert w.editor.rule_color and w.editor.font().family() != '바탕체' and not w.btn_save_exit._kbd.isHidden()
+    assert w.editor.rule_color and not w.btn_save_exit._kbd.isHidden() and w.step_box.isHidden()
+
+
+def test_doc_steps():
+    import document_editor as de
+    f = de._doc_steps
+    assert f('', '', '', 0, False) == (0, '다음은 공문 제목이에요')
+    assert f('제목', '', '', 0, False)[0] == 1 and '관련 번호' in f('제목', '', '', 0, False)[1]
+    assert f('제목', '', '본문', 0, False) == (4, '저장하면 끝이에요')        # 관련 번호는 없어도 됨
+    assert f('제목', '번호', '본문', 2, False) == (3, '다음은 서식 검사예요 — 고칠 곳 2곳')
+    assert f('제목', '번호', '본문', 0, True) == (5, '저장까지 다 했어요!')
+
+
+def test_progress_bar_and_messages(ed):
+    w, de, db, app = ed
+    w.set_design('sky')
+    w.title_input.setText('제목')
+    w._enter_edit(generate=False)
+    w.editor.setPlainText('1. 본문입니다.  끝.')
+    w._refresh_format_check()
+    assert w.lbl_step.text() == '4 / 5'
+    w.statusBar().showMessage('저장되었습니다.')
+    assert w.step_box.isHidden() and w._msg_timer.isActive()               # 알림이 먼저, 잠시 뒤 막대
+    w._message_done()
+    assert not w.statusBar().currentMessage() and not w.step_box.isHidden()
+    w.statusBar().showMessage('오류: 연결 실패')
+    w._msg_timer.stop()
+    w._message_done()
+    assert w.statusBar().currentMessage()                                  # 잘 안 됐다는 알림은 남아 있음
+    w._refresh_format_check()
+    assert not w.statusBar().currentMessage()                              # 글을 고치면 지움
+    w.save_document()
+    assert w.lbl_step.text() == '5 / 5'
+
+
+def test_jua_is_packed():
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = open(os.path.join(root, 'SSNnote.spec'), encoding='utf-8').read()
+    for name in ('Jua-Regular.ttf', 'Jua-OFL.txt'):
+        assert name in spec and os.path.exists(os.path.join(root, 'assets', 'font', name))
 
 
 def test_window_width_stays_when_expanding(ed):
     w, de, db, app = ed
     from PyQt5.QtTest import QTest
-    for name in ('note', 'paper', 'base'):
+    for name in ('note', 'sky'):
         w.set_design(name)
         w.title_input.setText('2026학년도 진로 특강 운영 계획')
         width0 = w.width()
@@ -131,29 +176,21 @@ def _ratio(a, b):
     return (la + 0.05) / (lb + 0.05)
 
 
-@pytest.mark.parametrize('name', ['note', 'paper'])
+@pytest.mark.parametrize('name', ['note', 'sky'])
 def test_text_contrast(name):
     import document_editor as de
     de.apply_design(name)
     C = de.C
     try:
-        for fg, bg in ((C.TEXT, C.BG), (C.MUTED, C.BG), (C.MUTED, C.HEADER), (C.TEXT, C.HEADER),
-                       (C.BODY, C.SURFACE), ('#FFFFFF', C.PRIMARY), (C.SAVED_TEXT, C.SAVED_BG),
+        for fg, bg in ((C.TEXT, C.BG), (C.MUTED, C.BG), (C.BODY, C.SURFACE), (C.SAVED_TEXT, C.SAVED_BG),
                        (C.KBD_TEXT, C.KBD_BG), (C.ACCENT, C.SURFACE)):
             assert _ratio(fg, bg) >= 4.5, (name, fg, bg)
+        # 단추 · 머리줄의 굵고 큰 글자: 하늘하늘은 밝은 색 바탕이라 3배 이상이면 됨
+        need = 3 if name == 'sky' else 4.5
+        for fg, bg in ((C.HEADER_TEXT or C.TEXT, C.HEADER), (C.HEADER_SUB or C.MUTED, C.HEADER), ('#FFFFFF', C.PRIMARY)):
+            assert _ratio(fg, bg) >= need, (name, fg, bg)
     finally:
         de.apply_design(de.DEFAULT_DESIGN)
-
-
-def test_base_design_keeps_hints_without_labels(ed):
-    w, de, db, app = ed
-    w.set_design('base')
-    app.processEvents()
-    assert w.title_input.placeholderText() == '공문 제목' and w.ref_input.placeholderText() == '관련 번호 (선택)'
-    assert all(k.isHidden() for k in w._form_keys)
-    w.set_design('paper')
-    app.processEvents()
-    assert w.ref_input.placeholderText() == '' and not w._form_keys[0].isHidden()
 
 
 def test_editor_hint_while_ai_writes(ed, monkeypatch):
