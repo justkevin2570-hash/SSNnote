@@ -209,3 +209,26 @@ def test_cream_game_design(win):
     assert bar.color == budget.C.OK_BAR
     assert "'Jua'" in budget.STYLE and 'QComboBox::down-arrow' in budget.STYLE
     assert w._header.width() == w.centralWidget().width()
+
+
+@pytest.mark.parametrize('size', ['base', 'large', 'huge'])
+def test_expense_date_not_clipped(win, size):
+    """사용 내역 날짜의 끝 숫자가 잘리지 않는다 (글자 크기 · Windows 배율이 달라도 실제 글자 폭으로)."""
+    from PyQt5.QtWidgets import QLabel
+    w, db, budget, app = win
+    cid = db.add_budget_category('방과후')
+    db.add_budget_item(cid, '운영수당', '강사 수당', 100000, 0)
+    w.refresh()
+    iid = w.items[0]['id']
+    for day in ('2026-12-26', '2026-08-08', '2044-04-04'):
+        db.add_budget_expense(iid, 1000, '강사비', day)
+    w.set_text_size(size)
+    w._expense_ui[iid] = {'open': True}
+    w._set_tab(cid)
+    w.refresh()
+    w.show()
+    app.processEvents()
+    dates = [lb for lb in w.findChildren(QLabel) if lb.text().startswith('20') and lb.text().count('-') == 2]
+    assert len(dates) == 3
+    for lb in dates:
+        assert lb.contentsRect().width() >= lb.fontMetrics().horizontalAdvance(lb.text()) + 1

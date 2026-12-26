@@ -866,10 +866,12 @@ def _sizes():
         pct_gap = px(10) + pct_lbl + pad
         num_w = money.horizontalAdvance('-999,999,999') + pad + px(4)
         num_min = money.horizontalAdvance('-9,999,999') + pad
+        date_w = 8 * max(small.horizontalAdvance(c * 10) for c in '0123456789') // 10 + small.horizontalAdvance('--') + px(4)
         nav = metrics(10.5, 600).horizontalAdvance('가' * 12) + px(60)   # 열두 글자까지 한 줄에 (더 길면 줄을 바꿈)
         _SIZES = {'w': (px(_NAME_W), px(_BAR_W) + pct_gap, num_w),
                   'min': (px(_NAME_MIN), px(_BAR_MIN) + pct_gap, num_min),
-                  'pct_lbl': pct_lbl, 'row_h': name.height() + small.height() + px(20), 'nav_w': max(px(210), nav)}
+                  'pct_lbl': pct_lbl, 'row_h': name.height() + small.height() + px(20), 'nav_w': max(px(210), nav),
+                  'date_w': date_w}      # 사용 내역 날짜 (가장 넓은 숫자로만 이뤄져도 안 잘리게)
     return _SIZES
 
 
@@ -4100,7 +4102,7 @@ class _DescCell(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
         d = QLabel(date)
-        d.setFixedWidth(_sz(88))
+        d.setFixedWidth(max(px(_sz(88)), _sizes()['date_w']))
         d.setStyleSheet(f'color: {C.MUTED}; font-size: {_pt(10)}pt; background: transparent;')
         p = QLabel(purpose or ('(내역 미입력)' if eid is not None else purpose))
         p.setStyleSheet(f'color: {C.TEXT if purpose or eid is None else C.FAINT}; font-size: {_pt(10)}pt; background: transparent;')
@@ -4294,7 +4296,7 @@ class _SpendDialog(QDialog):
             for ex in recent:
                 row = QHBoxLayout()
                 d = QLabel(ex.get('spent_on') or '-')
-                d.setFixedWidth(px(_sz(88)))
+                d.setFixedWidth(max(px(_sz(88)), _sizes()['date_w']))
                 d.setStyleSheet(f'color: {C.FAINT}; font-size: {_pt(10)}pt;')
                 pu = QLabel(ex.get('purpose') or '(내역 미입력)')
                 pu.setStyleSheet(f'color: {C.BODY}; font-size: {_pt(10)}pt;')
