@@ -4,6 +4,7 @@ from PyQt5.QtWidgets import (
     QPushButton, QLabel, QDialog, QComboBox
 )
 from PyQt5.QtCore import Qt
+from .common import px
 from .theme import tc, tct
 
 class CustomRecurrenceDialog(QDialog):
@@ -12,7 +13,7 @@ class CustomRecurrenceDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle('사용자 설정 반복')
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
-        self.setMinimumWidth(300)
+        self.setMinimumWidth(px(300))
         self.setStyleSheet(f"font-family: 'Malgun Gothic'; font-size: 10pt; background-color: {tc('#ffffff')}; color: {tct('#111111')};")
         
         layout = QVBoxLayout(self)

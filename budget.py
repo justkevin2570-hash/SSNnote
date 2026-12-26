@@ -12,6 +12,7 @@
 import os
 import sys
 import json
+import re
 
 import qtawesome as qta
 from PyQt5.QtWidgets import (
@@ -175,14 +176,41 @@ def _pt(n):
     return round(n * _TEXT_SCALE * 2) / 2
 
 
-def _isz(n):
-    """단추 아이콘 크기(px): Windows 배율과 글자 크기를 함께 따라간다."""
-    return px(n * _TEXT_SCALE)
+def _tx(n):
+    """QSS 문자열 안에서만: 글자 크기 배율만 곱한 px (화면 배율은 _scale_qss가 곱한다)."""
+    return int(round(n * _TEXT_SCALE))
 
 
 def _sz(n):
-    """글자를 따라 커져야 하는 고정 크기(px)."""
-    return int(round(n * _TEXT_SCALE))
+    """글자를 따라 커져야 하는 크기(px): 화면 배율 × 글자 크기. 위젯 크기 · 아이콘에 쓴다."""
+    return px(n * _TEXT_SCALE)
+
+
+_isz = _sz
+
+
+def _scale_qss(css):
+    """QSS의 모든 px를 화면 배율만큼 늘린다 (여백 · 모서리 · 두께가 글자와 같은 비율로).
+    1px 선은 가늘게 두고, 그림 주소 url(...) 안의 글자는 건드리지 않는다."""
+    from ui.common import ui_scale
+    k = ui_scale()
+
+    def grow(m):
+        if m.group(1) is None:
+            return m.group(0)
+        n = float(m.group(1))
+        return f'{int(n * k) if n <= 1 else int(round(n * k))}px'
+    return re.sub(r'url\([^)]*\)|(?<![\w#.])(\d+(?:\.\d+)?)px', grow, css)
+
+
+def _set_min(w, width, height=0):
+    """창의 최소 크기: 화면 배율만큼 늘리되, 작은 화면에서는 화면의 90%를 넘지 않게."""
+    screen = QApplication.primaryScreen()
+    ag = screen.availableGeometry() if screen else None
+    width, height = px(width), px(height)
+    if ag is not None:
+        width, height = min(width, int(ag.width() * 0.9)), min(height, int(ag.height() * 0.9))
+    w.setMinimumSize(width, height)
 
 
 def apply_design(name):
@@ -206,7 +234,7 @@ def _big_r():
 
 # ── 전체 QSS ─────────────────────────────────────────────────────
 def _build_style():
-    return _BASE_QSS() + (_OFFICE_QSS() if C.OFFICE else _GAME_QSS())
+    return _scale_qss(_BASE_QSS() + (_OFFICE_QSS() if C.OFFICE else _GAME_QSS()))
 
 
 def _BASE_QSS():
@@ -232,7 +260,7 @@ def _BASE_QSS():
     QPushButton#Round, QPushButton#Toggle {{ background: {C.SOFT}; color: {C.SOFT_TEXT}; border: none;
                           border-radius: {C.R_BTN}px; padding: 4px 14px; font-weight: 600; }}
     QPushButton#Round:hover, QPushButton#Toggle:hover {{ background: {C.SOFT_HI}; }}
-    QPushButton#ChipOver, QPushButton#ChipWarn {{ border: 1px solid transparent; border-radius: {px(_sz(14))}px;
+    QPushButton#ChipOver, QPushButton#ChipWarn {{ border: 1px solid transparent; border-radius: {_tx(14)}px;
                           padding: 4px 14px; font-weight: 700; }}
     QPushButton#ChipOver {{ background: {C.OVER_SOFT}; color: {C.OVER_TEXT}; }}
     QPushButton#ChipWarn {{ background: {C.WARN_SOFT}; color: {C.WARN_TEXT}; }}
@@ -249,7 +277,7 @@ def _BASE_QSS():
     QLabel#Meta {{ color: {C.MUTED}; font-size: {_pt(10)}pt; }}
     QLabel#StatLabel {{ color: {C.MUTED}; font-size: {_pt(10)}pt; font-weight: 600; }}
     QLabel#StatValue {{ font-size: {_pt(15)}pt; font-weight: 700; }}
-    QPushButton#Chip {{ border-radius: {_sz(13)}px; padding: 3px 11px; font-weight: 600; color: {C.BODY}; }}
+    QPushButton#Chip {{ border-radius: {_tx(13)}px; padding: 3px 11px; font-weight: 600; color: {C.BODY}; }}
     QPushButton#SpendBtn {{ background: {C.SPEND_BG}; color: {C.ACCENT_HI}; border: 1px solid {C.SPEND_LINE};
                             border-radius: {C.R_ROW}px; padding: 0 10px; font-weight: 700; }}
     QPushButton#SpendBtn:hover {{ background: #FFE6B3; border-color: {C.BORDER_HI}; }}
@@ -366,9 +394,9 @@ def _GAME_QSS():
     combo = ''
     if QApplication.instance():                           # 고르는 칸 화살표 (그림은 앱이 켜진 뒤에만 만들 수 있다)
         from ui.common import icon_png
-        combo = (f'QComboBox::drop-down {{ border: none; width: {px(24)}px; }}'
+        combo = (f'QComboBox::drop-down {{ border: none; width: 24px; }}'
                  f'QComboBox::down-arrow {{ image: url({icon_png("ph.caret-down-bold", C.MUTED, 24)});'
-                 f' width: {px(12)}px; height: {px(12)}px; }}')
+                 f' width: 12px; height: 12px; }}')
     return f"""
     QWidget#Header {{ background: #FFF0D6; border-bottom: 4px solid #F0DDB8; }}
     QLabel#Title {{ {jua} font-size: {_pt(18)}pt; padding-top: 3px; }}
@@ -1048,17 +1076,17 @@ def _cost_pixmap(cost, size):
 
 def _cost_icon(cost, size=None):
     """자주 쓰는 비목의 글자 아이콘 (아니면 빈 아이콘)."""
-    pm = _cost_pixmap(cost, size or px(_sz(COST_CHIP_PX)))
+    pm = _cost_pixmap(cost, size or _sz(COST_CHIP_PX))
     return QIcon(pm) if pm is not None else QIcon()
 
 
 def _cost_icon_size(size=None):
-    h = size or px(_sz(COST_CHIP_PX))
+    h = size or _sz(COST_CHIP_PX)
     return QSize(_cost_badge_w(h), h)
 
 
 def _cost_icon_html(cost, size=None):
-    size = size or px(_sz(COST_CHIP_PX))
+    size = size or _sz(COST_CHIP_PX)
     pm = _cost_pixmap(cost, size)
     if pm is None:
         return ''
@@ -1084,9 +1112,10 @@ def _cost_chip_qss(budget, spent, selector='QPushButton'):
     """비목 칩: 흰 바탕 · 옅은 테두리, 집행률 글자만 상태 색 (초과는 빨강)."""
     pct = _pct(spent, budget)
     color = C.BODY if _level(pct) == 'ok' else _text_color(pct)
-    return (f'{selector} {{ background: {C.SURFACE}; color: {color};'
+    return _scale_qss(
+            f'{selector} {{ background: {C.SURFACE}; color: {color};'
             f' border: 1px solid {C.BORDER}; border-radius: {C.R_PILL}px; padding: 3px 10px;'
-            f' min-height: {px(_sz(COST_CHIP_PX))}px;'
+            f' min-height: {_tx(COST_CHIP_PX)}px;'
             f' font-family: {_UI_FONT_QSS}; font-weight: 600; font-size: {_pt(10)}pt; }}'
             f'{selector}:hover {{ border-color: {C.BORDER_HI}; }}'
             f'{selector}:checked {{ background: {C.OK_SOFT}; border: 1px solid {C.OK_BAR}; color: {C.OK_TEXT}; }}')
@@ -1101,7 +1130,7 @@ class _SpendButton(QPushButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
         self.setToolTip('쓴 금액을 집행액에 더하고 사용 내역에 남겨요')
-        self.setFixedHeight(max(px(_sz(26)), self.fontMetrics().height() + px(8)))
+        self.setFixedHeight(max(_sz(26), self.fontMetrics().height() + px(8)))
 
 
 class _BudgetTable(QTableWidget):
@@ -1202,7 +1231,7 @@ class _BudgetTable(QTableWidget):
             p.setBrush(QColor(C.HOVER))
             r = self._hover_row                                  # 항목 줄 + 펼친 사용 내역 줄을 한 덩어리로
             h = sum(self.rowHeight(x) for x in (r, r + 1) if x < self.rowCount() and not self.isRowHidden(x))
-            p.drawRoundedRect(QRect(0, self.rowViewportPosition(r), self.viewport().width(), h), C.R_CARD, C.R_CARD)
+            p.drawRoundedRect(QRect(0, self.rowViewportPosition(r), self.viewport().width(), h), px(C.R_CARD), px(C.R_CARD))
             p.end()
         super().paintEvent(event)
 
@@ -1301,9 +1330,9 @@ class _NavItem(QFrame):
             self.btn_fold.setObjectName('NavFold')
             self.btn_fold.setIcon(qta.icon('ph.caret-right-bold' if collapsed else 'ph.caret-down-bold',
                                            color=C.NAV_TEXT if C.OFFICE else C.BODY))
-            ip = px(_sz(13))
+            ip = _sz(13)
             self.btn_fold.setIconSize(QSize(ip, ip))
-            self.btn_fold.setFixedSize(px(_sz(18)), px(_sz(18)))
+            self.btn_fold.setFixedSize(_sz(18), _sz(18))
             self.btn_fold.setCursor(Qt.PointingHandCursor)
             self.btn_fold.setToolTip('펼치기' if collapsed else '접기')
             self.btn_fold.clicked.connect(self.foldClicked.emit)
@@ -1355,7 +1384,7 @@ class _Ring(QWidget):
 
     def __init__(self, size, thick, pt):
         super().__init__()
-        self._size, self._thick, self._pt_size = px(_sz(size)), px(_sz(thick)), pt
+        self._size, self._thick, self._pt_size = _sz(size), _sz(thick), pt
         self.setFixedSize(self._size, self._size)
         self._ratio, self._color, self.text = 0.0, C.OK_BAR, '0%'
 
@@ -1489,7 +1518,7 @@ class _CardGrid(QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         gap = self._grid.spacing()
-        self._place(max(1, min(self.MAX, (self.width() + gap) // (px(_sz(self.CARD_MIN)) + gap))))
+        self._place(max(1, min(self.MAX, (self.width() + gap) // (_sz(self.CARD_MIN) + gap))))
 
 
 class _Head(QWidget):
@@ -1680,7 +1709,7 @@ class BudgetWindow(QMainWindow):
     # ── UI 구성 ────────────────────────────────────────────────────
     def _init_ui(self):
         self.setWindowTitle('예산 관리')
-        self.setMinimumSize(px(1000), px(600))
+        _set_min(self, 1000 * _TEXT_SCALE, 600)              # 글자를 키우면 창 최소 너비도 같은 비율로
         self.setStyleSheet(STYLE)
         self.setAcceptDrops(True)
 
@@ -1694,10 +1723,10 @@ class BudgetWindow(QMainWindow):
         self._header = QWidget()
         self._header.setObjectName('Header')
         header = QHBoxLayout(self._header)
-        header.setContentsMargins(22, 9, 14 if self._caption_hidden else 22, 9)     # 머리줄 바탕은 창 끝까지
-        header.setSpacing(8)
+        header.setContentsMargins(px(22), px(9), px(14) if self._caption_hidden else px(22), px(9))     # 머리줄 바탕은 창 끝까지
+        header.setSpacing(px(8))
         tb = QHBoxLayout()
-        tb.setSpacing(10)
+        tb.setSpacing(px(10))
         title = QLabel('예산 관리')
         title.setObjectName('Title')
         self.lbl_meta = _ElideLabel()
@@ -1741,7 +1770,7 @@ class BudgetWindow(QMainWindow):
         header.addWidget(self.btn_more)
         self.win_btns = []
         if self._caption_hidden:                     # ─ ✕ (Windows 제목표시줄을 숨겼을 때만)
-            header.addSpacing(6)
+            header.addSpacing(px(6))
             for icon, tip, slot, name in (('ph.minus', '최소화', self.showMinimized, 'WinBtn'),
                                           ('ph.x', '닫기', self.close, 'WinClose')):
                 b = QPushButton()
@@ -1758,8 +1787,8 @@ class BudgetWindow(QMainWindow):
                 self.win_btns.append(b)
         root.addWidget(self._header)
         inner = QVBoxLayout()                        # 머리줄 아래는 양옆에 여백
-        inner.setContentsMargins(22, 8, 22, 14)
-        inner.setSpacing(12)
+        inner.setContentsMargins(px(22), px(8), px(22), px(14))
+        inner.setSpacing(px(12))
         root.addLayout(inner, 1)
 
         # 본문: 왼쪽 세부항목 목록 | 오른쪽 (머리 · 찾기 한 줄 · 내용)
@@ -1790,7 +1819,7 @@ class BudgetWindow(QMainWindow):
         self.scroll.verticalScrollBar().valueChanged.connect(self._schedule_save)   # 보던 자리 기억
         self.sections_container = QWidget()
         self.sections_layout = QVBoxLayout(self.sections_container)
-        self.sections_layout.setContentsMargins(0, 0, 4, 0)
+        self.sections_layout.setContentsMargins(0, 0, px(4), 0)
         self.sections_layout.setSpacing(px(12))
         self.scroll.setWidget(self.sections_container)
         right = QVBoxLayout()
@@ -1848,8 +1877,10 @@ class BudgetWindow(QMainWindow):
         self.lbl_name.setWordWrap(True)
         self.lbl_left = QLabel()
         self.lbl_left.setObjectName('HeadMoney')
+        self.lbl_left.setWordWrap(True)
         self.lbl_used = QLabel()
         self.lbl_used.setObjectName('Muted')
+        self.lbl_used.setWordWrap(True)
         tv.addStretch(1)
         for lb in (self.lbl_name, self.lbl_left, self.lbl_used):
             tv.addWidget(lb)
@@ -1870,7 +1901,7 @@ class BudgetWindow(QMainWindow):
             b.setCursor(Qt.PointingHandCursor)
             b.setToolTip(tip + ' (다시 누르면 전부)')
             b.clicked.connect(lambda on, k=key: self._set_quick(k if on else None))
-            b.setFixedHeight(2 * px(_sz(14)) + 2)            # 둥근 끝(반지름)이 높이의 절반을 넘으면 네모로 그려진다
+            b.setFixedHeight(2 * _sz(14) + 2)            # 둥근 끝(반지름)이 높이의 절반을 넘으면 네모로 그려진다
             ch.addWidget(b)
             self.quick_btns[key] = b
         return head
@@ -1878,7 +1909,7 @@ class BudgetWindow(QMainWindow):
     def _make_tools(self):
         """찾기 칸 (Ctrl+F) · [보기 ▾] ……… 전체: [남은 돈 정리] / 세부항목: [＋ 항목 추가]"""
         tools = QHBoxLayout()
-        tools.setContentsMargins(0, 0, 4, 0)
+        tools.setContentsMargins(0, 0, px(4), 0)
         tools.setSpacing(px(8))
         self.search = QLineEdit()
         self.search.setObjectName('Search')
@@ -1886,9 +1917,9 @@ class BudgetWindow(QMainWindow):
         self.search.setToolTip('산출내역 · 비목 · 내역으로 찾기 (Esc로 지우기)')
         self.search.setClearButtonEnabled(True)
         self.search.addAction(qta.icon('ph.magnifying-glass', color=C.FAINT), QLineEdit.LeadingPosition)
-        self.search.setFixedHeight(px(_sz(32)))
+        self.search.setFixedHeight(_sz(32))
         self.search.setMinimumWidth(px(150))
-        self.search.setMaximumWidth(px(_sz(230)))
+        self.search.setMaximumWidth(_sz(230))
         self.search.setText(self._search)
         self.search.textChanged.connect(self._on_search)
         tools.addWidget(self.search, 20)
@@ -1898,7 +1929,7 @@ class BudgetWindow(QMainWindow):
             b.setObjectName('Toggle')
             b.setIcon(qta.icon(icon, color=C.SOFT_TEXT))
             b.setIconSize(QSize(_isz(12), _isz(12)))
-            b.setFixedHeight(px(_sz(32)))
+            b.setFixedHeight(_sz(32))
             b.setCursor(Qt.PointingHandCursor)
             b.setToolTip(tip)
             b.clicked.connect(slot)
@@ -1935,8 +1966,8 @@ class BudgetWindow(QMainWindow):
         card.setObjectName('Card')
         card.setProperty('soft', 'true')
         v = QVBoxLayout(card)
-        v.setContentsMargins(14, 6, 8, 6)
-        v.setSpacing(6)
+        v.setContentsMargins(px(14), px(6), px(8), px(6))
+        v.setSpacing(px(6))
 
         self.ask_answer = QTextBrowser()
         self.ask_answer.setObjectName('Answer')
@@ -1951,15 +1982,15 @@ class BudgetWindow(QMainWindow):
 
         # 한 줄: 💬 AI에게 묻기 [입력칸 ……] 상태 · 되돌리기 · 보내기
         row = QHBoxLayout()
-        row.setSpacing(8)
+        row.setSpacing(px(8))
         icon = QLabel()
-        icon.setPixmap(qta.icon('ph.chat-circle-dots', color=C.AI).pixmap(14, 14))
+        icon.setPixmap(qta.icon('ph.chat-circle-dots', color=C.AI).pixmap(_sz(14), _sz(14)))
         title = QLabel('AI에게 묻기')
         title.setObjectName('AskTitle')
         self.quick_buttons = []           # 빠른 질문 버튼은 없앰 (AI 대화 창과 같게)
         self.ask_input = QLineEdit()
         self.ask_input.setFixedHeight(_sz(32))
-        self.ask_input.setStyleSheet('QLineEdit { border: none; background: transparent; padding: 0 4px; }')
+        self.ask_input.setStyleSheet(_scale_qss('QLineEdit { border: none; background: transparent; padding: 0 4px; }'))
         self.ask_input.returnPressed.connect(lambda: self._ask(self.ask_input.text()))
         self.ask_status = QLabel()
         self.ask_status.setObjectName('Muted')
@@ -2112,7 +2143,7 @@ class BudgetWindow(QMainWindow):
         a.show()
         doc = a.document()
         doc.setTextWidth(max(200, a.viewport().width() or self.width() - 90))
-        a.setFixedHeight(int(min(170, max(52, doc.size().height() + 20))))
+        a.setFixedHeight(int(min(px(170), max(px(52), doc.size().height() + px(20)))))
 
     # ── 말로 지출 입력: AI가 제안 → [넣기]를 눌러야 반영 ─────────────
     def _hide_proposal(self):
@@ -2127,11 +2158,11 @@ class BudgetWindow(QMainWindow):
         card = QFrame()
         card.setObjectName('Card')
         v = QVBoxLayout(card)
-        v.setContentsMargins(40, 40, 40, 40)
-        v.setSpacing(10)
+        v.setContentsMargins(px(40), px(40), px(40), px(40))
+        v.setSpacing(px(10))
         v.addStretch()
         icon = QLabel()
-        icon.setPixmap(qta.icon('ph.file-arrow-down', color=C.BORDER_HI).pixmap(44, 44))
+        icon.setPixmap(qta.icon('ph.file-arrow-down', color=C.BORDER_HI).pixmap(_sz(44), _sz(44)))
         icon.setAlignment(Qt.AlignCenter)
         t = QLabel('예산 자료를 가져오세요')
         t.setObjectName('EmptyTitle')
@@ -2154,7 +2185,7 @@ class BudgetWindow(QMainWindow):
         row.addStretch()
         for w in (icon, t, s):
             v.addWidget(w)
-        v.addSpacing(8)
+        v.addSpacing(px(8))
         v.addLayout(row)
         v.addStretch()
         return card
@@ -2643,7 +2674,7 @@ class BudgetWindow(QMainWindow):
         costs = _cost_totals(cat_items)
         if len(costs) > 1 and self._show_costs:
             chip_box = QWidget()
-            flow = _FlowLayout(chip_box, spacing=5)
+            flow = _FlowLayout(chip_box, spacing=px(5))
             flow.setContentsMargins(px(12), 0 if titled or C.OFFICE else px(8), px(12), px(8))
             for cost, (cb, cs, n) in costs.items():
                 b = QPushButton(_cost_chip_text(cost, cb, cs))
@@ -2803,8 +2834,8 @@ class BudgetWindow(QMainWindow):
         """'전체'(또는 그룹)를 볼 때 맨 위 한 줄: 원가통계비목별 집행률 칩 ……… 색 범례."""
         row = QWidget()
         hl = QHBoxLayout(row)
-        hl.setContentsMargins(4, 0, 4, 0)
-        hl.setSpacing(6)
+        hl.setContentsMargins(px(4), 0, px(4), 0)
+        hl.setSpacing(px(6))
         cap = QLabel('원가통계비목별')
         cap.setObjectName('Legend')
         if self._overview_scope is None:
@@ -2813,7 +2844,7 @@ class BudgetWindow(QMainWindow):
         else:
             cap.setToolTip('이 그룹의 세부항목끼리 같은 비목을 합친 집행률이에요.')
         box = QWidget()
-        flow = _FlowLayout(box, spacing=5)
+        flow = _FlowLayout(box, spacing=px(5))
         flow.setContentsMargins(0, 0, 0, 0)
         self._overview_chips = {}
         for cost in _cost_totals(self._overview_items()):
@@ -2859,7 +2890,7 @@ class BudgetWindow(QMainWindow):
         hdr = t.horizontalHeader()
         hdr.setHighlightSections(False)
         hdr.setSectionsClickable(False)
-        hdr.setMinimumSectionSize(40)
+        hdr.setMinimumSectionSize(px(40))
         for col in range(len(_COLS)):
             hdr.setSectionResizeMode(col, QHeaderView.Fixed)
         hdr.setStretchLastSection(True)          # 반올림으로 남는 몇 px까지 채움 (오른쪽 끝 틈 없게)
@@ -3611,33 +3642,33 @@ class _ImportChangesDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle('가져오기 확인')
         self.setStyleSheet(STYLE)
-        self.setMinimumWidth(px(_sz(440)))
+        self.setMinimumWidth(_sz(px(440)))
         v = QVBoxLayout(self)
-        v.setContentsMargins(22, 18, 22, 18)
-        v.setSpacing(6)
+        v.setContentsMargins(px(22), px(18), px(22), px(18))
+        v.setSpacing(px(6))
         t = QLabel('이렇게 바뀌어요')
         t.setObjectName('SectionTitle')
         sub = QLabel('지금 예산과 가져올 자료를 비교했어요')
         sub.setObjectName('SectionMeta')
         v.addWidget(t)
         v.addWidget(sub)
-        v.addSpacing(6)
+        v.addSpacing(px(6))
         box = QFrame()
         box.setObjectName('Card')
         bl = QVBoxLayout(box)
-        bl.setContentsMargins(14, 6, 14, 6)
+        bl.setContentsMargins(px(14), px(6), px(14), px(6))
         bl.setSpacing(0)
         self.rows = []
         if not changes:
             none = QLabel('바뀌는 숫자가 없어요.')
             none.setObjectName('Muted')
-            none.setContentsMargins(0, 8, 0, 8)
+            none.setContentsMargins(0, px(8), 0, px(8))
             bl.addWidget(none)
         color = {'up': C.OK_TEXT, 'budget': C.BODY, 'new': '#16A34A', 'gone': C.FAINT}
         shown = changes[:12]
         for name, what, kind in shown:
             row = QHBoxLayout()
-            row.setContentsMargins(0, 7, 0, 7)
+            row.setContentsMargins(0, px(7), 0, px(7))
             a = QLabel(name)
             a.setStyleSheet(f'color: {C.TEXT};')
             b = QLabel(what)
@@ -3649,12 +3680,12 @@ class _ImportChangesDialog(QDialog):
         if len(changes) > len(shown):
             more = QLabel(f'그 밖에 {len(changes) - len(shown)}개')
             more.setObjectName('Muted')
-            more.setContentsMargins(0, 6, 0, 6)
+            more.setContentsMargins(0, px(6), 0, px(6))
             bl.addWidget(more)
         v.addWidget(box)
         note = QLabel('✓ 적어 둔 사용 내역과 완료 표시, 자료에 없는 항목은 그대로 둬요')
-        note.setStyleSheet('background: #F0FDF4; color: #166534; border-radius: 8px; padding: 9px 12px;')
-        v.addSpacing(6)
+        note.setStyleSheet(_scale_qss('background: #F0FDF4; color: #166534; border-radius: 8px; padding: 9px 12px;'))
+        v.addSpacing(px(6))
         v.addWidget(note)
         btns = QHBoxLayout()
         btns.addStretch()
@@ -3667,7 +3698,7 @@ class _ImportChangesDialog(QDialog):
         cancel.clicked.connect(self.reject)
         btns.addWidget(ok)
         btns.addWidget(cancel)
-        v.addSpacing(8)
+        v.addSpacing(px(8))
         v.addLayout(btns)
 
 
@@ -3682,15 +3713,15 @@ class _ImportPreviewDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle('가져오기 확인')
         self.setStyleSheet(STYLE)
-        self.setMinimumSize(860, 620)
+        _set_min(self, 860, 620)
         self.mode = None
         self.categories = []
         self._src = categories
         self._existing = set(existing_names)
 
         v = QVBoxLayout(self)
-        v.setContentsMargins(22, 18, 22, 18)
-        v.setSpacing(8)
+        v.setContentsMargins(px(22), px(18), px(22), px(18))
+        v.setSpacing(px(8))
         title = QLabel('가져올 내용을 확인하세요')
         title.setObjectName('SectionTitle')
         src = QLabel(source_text)
@@ -3720,7 +3751,7 @@ class _ImportPreviewDialog(QDialog):
         hdr.setSectionResizeMode(1, QHeaderView.Stretch)
         for col, wd in ((0, 150), (2, 112), (3, 112), (4, 112)):
             t.setColumnWidth(col, wd)
-        t.setStyleSheet(f'QTableWidget {{ border: 1px solid {C.BORDER}; border-radius: 10px; }}')
+        t.setStyleSheet(_scale_qss(f'QTableWidget {{ border: 1px solid {C.BORDER}; border-radius: 10px; }}'))
         self._map = []
         rows = []
         for ci, cat in enumerate(categories):
@@ -3764,7 +3795,7 @@ class _ImportPreviewDialog(QDialog):
 
         self._radios = {}
         box = QVBoxLayout()
-        box.setSpacing(4)
+        box.setSpacing(px(4))
         if has_existing:
             group = QButtonGroup(self)
             for key, text in (('update', '같은 이름의 세부항목은 숫자만 새로 맞추고, 나머지는 추가 (추천 · 사용 내역 · 항목 유지)'),
@@ -3878,7 +3909,7 @@ class _RowIconButton(QPushButton):
 
     @classmethod
     def side(cls):
-        return px(_sz(cls.SIDE))
+        return _sz(cls.SIDE)
 
     def __init__(self, icon, hover_color, hover_bg, tip, icon_px=None, side=None):
         super().__init__()
@@ -3893,14 +3924,14 @@ class _RowIconButton(QPushButton):
         self.setIcon(self._icons[0])
         # 크기는 화면 배율(px)까지 곱한다: 125%·150%에서도 글자와 같은 비율로 커져서
         # 작은 그림을 늘려 그리지 않고 그 크기로 바로 그린다
-        ip = px(_sz(icon_px or self.ICON))
+        ip = _sz(icon_px or self.ICON)
         self.setIconSize(QSize(ip, ip))
-        sd = px(_sz(side)) if side else self.side()
+        sd = _sz(side) if side else self.side()
         self.setFixedSize(sd, sd)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(tip)
         self.setFlat(True)
-        base = f'border: none; padding: 0; border-radius: {min(C.R_ICON, 6)}px;'
+        base = _scale_qss(f'border: none; padding: 0; border-radius: {min(C.R_ICON, 6)}px;')
         self._qss = (f'QPushButton {{ {base} background: transparent; }}',
                      f'QPushButton {{ {base} background: {hover_bg}; }}')
         self.setStyleSheet(self._qss[0])
@@ -3934,6 +3965,19 @@ class _SelectableName(QLabel):
         super().__init__(text)
         _make_selectable(self)
         self._press = None
+
+    def paintEvent(self, e):
+        # 칸이 좁으면 글자를 뚝 자르지 않고 끝을 …로 (글자를 고르는 중이면 원래대로)
+        box = self.contentsRect()
+        if self.hasSelectedText() or self.fontMetrics().horizontalAdvance(self.text()) <= box.width():
+            super().paintEvent(e)
+            return
+        from PyQt5.QtGui import QPainter
+        p = QPainter(self)
+        p.setFont(self.font())
+        p.setPen(self.palette().color(self.foregroundRole()))
+        p.drawText(box, Qt.AlignLeft | Qt.AlignVCenter, self.fontMetrics().elidedText(self.text(), Qt.ElideRight, box.width()))
+        p.end()
 
     def mousePressEvent(self, e):
         self._press = e.pos() if e.button() == Qt.LeftButton else None
@@ -3987,7 +4031,7 @@ class _DescCell(QWidget):
         self.btn_toggle = QPushButton()
         self.btn_toggle.setCursor(Qt.PointingHandCursor)
         self.btn_toggle.setFlat(True)
-        self.btn_toggle.setFixedSize(px(_sz(18)), px(_sz(18)))
+        self.btn_toggle.setFixedSize(_sz(18), _sz(18))
         self.btn_toggle.setToolTip('사용 내역 펼치기/접기')
         self.btn_toggle.setStyleSheet('QPushButton { border: none; background: transparent; padding: 0; }')
         self.btn_toggle.clicked.connect(self._toggle)
@@ -4021,7 +4065,7 @@ class _DescCell(QWidget):
             if key == 'spend':
                 b = QPushButton('＋ 지출')
                 b.setObjectName('RowAdd')
-                b.setFixedHeight(px(_sz(27)))
+                b.setFixedHeight(_sz(27))
                 b.setCursor(Qt.PointingHandCursor)
                 b.setFocusPolicy(Qt.NoFocus)
                 b.setToolTip('지출 추가')
@@ -4053,7 +4097,7 @@ class _DescCell(QWidget):
         self.btn_toggle.setVisible(bool(self._expenses) or unassigned != 0)   # 펼칠 것이 있을 때만 ▸
         self.lbl_name.setText(self._item['description'])
         self.btn_toggle.setIcon(qta.icon('ph.caret-down-bold' if self._open() else 'ph.caret-right-bold', color=C.MUTED))
-        ip = px(_sz(12))                          # 화면 배율에 맞는 크기로 바로 그려 선명하게
+        ip = _sz(12)                          # 화면 배율에 맞는 크기로 바로 그려 선명하게
         self.btn_toggle.setIconSize(QSize(ip, ip))
         self._rebuild_detail(unassigned)
         self.detail.setVisible(self._open())
@@ -4100,9 +4144,9 @@ class _DescCell(QWidget):
         row_w = _EntryRow()
         row = QHBoxLayout(row_w)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
+        row.setSpacing(px(8))
         d = QLabel(date)
-        d.setFixedWidth(max(px(_sz(88)), _sizes()['date_w']))
+        d.setFixedWidth(_sizes()['date_w'])
         d.setStyleSheet(f'color: {C.MUTED}; font-size: {_pt(10)}pt; background: transparent;')
         p = QLabel(purpose or ('(내역 미입력)' if eid is not None else purpose))
         p.setStyleSheet(f'color: {C.TEXT if purpose or eid is None else C.FAINT}; font-size: {_pt(10)}pt; background: transparent;')
@@ -4188,13 +4232,13 @@ class _SpendDialog(QDialog):
         title_text = '지출 추가' if expense is None else '사용 내역 수정'
         self.setWindowTitle(title_text)
         self.setStyleSheet(STYLE)
-        self.setMinimumWidth(px(_sz(400)))
+        self.setMinimumWidth(_sz(px(400)))
         self._item = item
         self.result_data = None
 
         v = QVBoxLayout(self)
-        v.setContentsMargins(20, 18, 20, 18)
-        v.setSpacing(6)
+        v.setContentsMargins(px(20), px(18), px(20), px(18))
+        v.setSpacing(px(6))
         title = QLabel(title_text)
         title.setObjectName('SectionTitle')
         sub = QLabel(f"{item['description']} · {item['cost_type'] or '일반'}")
@@ -4202,18 +4246,18 @@ class _SpendDialog(QDialog):
         sub.setWordWrap(True)
         v.addWidget(title)
         v.addWidget(sub)
-        v.addSpacing(6)
+        v.addSpacing(px(6))
 
         amount_label = _ItemDialog._label('금액' if expense is None else '사용 금액')   # 내역 칸 아래에 놓음
         self.edit_spend_now = QLineEdit()                 # 왼쪽 정렬 (다른 칸과 같은 방향, 커서가 왼쪽에서 시작)
         _attach_zero_hint(self.edit_spend_now)            # 흐린 0 · 칸을 누르면 사라짐
-        self.edit_spend_now.setStyleSheet(
+        self.edit_spend_now.setStyleSheet(_scale_qss(
             f'QLineEdit {{ font-size: {_pt(16)}pt; font-weight: 700; padding: 8px 12px; border: 1px solid {C.ACCENT_LINE}; }}'
-            f'QLineEdit:focus {{ border: 1px solid {C.FOCUS}; }}')
+            f'QLineEdit:focus {{ border: 1px solid {C.FOCUS}; }}'))
         _attach_amount_format(self.edit_spend_now)
         # 빠른 금액: +1만 · +5만 · +10만 (적은 금액에 더함) · 남은 돈 전부
         quick = QHBoxLayout()
-        quick.setSpacing(6)
+        quick.setSpacing(px(6))
         self.quick_buttons = {}
         for amount, text in self.QUICK:
             b = QPushButton(text)
@@ -4235,17 +4279,17 @@ class _SpendDialog(QDialog):
         self.quick_buttons['남은 돈 전부'] = b
         quick.addStretch(1)
 
-        v.addSpacing(4)
+        v.addSpacing(px(4))
         # 맨 위: 왼쪽 「내역」 · 오른쪽 「날짜」 (그 아래 금액)
         labels = QHBoxLayout()
-        labels.setSpacing(8)
+        labels.setSpacing(px(8))
         labels.addWidget(_ItemDialog._label('내역'), 1)
         lbl_date = _ItemDialog._label('날짜')
-        lbl_date.setFixedWidth(px(_sz(120)))
+        lbl_date.setFixedWidth(_sz(120))
         labels.addWidget(lbl_date)
         v.addLayout(labels)
         where = QHBoxLayout()
-        where.setSpacing(8)
+        where.setSpacing(px(8))
         self.edit_purpose = QLineEdit()
         self.edit_purpose.setPlaceholderText('예: 11월 방과후 강사료')
         names = []                                     # 전에 내역 이름을 이어 주기 (최근 것 먼저, 겹치지 않게)
@@ -4261,12 +4305,12 @@ class _SpendDialog(QDialog):
             comp.popup().setStyleSheet(STYLE)
             self.edit_purpose.setCompleter(comp)
         self.edit_spend_date = QLineEdit(date.today().isoformat())
-        self.edit_spend_date.setFixedWidth(px(_sz(120)))
+        self.edit_spend_date.setFixedWidth(_sz(120))
         self.edit_spend_date.setToolTip('사용한 날짜 (예: 2026-11-10)')
         where.addWidget(self.edit_purpose, 1)
         where.addWidget(self.edit_spend_date)
         v.addLayout(where)
-        v.addSpacing(6)
+        v.addSpacing(px(6))
         v.addWidget(amount_label)                         # 맨 위 내역 · 날짜 → 그 아래 금액
         v.addWidget(self.edit_spend_now)
         v.addLayout(quick)
@@ -4274,12 +4318,12 @@ class _SpendDialog(QDialog):
         self.lbl_spend_preview = QLabel()
         self.lbl_spend_preview.setTextFormat(Qt.RichText)
         self.lbl_spend_preview.setWordWrap(False)            # 한 줄 (잔액만)
-        self.lbl_spend_preview.setStyleSheet(f'background: {C.SURFACE}; border: 1px solid {C.BORDER}; '
-                                             f'border-radius: 8px; padding: 9px 12px; color: {C.MUTED}; font-size: {_pt(10)}pt;')
+        self.lbl_spend_preview.setStyleSheet(_scale_qss(f'background: {C.SURFACE}; border: 1px solid {C.BORDER}; '
+                                             f'border-radius: 8px; padding: 9px 12px; color: {C.MUTED}; font-size: {_pt(10)}pt;'))
         self.lbl_spend_preview.ensurePolished()
         _fm = self.lbl_spend_preview.fontMetrics()
         self.lbl_spend_preview.setMinimumHeight(_fm.lineSpacing() + px(24))
-        v.addSpacing(6)
+        v.addSpacing(px(6))
         v.addWidget(self.lbl_spend_preview)
 
         if expense is not None:                         # 고치기: 지금 값을 채워 둔다
@@ -4289,14 +4333,14 @@ class _SpendDialog(QDialog):
                 self.edit_spend_date.setText(expense['spent_on'])
         recent = [] if expense is not None else list(expenses)[:self.RECENT]   # 최근 쓴 돈 (참고용)
         if recent:
-            v.addSpacing(4)
+            v.addSpacing(px(4))
             cap = QLabel('최근 지출')
             cap.setStyleSheet(f'color: {C.FAINT}; font-size: {_pt(10)}pt; font-weight: 600;')
             v.addWidget(cap)
             for ex in recent:
                 row = QHBoxLayout()
                 d = QLabel(ex.get('spent_on') or '-')
-                d.setFixedWidth(max(px(_sz(88)), _sizes()['date_w']))
+                d.setFixedWidth(_sizes()['date_w'])
                 d.setStyleSheet(f'color: {C.FAINT}; font-size: {_pt(10)}pt;')
                 pu = QLabel(ex.get('purpose') or '(내역 미입력)')
                 pu.setStyleSheet(f'color: {C.BODY}; font-size: {_pt(10)}pt;')
@@ -4318,7 +4362,7 @@ class _SpendDialog(QDialog):
         self.btn_cancel.clicked.connect(self.reject)
         btns.addWidget(self.btn_save)
         btns.addWidget(self.btn_cancel)
-        v.addSpacing(8)
+        v.addSpacing(px(8))
         v.addLayout(btns)
 
         self.edit_spend_now.textChanged.connect(self._update_spend_preview)
@@ -4376,14 +4420,14 @@ class _ItemDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle('예산 항목 수정' if item else '새 예산 항목 추가')
         self.setStyleSheet(STYLE)
-        self.setMinimumWidth(420)
+        _set_min(self, 420)
         self.result_data = None
         self.deleted = False
         self._item = item
 
         v = QVBoxLayout(self)
-        v.setContentsMargins(20, 18, 20, 18)
-        v.setSpacing(10)
+        v.setContentsMargins(px(20), px(18), px(20), px(18))
+        v.setSpacing(px(10))
 
         head = QHBoxLayout()
         title = QLabel('예산 항목 수정' if item else '새 예산 항목')
@@ -4401,7 +4445,7 @@ class _ItemDialog(QDialog):
             self.btn_delete.clicked.connect(self._delete)
             head.addWidget(self.btn_delete)
         v.addLayout(head)
-        v.addSpacing(4)
+        v.addSpacing(px(4))
 
         v.addWidget(self._label('세부항목'))
         self.combo_cat = QComboBox()
@@ -4431,9 +4475,9 @@ class _ItemDialog(QDialog):
         self.edit_spend_date = None
 
         amount_row = QHBoxLayout()
-        amount_row.setSpacing(12)
+        amount_row.setSpacing(px(12))
         budget_col = QVBoxLayout()
-        budget_col.setSpacing(4)
+        budget_col.setSpacing(px(4))
         budget_col.addWidget(self._label('예산현액 (원)'))
         self.edit_budget = QLineEdit()                    # 비워 두고 흐린 0 (진짜 0이 있으면 앞에 숫자가 붙어 10 → 100)
         self.edit_budget.setAlignment(Qt.AlignRight)
@@ -4441,7 +4485,7 @@ class _ItemDialog(QDialog):
         _attach_zero_hint(self.edit_budget)
         budget_col.addWidget(self.edit_budget)
         spent_col = QVBoxLayout()
-        spent_col.setSpacing(4)
+        spent_col.setSpacing(px(4))
         spent_col.addWidget(self._label('집행액 (바로잡기)' if item else '집행액 (지출액)'))
         self.edit_spent = QLineEdit()                    # 비워 두고 흐린 0 (진짜 0이 있으면 앞에 숫자가 붙어 10 → 100)
         self.edit_spent.setAlignment(Qt.AlignRight)
@@ -4563,13 +4607,12 @@ class _CategoryManagerDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle('세부항목(추경) 관리')
         self.setStyleSheet(STYLE)
-        self.setMinimumWidth(620)
-        self.setMinimumHeight(560)
+        _set_min(self, 620, 560)
         self._on_changed = on_changed
 
         v = QVBoxLayout(self)
-        v.setContentsMargins(20, 18, 20, 18)
-        v.setSpacing(10)
+        v.setContentsMargins(px(20), px(18), px(20), px(18))
+        v.setSpacing(px(10))
 
         lbl = QLabel('추경 발생 시 세부항목을 새로 추가하거나 명칭 변경, 삭제가 가능합니다.\n'
                      '「합계 포함」을 끄면 전체 합계에서 빠지고, 「그룹」으로 비슷한 세부항목을 묶어 합친 금액을 볼 수 있어요.')
@@ -4578,7 +4621,7 @@ class _CategoryManagerDialog(QDialog):
         v.addWidget(lbl)
 
         add_row = QHBoxLayout()
-        add_row.setSpacing(8)
+        add_row.setSpacing(px(8))
         self.edit_new = QLineEdit()
         self.edit_new.setPlaceholderText('새 세부항목 이름 (예: [목적]신규사업)')
         self.edit_new.returnPressed.connect(self._add_category)
@@ -4595,8 +4638,8 @@ class _CategoryManagerDialog(QDialog):
             f'QScrollArea {{ border: 1px solid {C.BORDER}; border-radius: 10px; background: {C.SURFACE}; }}')
         self.list_container = QWidget()
         self.list_layout = QVBoxLayout(self.list_container)
-        self.list_layout.setContentsMargins(6, 6, 6, 6)
-        self.list_layout.setSpacing(4)
+        self.list_layout.setContentsMargins(px(6), px(6), px(6), px(6))
+        self.list_layout.setSpacing(px(4))
         self.list_scroll.setWidget(self.list_container)
         v.addWidget(self.list_scroll, stretch=1)
 
@@ -4605,7 +4648,7 @@ class _CategoryManagerDialog(QDialog):
         gcap.setObjectName('StatLabel')
         v.addWidget(gcap)
         grow = QHBoxLayout()
-        grow.setSpacing(8)
+        grow.setSpacing(px(8))
         self.edit_group = QLineEdit()
         self.edit_group.setPlaceholderText('새 그룹 이름 (예: 방과후)')
         self.edit_group.returnPressed.connect(self._add_group)
@@ -4617,7 +4660,7 @@ class _CategoryManagerDialog(QDialog):
         self.group_box = QWidget()
         self.group_layout = QVBoxLayout(self.group_box)
         self.group_layout.setContentsMargins(0, 0, 0, 0)
-        self.group_layout.setSpacing(4)
+        self.group_layout.setSpacing(px(4))
         v.addWidget(self.group_box)
 
         btns = QHBoxLayout()
@@ -4658,14 +4701,14 @@ class _CategoryManagerDialog(QDialog):
                            '아래 [엑셀 가져오기]로 사업관리카드 파일을 불러오거나,\n'
                            '위에서 직접 추가하세요.')
             empty.setAlignment(Qt.AlignCenter)
-            empty.setStyleSheet(f'color: {C.FAINT}; padding: 20px;')
+            empty.setStyleSheet(_scale_qss(f'color: {C.FAINT}; padding: 20px;'))
             self.list_layout.addWidget(empty)
         groups = get_budget_groups()
         for cat in cats:
             row = QWidget()
             rl = QHBoxLayout(row)
-            rl.setContentsMargins(2, 2, 2, 2)
-            rl.setSpacing(6)
+            rl.setContentsMargins(px(2), px(2), px(2), px(2))
+            rl.setSpacing(px(6))
             edit = QLineEdit(cat['name'])
             edit.editingFinished.connect(
                 lambda cid=cat['id'], e=edit, old=cat['name']: self._rename_category(cid, e, old))
@@ -4676,7 +4719,7 @@ class _CategoryManagerDialog(QDialog):
                 combo.addItem(g['name'], g['id'])
             idx = combo.findData(cat.get('group_id'))
             combo.setCurrentIndex(idx if idx >= 0 else 0)
-            combo.setMinimumWidth(110)
+            combo.setMinimumWidth(px(110))
             combo.currentIndexChanged.connect(
                 lambda _, cid=cat['id'], cb=combo: self._set_group(cid, cb.currentData()))
             chk = QCheckBox('합계 포함')
@@ -4708,8 +4751,8 @@ class _CategoryManagerDialog(QDialog):
         for g in groups:
             row = QWidget()
             rl = QHBoxLayout(row)
-            rl.setContentsMargins(2, 0, 2, 0)
-            rl.setSpacing(6)
+            rl.setContentsMargins(px(2), 0, px(2), 0)
+            rl.setSpacing(px(6))
             edit = QLineEdit(g['name'])
             edit.editingFinished.connect(
                 lambda gid=g['id'], e=edit, old=g['name']: self._rename_group(gid, e, old))
@@ -4820,10 +4863,10 @@ class _LeftoverDialog(QDialog):
         self.win = win
         self.setWindowTitle('남은 돈 정리')
         self.setStyleSheet(STYLE)
-        self.setMinimumSize(px(_sz(760)), px(_sz(520)))
+        self.setMinimumSize(_sz(760), _sz(520))
         v = QVBoxLayout(self)
-        v.setContentsMargins(22, 18, 22, 18)
-        v.setSpacing(8)
+        v.setContentsMargins(px(22), px(18), px(22), px(18))
+        v.setSpacing(px(8))
         title = QLabel('남은 돈 정리')
         title.setObjectName('SectionTitle')
         v.addWidget(title)
@@ -4861,8 +4904,8 @@ class _LeftoverDialog(QDialog):
             t.horizontalHeaderItem(c).setTextAlignment(
                 (Qt.AlignRight if c in (2, 3, 4) else Qt.AlignLeft) | Qt.AlignVCenter)
         hdr.setSectionResizeMode(1, QHeaderView.Stretch)
-        t.setStyleSheet(f'QTableWidget {{ border: 1px solid {C.BORDER}; border-radius: 10px; }}'
-                        f'QTableWidget::item {{ padding: 0 10px; border-bottom: 1px solid {C.LINE}; }}')
+        t.setStyleSheet(_scale_qss(f'QTableWidget {{ border: 1px solid {C.BORDER}; border-radius: 10px; }}'
+                        f'QTableWidget::item {{ padding: 0 10px; border-bottom: 1px solid {C.LINE}; }}'))
         v.addWidget(t, 1)
         self.lbl_empty = QLabel('남은 돈이 있는 항목이 없어요. 모두 잘 썼어요!')
         self.lbl_empty.setObjectName('Muted')
@@ -4906,8 +4949,8 @@ class _LeftoverDialog(QDialog):
                 t.setItem(r, c, cell)
             box = QWidget()
             hl = QHBoxLayout(box)
-            hl.setContentsMargins(6, 2, 6, 2)
-            hl.setSpacing(6)
+            hl.setContentsMargins(px(6), px(2), px(6), px(2))
+            hl.setSpacing(px(6))
             sp = _SpendButton()
             sp.clicked.connect(lambda _, iid=it['id']: self._spend(iid))
             dn = QPushButton('완료')
@@ -4918,7 +4961,7 @@ class _LeftoverDialog(QDialog):
             hl.addWidget(sp)
             hl.addWidget(dn)
             t.setCellWidget(r, 5, box)
-            t.setRowHeight(r, max(px(_sz(38)), sp.height() + px(10)))
+            t.setRowHeight(r, max(_sz(38), sp.height() + px(10)))
             self.rows.append((it['id'], sp, dn))
         if self.rows:                                     # 단추 칸은 단추가 다 보이게 (칸 안쪽 여백까지)
             box = t.cellWidget(0, 5)
@@ -4945,10 +4988,10 @@ class _CostTypeDialog(QDialog):
         self._bt = budget_types
         self.setWindowTitle('원가통계비목 목록')
         self.setStyleSheet(STYLE)
-        self.setMinimumSize(420, 460)
+        _set_min(self, 420, 460)
         v = QVBoxLayout(self)
-        v.setContentsMargins(20, 18, 20, 18)
-        v.setSpacing(10)
+        v.setContentsMargins(px(20), px(18), px(20), px(18))
+        v.setSpacing(px(10))
         hint = QLabel('캡처를 읽을 때 한두 글자 틀린 비목 이름을 이 목록에 맞춰 고치고,\n'
                       '항목을 입력할 때 목록에서 고를 수 있어요.')
         hint.setObjectName('Muted')
@@ -4966,12 +5009,12 @@ class _CostTypeDialog(QDialog):
         v.addLayout(row)
         self.list_box = QWidget()
         self.list_layout = QVBoxLayout(self.list_box)
-        self.list_layout.setContentsMargins(6, 6, 6, 6)
-        self.list_layout.setSpacing(2)
+        self.list_layout.setContentsMargins(px(6), px(6), px(6), px(6))
+        self.list_layout.setSpacing(px(2))
         sc = QScrollArea()
         sc.setWidgetResizable(True)
         sc.setWidget(self.list_box)
-        sc.setStyleSheet(f'QScrollArea {{ border: 1px solid {C.BORDER}; border-radius: 10px; background: {C.SURFACE}; }}')
+        sc.setStyleSheet(_scale_qss(f'QScrollArea {{ border: 1px solid {C.BORDER}; border-radius: 10px; background: {C.SURFACE}; }}'))
         v.addWidget(sc, 1)
         self.lbl_auto = QLabel()
         self.lbl_auto.setObjectName('Muted')
@@ -4996,7 +5039,7 @@ class _CostTypeDialog(QDialog):
         for name in saved:
             r = QWidget()
             rl = QHBoxLayout(r)
-            rl.setContentsMargins(8, 2, 2, 2)
+            rl.setContentsMargins(px(8), px(2), px(2), px(2))
             lb = QLabel(name)
             b = _icon_btn('ph.trash', '목록에서 빼기', color='#E11D48', size=12)
             b.clicked.connect(lambda _, n=name: self._remove(n))

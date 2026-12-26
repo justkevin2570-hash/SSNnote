@@ -10,6 +10,7 @@ from PyQt5.QtGui import QColor, QPainter, QPen
 from PyQt5.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from . import ai_connect
+from .common import px
 
 GROUPS = (('구독 계정 연동', ('claude_code', 'codex')),
           ('API 연동', ('opencode', 'claude', 'openai')))
@@ -55,7 +56,6 @@ class GuideBar(QFrame):
 
     def __init__(self, dlg):
         super().__init__(dlg)
-        from ui.common import px
         self.dlg = dlg
         self.page = 0
         self.seen_all = False
@@ -112,13 +112,11 @@ class GuideBar(QFrame):
         self.ring = _GuideRing(dlg)
 
     def _text_width(self):
-        from ui.common import px
         m = self.dlg.layout().contentsMargins()
         return max(px(120), self.dlg.width() - m.left() - m.right() - 8 - 12 - 3 - px(56) - 8)
 
     def go(self, page):
         from ui.onboarding import _yuju_pixmap
-        from ui.common import px
         self.page = max(0, min(page, len(GUIDE) - 1))
         name, text, part, yn = GUIDE[self.page]
         last = self.page == len(GUIDE) - 1
@@ -158,7 +156,6 @@ class AiSettingsWindow(QDialog):
         super().__init__(parent)
         from document_editor import _style, C
         from ui.theme import keep_light
-        from ui.common import px
         self._C = C
         self.setWindowTitle('AI 연결')
         self.setStyleSheet(_style() + f"""
@@ -219,7 +216,7 @@ class AiSettingsWindow(QDialog):
         self.btn_close = btn_close = QPushButton('닫기')
         btn_close.setObjectName('Primary')
         btn_close.setCursor(Qt.PointingHandCursor)
-        btn_close.setMinimumHeight(32)
+        btn_close.setMinimumHeight(px(32))
         btn_close.clicked.connect(self.accept)
         bottom.addWidget(self.btn_off)
         bottom.addStretch(1)

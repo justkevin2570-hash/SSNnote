@@ -17,6 +17,7 @@ from PyQt5.QtWidgets import (
 
 import doc_ai
 from privacy import describe
+from ui.common import px
 
 # 칸을 닫아도 분석 스레드가 끝날 때까지 참조를 유지 (실행 중인 QThread가 파괴되면 앱이 종료됨)
 _ALIVE_WORKERS = set()
@@ -101,7 +102,7 @@ class CapturePanel(QFrame):
         self.btn_new.clicked.connect(self.new_document)
         head.addWidget(self.btn_new)
         self.btn_collapse = self._small('', 'fa5s.angle-double-left', '받은 공문 칸 접기')
-        self.btn_collapse.setFixedSize(28, 26)
+        self.btn_collapse.setFixedSize(px(28), px(26))
         self.btn_collapse.clicked.connect(self.collapse_requested)
         head.addWidget(self.btn_collapse)
         root.addLayout(head)
@@ -113,7 +114,7 @@ class CapturePanel(QFrame):
         for i in range(self.MAX_CAPTURES):
             t = QLabel()
             t.setObjectName('Thumb')
-            t.setFixedSize(60, 44)
+            t.setFixedSize(px(60), px(44))
             t.setAlignment(Qt.AlignCenter)
             t.setToolTip(f'캡처 {i + 1}')
             t.hide()
@@ -138,14 +139,13 @@ class CapturePanel(QFrame):
 
         self.btn_copy = QPushButton('요약 복사')
         self.btn_copy.setIcon(_icon('fa5.copy', self.MUTED))
-        self.btn_copy.setMinimumHeight(32)
+        self.btn_copy.setMinimumHeight(px(32))
         self.btn_copy.setToolTip('제목 (관련 번호)와 요약을 함께 복사 — 메신저·회의 공유용')
         self.btn_copy.clicked.connect(self._copy_summary)
         root.addWidget(self.btn_copy)
 
     def content_min_width(self) -> int:
         """칸 안의 글자·버튼이 잘리지 않는 최소 폭 (배율·글꼴에 따라 달라짐)."""
-        from ui.common import px
         return max(self.minimumSizeHint().width(), px(300))
 
     # ── 상태 ────────────────────────────────────────────────────
@@ -216,7 +216,7 @@ class CapturePanel(QFrame):
     def _show_thumbs(self):
         for i, t in enumerate(self.thumbs):
             if i < len(self._pixmaps) and not self._pixmaps[i].isNull():
-                t.setPixmap(self._pixmaps[i].scaled(60, 44, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                t.setPixmap(self._pixmaps[i].scaled(px(60), px(44), Qt.KeepAspectRatio, Qt.SmoothTransformation))
                 t.show()
             else:
                 t.clear()

@@ -9,6 +9,8 @@ from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
                              QVBoxLayout, QWidget)
 
+from ui.common import px
+
 ORANGE = '#F59E0B'
 ORANGE_SOFT = '#FFF4DE'
 RED = '#DC2626'
@@ -69,7 +71,7 @@ class FormatCheckPanel(QFrame):
         super().__init__(parent)
         self.setObjectName('FormatCheck')
         self.setStyleSheet(_STYLE)
-        self.setFixedWidth(270)
+        self.setFixedWidth(px(270))
         self.issues, self.items, self.current = [], [], None
         v = QVBoxLayout(self)
         v.setContentsMargins(12, 10, 10, 10)

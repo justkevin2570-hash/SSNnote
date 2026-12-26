@@ -174,8 +174,11 @@ def test_clicking_any_part_of_card_opens_it(win):
     cid = _ids(w)['B']
     for part in ('ring', 'lbl_name', 'lbl_money', 'lbl_info'):
         w._set_tab('ALL')
-        app.processEvents()
+        QTest.qWait(30)                                   # 카드 배치 · 스크롤 자리 되돌리기가 끝날 때까지
         lb = getattr(w._cards[cid], part)
+        w.scroll.ensureWidgetVisible(lb)                  # 작은 화면에서는 카드가 스크롤 아래에 있을 수 있다
+        QTest.qWait(10)
+        assert lb.visibleRegion().contains(lb.rect().center())
         QTest.mouseClick(w.windowHandle(), Qt.LeftButton, Qt.NoModifier, lb.mapTo(w, lb.rect().center()))
         app.processEvents()
         assert w.active_tab == cid, part
@@ -232,3 +235,23 @@ def test_expense_date_not_clipped(win, size):
     assert len(dates) == 3
     for lb in dates:
         assert lb.contentsRect().width() >= lb.fontMetrics().horizontalAdvance(lb.text()) + 1
+
+
+def test_sizes_follow_screen_scale(win, monkeypatch):
+    """화면 배율이 바뀌면 여백 · 모서리 · 단추 크기도 글자와 같은 비율로 커진다 (1px 선과 그림 주소는 그대로)."""
+    w, db, budget, app = win
+    import ui.common
+    css = 'padding: 4px 14px; border: 1px solid red; image: url(C:/t/a_24px.png);'
+    monkeypatch.setattr(ui.common, 'ui_scale', lambda: 1.5)
+    assert budget._scale_qss(css) == 'padding: 6px 21px; border: 1px solid red; image: url(C:/t/a_24px.png);'
+    assert budget._sz(20) == 30
+    budget.apply_text_size('huge')
+    assert budget._sz(20) == 48                     # 화면 배율 × 글자 크기
+
+
+def test_min_size_fits_screen(win):
+    """글자를 아무리 키워도 창 최소 크기가 화면보다 커지지 않는다."""
+    w, db, budget, app = win
+    w.set_text_size('huge')
+    ag = app.primaryScreen().availableGeometry()
+    assert w.minimumWidth() <= ag.width() and w.minimumHeight() <= ag.height()

@@ -6,7 +6,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, QDate, QTime, QTimer, QPoint, QPointF, QRectF, QSize, pyqtSignal
 from PyQt5.QtGui import QFont, QFontMetrics, QColor, QPainter, QTextCharFormat, QTextCursor, QKeySequence
-from .common import pr_font
+from .common import pr_font, px
 from .theme import T, tc, tct, qcolor
 
 class AddDateButton(QLabel):
@@ -323,7 +323,7 @@ class _FixedDotBar(QWidget):
     """드래그 불가 고정 구분선 (황금색 바 + 점 장식)."""
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(10)
+        self.setFixedHeight(px(10))
         self._color = T.ACCENT
 
     def set_color(self, hex_color):
@@ -448,16 +448,16 @@ class TimePickerPopup(QFrame):
         layout.setSpacing(4)
 
         self._hour_list = QListWidget()
-        self._hour_list.setFixedWidth(52)
-        self._hour_list.setFixedHeight(180)
+        self._hour_list.setFixedWidth(px(52))
+        self._hour_list.setFixedHeight(px(180))
         for h in range(24):
             _item = QListWidgetItem(f'{h:02d}')
             _item.setTextAlignment(Qt.AlignCenter)
             self._hour_list.addItem(_item)
 
         self._min_list = QListWidget()
-        self._min_list.setFixedWidth(52)
-        self._min_list.setFixedHeight(180)
+        self._min_list.setFixedWidth(px(52))
+        self._min_list.setFixedHeight(px(180))
         for m in range(0, 60, 5):
             _item = QListWidgetItem(f'{m:02d}')
             _item.setTextAlignment(Qt.AlignCenter)

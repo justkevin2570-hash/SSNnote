@@ -83,7 +83,7 @@ class _AutoHeightEdit(QPlainTextEdit):
         self.setFocus()
         self._editing = True
         self.setLineWrapMode(QPlainTextEdit.NoWrap)   # 편집 중 한 줄 — 커서가 항상 오른쪽 끝을 따라감
-        self.setMinimumWidth(160)                     # 좁은 박스(48px)로 텍스트가 잘리는 문제 방지
+        self.setMinimumWidth(px(160))                     # 좁은 박스(48px)로 텍스트가 잘리는 문제 방지
         cursor = self.textCursor()
         cursor.movePosition(QTextCursor.End)          # 가장 오른쪽 텍스트의 오른쪽에 커서
         self.setTextCursor(cursor)
@@ -386,7 +386,7 @@ class _InlineNoteEdit(QWidget):
 
         self.btn_copy = QPushButton('복사')
         self.btn_copy.setCursor(Qt.PointingHandCursor)
-        self.btn_copy.setFixedWidth(56)
+        self.btn_copy.setFixedWidth(px(56))
         _btn_font = pr_font(int(12 * scale))
         self.btn_copy.setFont(_btn_font)
         self.btn_copy.setFixedHeight(self.ref_edit.sizeHint().height())

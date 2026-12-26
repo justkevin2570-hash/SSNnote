@@ -8,7 +8,7 @@ from PyQt5.QtGui import QColor, QPainter, QPen, QPolygonF
 from PyQt5.QtWidgets import QAbstractButton, QGridLayout, QWidget, QWidgetAction
 
 from . import menu_style
-from .common import NOTE_FONTS, note_font, note_font_available, refresh_installed_fonts
+from .common import NOTE_FONTS, note_font, note_font_available, px, refresh_installed_fonts
 from .theme import PALETTE, PALETTE_NAMES, accent_for_note, note_color, tc
 
 TITLE = '배경색·글자·줄간격'
@@ -102,7 +102,7 @@ def build(menu, *, color, on_color, font_key, on_font, on_font_missing, scale, o
     sub.addSeparator()
     refresh_installed_fonts()
     fm = menu_style.add_submenu(sub, '글꼴', icon='ph.text-t')
-    fm.setMinimumWidth(200)
+    fm.setMinimumWidth(px(200))
     for key, label in NOTE_FONTS:
         ok = note_font_available(key)
         a = menu_style.add_action(fm, label if ok else f'{label} (설치 필요)',
@@ -112,11 +112,11 @@ def build(menu, *, color, on_color, font_key, on_font, on_font_missing, scale, o
         if not ok:
             a.setToolTip('이 PC에 설치되어 있지 않아요 — 누르면 받는 곳과 설치 방법을 알려 드려요')
     sm = menu_style.add_submenu(sub, '글자 크기', icon='ph.text-aa')
-    sm.setMinimumWidth(110)
+    sm.setMinimumWidth(px(110))
     for label, val in SIZES:
         menu_style.add_action(sm, label, lambda v=val: on_scale(v), checked=abs(scale - val) < 0.01)
     gm = menu_style.add_submenu(sub, '줄 간격', icon='ph.rows')
-    gm.setMinimumWidth(110)
+    gm.setMinimumWidth(px(110))
     for label, val in gaps:
         menu_style.add_action(gm, label, lambda v=val: on_gap(v), checked=gap == val)
     return sub

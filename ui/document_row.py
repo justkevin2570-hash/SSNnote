@@ -5,7 +5,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt
 from db import (update_document)
-from .common import _base_path, themed_pixmap
+from .common import _base_path, themed_pixmap, px
 from .widgets import SmartDocLineEdit
 from .theme import T, tc, tct
 
@@ -72,7 +72,7 @@ class DocumentRow(QWidget):
         btn_edit = QPushButton()
         btn_edit.setIcon(QIcon(themed_pixmap(_edit_icon_path).scaled(15, 16, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)))
         btn_edit.setIconSize(QSize(15, 16))
-        btn_edit.setFixedSize(17, 18)
+        btn_edit.setFixedSize(px(17), px(18))
         btn_edit.setToolTip('')
         btn_edit.setCursor(Qt.PointingHandCursor)
         btn_edit.setStyleSheet(f"""
@@ -93,7 +93,7 @@ class DocumentRow(QWidget):
         btn_edit_num = QPushButton()
         btn_edit_num.setIcon(QIcon(themed_pixmap(_edit_icon_path).scaled(15, 16, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)))
         btn_edit_num.setIconSize(QSize(15, 16))
-        btn_edit_num.setFixedSize(17, 18)
+        btn_edit_num.setFixedSize(px(17), px(18))
         btn_edit_num.setToolTip('')
         btn_edit_num.setCursor(Qt.PointingHandCursor)
         btn_edit_num.setStyleSheet(f"""
@@ -173,7 +173,7 @@ class DocumentRow(QWidget):
         btn_del = QPushButton()
         btn_del.setIcon(QIcon(themed_pixmap(_del_icon_path).scaled(18, 18, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
         btn_del.setIconSize(QSize(18, 18))
-        btn_del.setFixedSize(22, 26)
+        btn_del.setFixedSize(px(22), px(26))
         btn_del.setStyleSheet(f"""
             QPushButton {{
                 background: transparent;
