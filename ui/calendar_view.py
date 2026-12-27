@@ -7,7 +7,8 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, QDate, QEvent, QPoint, QPointF, QRectF, QSettings, QSize, pyqtSignal
 from PyQt5.QtGui import QFont, QFontMetrics, QMouseEvent
-from .common import px, icon_png
+from .common import load_jua, px, icon_png
+from . import calendar_themes as ct
 
 from .theme import DARK as _DARK
 
@@ -31,21 +32,34 @@ class P:
 
 
 class CR:
-    """새 달력 색 (크림): 창 바탕 · 주말 · 옆 패널은 따뜻한 크림, 날짜 칸은 흰색."""
-    BG, CELL, CELL_LINE, WKEND = '#FFFDF8', '#FFFFFF', '#F3EADA', '#FFFBF2'
-    SIDE, SIDE_LINE, BTN_LINE, HOVER = '#FFF7E6', '#F2E6CC', '#EDE3CF', '#FFF5E1'
-    TEXT, TEXT2, MUTED, FAINT = '#2B2A27', '#37352F', '#A39478', '#CFC6B4'
-    TODAY, TODAY_BG, SEL_LINE = '#F59E0B', '#FFFBEB', '#E2C98F'
-    SUN, SAT, DANGER = '#D44C47', '#337EA9', '#D93025'
-    PIN_BG, PIN_LINE, PIN_TEXT = '#EEF2FF', '#C7D2FE', '#4F46E5'
-    # 업무 알약: (바탕, 글자, 점)
+    """달력 창 색. 달마다 다른 수채화 색표(calendar_themes)를 use_theme()가 채운다."""
+    CARD = '#FFFFFF'
+    DANGER = '#96203F'
+    # 뜻이 있는 업무 색은 열두 달 모두 같다: (바탕, 글자, 점)
     CHIP = {
-        'norm': ('#F7F1E4', '#2B2A27', '#A8A08F'),
-        'soon': ('#FFF1E6', '#8F3A04', '#F76B15'),
-        'over': ('#FDECEC', '#A11A17', '#E5484D'),
-        'star': ('#FEF6D8', '#6B4700', '#E9A23B'),
-        'done': (None, '#B0AFAB', '#D6D5D2'),
+        'soon': ('#FCE4D5', '#7C3B17', '#EB955F'),
+        'over': ('#FAD9E0', '#8C2542', '#DB627F'),
+        'star': ('#FBF1C9', '#5F4800', '#DFB443'),
     }
+
+
+def use_theme(month: int):
+    """그 달의 색을 CR에 채운다 (다음에 만드는 칸 · 줄부터 쓰인다)."""
+    t = ct.THEMES[month]
+    CR.MONTH = month
+    CR.TEXT = CR.TEXT2 = t['ink']
+    CR.MUTED = ct.mix(t['ink'], '#FFFFFF', .16)          # 그림 위에서도 읽히게 조금만 옅게
+    CR.FAINT = ct.mix(t['ink'], '#FFFFFF', .27)
+    CR.LINE, CR.WKEND, CR.SUN, CR.SAT = t['line'], t['weekend'], t['sun'], t['sat']
+    CR.TODAY_BG, CR.TODAY_LINE, CR.BLOB, CR.BLOB_TEXT = t['today'], t['today_line'], t['blob'], t['blob_text']
+    CR.ACCENT = t['accent']
+    CR.SEL_LINE = ct.mix(t['accent'], t['ink'], .15)
+    CR.HOVER = ct.mix('#FFFFFF', t['line'], .28)
+    CR.CHIP['norm'] = (t['chip'], t['ink'], t['dot'])
+    CR.CHIP['done'] = (None, ct.mix(t['ink'], '#FFFFFF', .36), t['line'])
+
+
+use_theme(date.today().month)
 
 
 def chip_kind(task, today=None) -> str:
@@ -117,6 +131,20 @@ def _tf(pt, weight=QFont.Normal):
     return _ui_font(pt * _TASK_SCALE[0], weight)
 
 
+def _jf(pt):
+    """달력의 둥근 글꼴(주아): 연도 · 달 · 요일 · 날짜 숫자 · 단추."""
+    load_jua()
+    f = QFont('Jua')
+    f.setFamilies(['Jua', 'Pretendard GOV', 'Malgun Gothic'])
+    f.setPointSizeF(pt)
+    return f
+
+
+def _cjf(pt):
+    """둥근 글꼴 + Aa → 날짜 · 요일 글자 크기."""
+    return _jf(pt * _TEXT_SCALE[0])
+
+
 def _ui_font(pt, weight=QFont.Normal):
     f = QFont('Pretendard GOV', 10)
     f.setFamilies(['Pretendard GOV', 'Pretendard', 'Malgun Gothic'])
@@ -162,7 +190,7 @@ def _primary_button(text):
 
 def chip_height(lines=1):
     fm = QFontMetrics(_tf(10, QFont.Medium))
-    return fm.height() * (2 if lines == 2 else 1) + 8
+    return fm.height() * (2 if lines == 2 else 1) + px(8)
 
 
 def split_two_lines(text, fm, width):
@@ -220,10 +248,9 @@ class TaskButton(QPushButton):
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         bg, fg, dot = CR.CHIP[self.kind]
 
-        def fade(col):                     # 다른 달: 흰 바탕 쪽으로 섞어 옅게 (글자는 그대로 선명)
+        def fade(col, k=0.5):              # 다른 달: 흰 바탕 쪽으로 섞어 옅게 (글자는 그대로 선명)
             c = QColor(col)
             if self.faded:
-                k = 0.5
                 c = QColor(int(c.red() + (255 - c.red()) * k), int(c.green() + (255 - c.green()) * k),
                            int(c.blue() + (255 - c.blue()) * k))
             return c
@@ -232,25 +259,25 @@ class TaskButton(QPushButton):
             c = fade(bg)
             if self._hover:
                 c = c.darker(104)
-            p.setBrush(c)
-            p.drawRoundedRect(r, 6, 6)
+            ct.paint_wash(p, r, c, dot, self.full_text, radius=px(8), edge=.5)
+            p.setPen(Qt.NoPen)
         elif self._hover:
             p.setBrush(QColor(CR.HOVER))
-            p.drawRoundedRect(r, 6, 6)
+            p.drawRoundedRect(r, px(8), px(8))
         p.setBrush(fade(dot))
-        cy, cx = r.center().y(), 9.0
+        cy, cx, k = r.center().y(), float(px(10)), px(10) / 10
         if self.kind == 'star':                          # ★ 중요: 작은 마름모
-            p.drawPolygon(QPolygonF([QPointF(cx, cy - 4), QPointF(cx + 4, cy), QPointF(cx, cy + 4), QPointF(cx - 4, cy)]))
+            p.drawPolygon(QPolygonF([QPointF(cx, cy - 4.5 * k), QPointF(cx + 4.5 * k, cy), QPointF(cx, cy + 4.5 * k), QPointF(cx - 4.5 * k, cy)]))
         else:
-            p.drawEllipse(QPointF(cx, cy), 3, 3)
+            p.drawEllipse(QPointF(cx, cy), 3.2 * k, 3.2 * k)
         f = QFont(self.font())
-        if self.kind == 'star':
+        if self.kind != 'done':
             f.setWeight(QFont.DemiBold)
         f.setStrikeOut(self.kind == 'done')
         p.setFont(f)
-        p.setPen(fade(fg))
+        p.setPen(fade(fg, 0.25))
         fm = QFontMetrics(f)
-        text_rect = self.rect().adjusted(18, 0, -6, 0)
+        text_rect = self.rect().adjusted(px(18), 0, -px(4), 0)
         tw = max(10, text_rect.width())
         if self.lines == 2:
             first, rest = split_two_lines(self.full_text, fm, tw)
@@ -307,56 +334,67 @@ class DayCellWidget(QFrame):
         self.setCursor(Qt.ArrowCursor if is_other_month else Qt.PointingHandCursor)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(7, 7, 7, 6)
-        layout.setSpacing(3)
+        layout.setContentsMargins(px(6), px(6), px(6), px(7))
+        layout.setSpacing(px(3))
 
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         self.day_label = QLabel(str(day_number))
-        self.day_label.setFont(_cf(10.5, QFont.Bold if is_today else QFont.DemiBold))
+        self.day_label.setFont(_cjf(13))
         self.day_label.setAlignment(Qt.AlignCenter)
-        d = QFontMetrics(self.day_label.font()).height() + 4
-        if is_today:                                     # 오늘: 주황 동그라미 안에 흰 숫자
-            self.day_label.setFixedSize(d, d)
-            self.day_label.setStyleSheet(f"QLabel {{ color: #FFFFFF; background: {CR.TODAY}; border-radius: {d // 2}px; }}")
-        else:
-            color = (CR.FAINT if is_other_month else CR.SUN if col == 0 else CR.SAT if col == 6 else CR.TEXT2)
-            self.day_label.setFixedHeight(d)
-            self.day_label.setStyleSheet(f"QLabel {{ color: {color}; background: transparent; padding: 0 3px; }}")
+        d = QFontMetrics(self.day_label.font()).height() + px(6)
+        color = (CR.BLOB_TEXT if is_today else CR.FAINT if is_other_month
+                 else CR.SUN if col == 0 else CR.SAT if col == 6 else CR.TEXT)
+        self.day_label.setFixedHeight(d)
+        if is_today:                                     # 오늘: 물감 번짐 위에 숫자 (paintEvent)
+            self.day_label.setFixedWidth(d + px(2))
+        self.day_label.setStyleSheet(f"QLabel {{ color: {color}; background: transparent;"
+                                     f" padding: {px(3)}px {0 if is_today else px(5)}px 0 {0 if is_today else px(5)}px; }}")
         top.addWidget(self.day_label, 0, Qt.AlignLeft | Qt.AlignTop)
         top.addStretch()
         layout.addLayout(top)
 
         self.task_layout = QVBoxLayout()
-        self.task_layout.setSpacing(3)
+        self.task_layout.setSpacing(px(3))
         layout.addLayout(self.task_layout)
         layout.addStretch()
-        self._apply_style()
+        self._hover = False
 
-    def _apply_style(self):
-        """둥근 카드 칸: 흰 바탕 · 옅은 크림 테두리. 주말은 크림 바탕, 오늘은 주황 테두리, 고른 날은 진한 크림 테두리,
-        다른 달은 바탕 · 테두리 없이."""
+    def paintEvent(self, e):
+        """물감이 번진 종이 칸. 주말은 옅은 색, 오늘은 진한 테두리와 숫자 뒤 번짐, 고른 날은 강조색 테두리, 다른 달은 바탕 없이."""
         if self._other:
-            self.setStyleSheet("QFrame#DayCell { background: transparent; border: 1px solid transparent; border-radius: 10px; }")
             return
-        bg = CR.TODAY_BG if self._today else (CR.WKEND if self._weekend else CR.CELL)
+        from PyQt5.QtGui import QPainter
+        p = QPainter(self)
+        seed = self.date_str
         if self._today:
-            border = f'2px solid {CR.TODAY}'
-        elif self._selected:
-            border = f'2px solid {CR.SEL_LINE}'
+            ct.paint_wash(p, self.rect(), CR.TODAY_BG, CR.TODAY_LINE, seed, base=px(3), edge=1.5,
+                          border=CR.TODAY_LINE, border_w=px(10) / 10 * 2.2)
+            ct.paint_wash(p, self.day_label.geometry(), CR.BLOB, CR.TODAY_LINE, 'blob' + seed,
+                          radius=self.day_label.height() / 2, amp=px(10) / 10 * .7)
         else:
-            border = f'1px solid {CR.CELL_LINE}'
-        self.setStyleSheet(f"QFrame#DayCell {{ background: {bg}; border: {border}; border-radius: 10px; }}"
-                           f"QFrame#DayCell:hover {{ background: {CR.HOVER}; }}")
+            fill = ct.alpha(CR.WKEND, 208) if self._weekend else ct.alpha(CR.CARD, 214)
+            if self._hover:
+                fill = ct.alpha(CR.HOVER, 240)
+            ct.paint_wash(p, self.rect(), fill, CR.LINE, seed, base=px(3),
+                          border=CR.SEL_LINE if self._selected else None,
+                          border_w=px(10) / 10 * 2 if self._selected else 0)
+        p.end()
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
+        super().leaveEvent(e)
 
     def set_selected(self, on: bool):
         if self._selected != on:
             self._selected = on
-            self._apply_style()
-
-    def set_edges(self, right: bool, bottom: bool):
-        """(예전 표 모양의 칸 선 — 카드 칸으로 바뀌어 이제는 모양만 다시 칠함)"""
-        self._apply_style()
+            self.update()
 
     def clear_tasks(self):
         self._tasks = []
@@ -381,8 +419,9 @@ class DayCellWidget(QFrame):
         lbl = QLabel(f'+{n}개 더')
         lbl.setCursor(Qt.PointingHandCursor)
         lbl.setFont(_cf(8.5, QFont.DemiBold))
-        lbl.setStyleSheet(f"QLabel {{ color: #6B6458; background: #F1EADB; border-radius: 8px; padding: 1px 8px; }}"
-                          f"QLabel:hover {{ background: #E9DFCB; color: {CR.TEXT}; }}")
+        lbl.setStyleSheet(f"QLabel {{ color: {CR.TEXT}; background: {CR.CHIP['norm'][0]}; border-radius: {px(8)}px;"
+                          f" padding: 1px {px(8)}px; }}"
+                          f"QLabel:hover {{ background: {CR.LINE}; }}")
         lbl.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         lbl.mousePressEvent = lambda e: self.overflow_clicked.emit(self.date_str)
         return lbl
@@ -395,19 +434,23 @@ class DayCellWidget(QFrame):
             return []
         fm = QFontMetrics(_tf(10, QFont.Medium))
         wrap = _TASK_SCALE[0] >= WRAP_FROM - 1e-6
-        text_w = max(10, self.width() - 14 - 24)                 # 칸 여백 · 점 자리 빼고
-        avail = self.height() - (self.day_label.sizeHint().height() + 6 + 6 + 3)
-        more_h = QFontMetrics(_cf(8.5)).height() + 6
+        text_w = max(10, self.width() - px(12) - px(22))                 # 칸 여백 · 점 자리 빼고
+        avail = self.height() - (self.day_label.height() + px(6) + px(7) + px(3))
+        more_h = QFontMetrics(_cf(8.5)).height() + px(5)
         plan, used = [], 0
         for i, t in enumerate(tasks):
             lines = 2 if (wrap and fm.horizontalAdvance(t.get('name', '')) > text_w) else 1
-            h = chip_height(lines) + 3
+            h = chip_height(lines) + px(3)
             last = i == len(tasks) - 1
             need = used + h + (0 if last else more_h)
             if len(plan) >= self.MAX_VISIBLE or (need > avail and plan):
                 break
-            if need > avail and lines == 2 and used + chip_height(1) + 3 + (0 if last else more_h) <= avail:
-                lines, h = 1, chip_height(1) + 3                  # 두 줄은 안 들어가면 한 줄로라도
+            if need > avail and lines == 2 and used + chip_height(1) + px(3) + (0 if last else more_h) <= avail:
+                lines, h = 1, chip_height(1) + px(3)                  # 두 줄은 안 들어가면 한 줄로라도
+            elif need > avail:                                       # 첫 업무부터 빠듯한 칸 (글자를 아주 크게)
+                lines, h = 1, chip_height(1) + px(3)
+                if not last and h + more_h > avail + px(5):
+                    break                                            # 겹쳐 보이느니 「+N개 더」만
             plan.append((t, lines))
             used += h
         return plan
@@ -454,23 +497,18 @@ class DetailTaskRow(QWidget):
     def __init__(self, task, parent=None):
         super().__init__(parent)
         self.setObjectName('DetailTaskRow')
-        self.setAttribute(Qt.WA_StyledBackground, True)
         past = task.get('_source') == 'history'
         done = past or bool(task.get('strikethrough'))
-        self.setStyleSheet(
-            f"QWidget#DetailTaskRow {{ background: {'transparent' if past else CR.CELL}; border-radius: 10px;"
-            f" border: 1px {'dashed' if past else 'solid'} {CR.CELL_LINE}; }}"
-            f"QWidget#DetailTaskRow:hover {{ border: 1px solid {CR.SEL_LINE}; }}"
-        )
+        self._past, self._hover, self._seed = past, False, f"{task.get('id')}{task.get('name')}"
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 10, 8, 10)
-        layout.setSpacing(9)
+        layout.setContentsMargins(px(14), px(11), px(10), px(14))
+        layout.setSpacing(px(9))
 
         name_font = _tf(10.5, QFont.DemiBold)
         star = QLabel('★' if task.get('priority') else '☆')
         star.setFont(_tf(11.5))
         star.setFixedHeight(QFontMetrics(name_font).height())
-        star.setStyleSheet(f"color: {'#E9A23B' if (task.get('priority') and not done) else CR.FAINT}; background: transparent; border: none;")
+        star.setStyleSheet(f"color: {'#DDAF35' if (task.get('priority') and not done) else CR.FAINT}; background: transparent; border: none;")
         layout.addWidget(star, 0, Qt.AlignTop)
 
         text_col = QVBoxLayout()
@@ -503,7 +541,7 @@ class DetailTaskRow(QWidget):
             tag = QLabel('지난 업무')
             tag.setFont(_tf(8.5, QFont.Medium))
             tag.setToolTip('업무 목록에서 지운 업무예요. 지난 기록에서 되살리거나 완전히 지울 수 있어요.')
-            tag.setStyleSheet(f"color: {CR.MUTED}; background: #F1EADB; border-radius: 4px; padding: 2px 6px; border: none;")
+            tag.setStyleSheet(f"color: {CR.MUTED}; background: {CR.CHIP['norm'][0]}; border-radius: {px(6)}px; padding: 2px {px(6)}px; border: none;")
             layout.addLayout(text_col, 1)
             layout.addWidget(tag, 0, Qt.AlignTop)
             return
@@ -515,18 +553,21 @@ class DetailTaskRow(QWidget):
             from .dates import calc_dday
             dd = calc_dday(dl)
             kind = chip_kind(task)
-            col = {'over': '#E5484D', 'soon': '#F76B15', 'star': '#F76B15' if dd == 'D-day' else '#E9A23B'}.get(kind, '#B8AE9A')
+            near = dd == 'D-day'
+            bg, fg = {'over': ('#C93A5C', '#FFFFFF'), 'soon': ('#C9571F', '#FFFFFF'),
+                      'star': ('#C9571F', '#FFFFFF') if near else ('#F6DE92', '#5F4800')}.get(kind, (CR.CHIP['norm'][0], CR.TEXT))
             pill = QLabel(dd.replace('D+', 'D+') + (' 지남' if dd.startswith('D+') else ''))
-            pill.setFont(_tf(8.5, QFont.Bold))
-            ph = QFontMetrics(pill.font()).height() + 4
+            pill.setFont(_jf(9.5 * _TASK_SCALE[0]))
+            ph = QFontMetrics(pill.font()).height() + px(5)
             pill.setFixedHeight(ph)
-            pill.setStyleSheet(f"color: #FFFFFF; background: {col}; border-radius: {ph // 2}px; padding: 0 8px; border: none;")
+            pill.setStyleSheet(f"color: {fg}; background: {bg}; border-radius: {ph // 2}px;"
+                               f" padding: {px(2)}px {px(9)}px 0 {px(9)}px; border: none;")
             right.addWidget(pill, 0, Qt.AlignRight)
         btns = QHBoxLayout()
         btns.setSpacing(0)
-        self._btn_edit = _icon_button('ph.pencil-simple', '편집', 26)
+        self._btn_edit = _icon_button('ph.pencil-simple', '편집', px(26))
         self._btn_edit.clicked.connect(self.edit_requested)
-        self._btn_del = _icon_button('ph.trash', '삭제', 26)
+        self._btn_del = _icon_button('ph.trash', '삭제', px(26))
         self._btn_del.clicked.connect(self.delete_requested)
         for b_ in (self._btn_edit, self._btn_del):
             b_.setStyleSheet(b_.styleSheet().replace(f"background: {P.CHIP}", f"background: {CR.HOVER}"))
@@ -543,13 +584,25 @@ class DetailTaskRow(QWidget):
             full = lbl.toolTip()
             lbl.setText(QFontMetrics(lbl.font()).elidedText(full, Qt.ElideRight, max(20, lbl.width())))
 
+    def paintEvent(self, e):
+        from PyQt5.QtGui import QPainter
+        p = QPainter(self)
+        fill = ct.alpha(CR.CARD, 150 if self._past else 236)
+        ct.paint_wash(p, self.rect(), fill, CR.LINE, self._seed, base=0 if self._past else px(3),
+                      border=CR.SEL_LINE if self._hover else None, border_w=px(10) / 10 * 1.5 if self._hover else 0)
+        p.end()
+
     def enterEvent(self, e):
+        self._hover = True
+        self.update()
         for b_ in (getattr(self, '_btn_edit', None), getattr(self, '_btn_del', None)):
             if b_ is not None:
                 b_.setVisible(True)
         super().enterEvent(e)
 
     def leaveEvent(self, e):
+        self._hover = False
+        self.update()
         for b_ in (getattr(self, '_btn_edit', None), getattr(self, '_btn_del', None)):
             if b_ is not None:
                 b_.setVisible(False)
@@ -570,11 +623,9 @@ class DayDetailPanel(QWidget):
 
     def _build_ui(self):
         self.setObjectName('DayDetailPanel')
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet(f"QWidget#DayDetailPanel {{ background: {CR.SIDE}; border-left: 1px solid {CR.SIDE_LINE}; }}")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 12, 14, 14)
-        layout.setSpacing(8)
+        layout.setContentsMargins(px(18), px(12), px(12), px(14))
+        layout.setSpacing(px(6))
 
         # 맨 위 줄: (창 단추 자리 ─ ✕) — 달력 창이 채운다
         self.top_bar = QHBoxLayout()
@@ -584,51 +635,63 @@ class DayDetailPanel(QWidget):
         layout.addLayout(self.top_bar)
 
         self._kicker = QLabel()
-        self._kicker.setFont(_cf(9.5, QFont.DemiBold))
-        self._kicker.setStyleSheet(f"color: {CR.TODAY}; background: transparent; border: none;")
         layout.addWidget(self._kicker)
         self._date_label = QLabel()
-        self._date_label.setFont(_cf(16, QFont.Bold))
-        self._date_label.setStyleSheet(f"color: {CR.TEXT}; background: transparent; border: none;")
         layout.addWidget(self._date_label)
         self._count_label = QLabel()
-        self._count_label.setFont(_cf(9))
-        self._count_label.setStyleSheet(f"color: {CR.MUTED}; background: transparent; border: none;")
         layout.addWidget(self._count_label)
-        layout.addSpacing(4)
+        layout.addSpacing(px(4))
 
-        scroll = QScrollArea()
+        scroll = self._scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }"
-                             "QScrollBar:vertical { width: 6px; background: transparent; }"
-                             f"QScrollBar::handle:vertical {{ background: {CR.SIDE_LINE}; border-radius: 3px; min-height: 30px; }}"
-                             "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }")
         self._task_container = QWidget()
         self._task_container.setStyleSheet("background: transparent;")
         self._task_list_layout = QVBoxLayout(self._task_container)
-        self._task_list_layout.setSpacing(8)
-        self._task_list_layout.setContentsMargins(0, 0, 4, 0)
+        self._task_list_layout.setSpacing(px(6))
+        self._task_list_layout.setContentsMargins(0, 0, px(4), 0)
         self._btn_add = QPushButton('＋  이 날에 업무 추가')
-        self._btn_add.setFont(_cf(10, QFont.Medium))
         self._btn_add.setCursor(Qt.PointingHandCursor)
-        self._btn_add.setStyleSheet(
-            f"QPushButton {{ text-align: left; padding: 10px 12px; color: {CR.MUTED}; background: transparent;"
-            f" border: 1.5px dashed #DCCFB4; border-radius: 10px; }}"
-            f"QPushButton:hover {{ color: {CR.TEXT}; background: #FFFDF6; border-color: {CR.SEL_LINE}; }}")
         self._btn_add.clicked.connect(self._on_add_task)
         self._task_list_layout.addWidget(self._btn_add)
         self._task_list_layout.addStretch()
         scroll.setWidget(self._task_container)
         layout.addWidget(scroll, 1)
 
+        self.apply_fonts()
+        self.restyle()
+
+    def paintEvent(self, e):
+        from PyQt5.QtGui import QColor, QPainter
+        p = QPainter(self)
+        ct.paint_art(p, self, CR.MONTH, 'side')
+        p.fillRect(0, 0, 1, self.height(), QColor(CR.LINE))
+        p.end()
+
+    def restyle(self):
+        """달의 색이 바뀐 뒤: 머리 글자 · 추가 단추 · 스크롤 막대 색 (할 일 줄은 load에서 새로 만듦)."""
+        plain = 'background: transparent; border: none;'
+        self._date_label.setStyleSheet(f"color: {CR.TEXT}; {plain}")
+        self._count_label.setStyleSheet(f"color: {CR.TEXT}; {plain}")
+        self._kicker.setStyleSheet(f"color: {CR.TEXT}; {plain}")
+        self._scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            f"QScrollBar:vertical {{ width: {px(6)}px; background: transparent; }}"
+            f"QScrollBar::handle:vertical {{ background: {CR.LINE}; border-radius: {px(6) // 2}px; min-height: {px(30)}px; }}"
+            "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }")
+        self._btn_add.setStyleSheet(
+            f"QPushButton {{ text-align: left; padding: {px(12)}px {px(14)}px {px(9)}px {px(14)}px; color: {CR.TEXT};"
+            f" background: rgba(255,255,255,190); border: {px(2)}px dashed {CR.ACCENT}; border-radius: {px(12)}px; }}"
+            f"QPushButton:hover {{ background: rgba(255,255,255,225); }}")
+        self.update()
+
     def apply_fonts(self):
-        """글자 크기(가ᴬ)를 바꾼 뒤: 머리 글자와 [＋ 추가] 단추를 다시 (할 일 줄은 load에서 새로 만듦)."""
-        self._kicker.setFont(_cf(9.5, QFont.DemiBold))
-        self._date_label.setFont(_cf(16, QFont.Bold))
-        self._count_label.setFont(_cf(9))
-        self._btn_add.setFont(_cf(10, QFont.Medium))
+        """글자 크기(Aa)를 바꾼 뒤: 머리 글자와 [＋ 추가] 단추를 다시 (할 일 줄은 load에서 새로 만듦)."""
+        self._kicker.setFont(_cjf(11.5))
+        self._date_label.setFont(_cjf(19))
+        self._count_label.setFont(_cf(9.5, QFont.Medium))
+        self._btn_add.setFont(_cjf(11))
 
     def load(self, date_str, tasks):
         self.current_date_str = date_str
@@ -638,7 +701,6 @@ class DayDetailPanel(QWidget):
             self._date_label.setText(f'{d.month}월 {d.day}일 ({weekday})')
             diff = (d - date.today()).days
             self._kicker.setText({0: '오늘', 1: '내일', -1: '어제'}.get(diff, f'{diff}일 뒤' if diff > 0 else f'{-diff}일 전'))
-            self._kicker.setStyleSheet(f"color: {CR.TODAY if diff == 0 else CR.MUTED}; background: transparent; border: none;")
         except (ValueError, AttributeError):
             self._date_label.setText(date_str)
             self._kicker.setText('')
@@ -884,6 +946,7 @@ class DayDetailDialog(QDialog):
         super().closeEvent(event)
 
 
+PANEL_FRAC = 0.264                          # 옆 패널 폭 ÷ 창 폭
 PIN_KEY = 'calendar_pin'                    # 'none' · 'top'(항상 위에) · 'desktop'(바탕화면에 붙이기)
 STARTUP_KEY = 'calendar_on_startup'         # '1'이면 서서니 노트를 켤 때 달력도 연다
 PIN_MODES = (('none', '고정 안 함', '보통 창처럼'),
@@ -914,48 +977,51 @@ def set_startup(on: bool):
     set_setting(STARTUP_KEY, '1' if on else '0')
 
 
-def _round_button(text, tip='', bold=True):
+def _btn_qss(bg='rgba(255,255,255,222)', line=None, color=None, hover=None, pad=0):
+    """통통한 물감 단추: 옅은 선 + 아래쪽만 두껍게."""
+    line = line or CR.LINE
+    return (f"QPushButton {{ background: {bg}; border: 1px solid {line}; border-bottom: {px(3)}px solid {line};"
+            f" border-radius: {px(16)}px; padding: {px(3)}px {pad}px 0 {pad}px; color: {color or CR.TEXT}; }}"
+            f"QPushButton:hover {{ background: {hover or CR.HOVER}; }}"
+            f"QPushButton:pressed {{ border-bottom-width: 1px; margin-top: {px(2)}px; }}")
+
+
+def _round_button(text, tip=''):
     b = QPushButton(text)
-    b.setFont(_ui_font(10, QFont.DemiBold if bold else QFont.Normal))
+    b.setFont(_jf(11.5))
     b.setCursor(Qt.PointingHandCursor)
     b.setToolTip(tip)
-    h = px(34)
-    b.setFixedHeight(h)
-    b.setStyleSheet(f"QPushButton {{ background: #FFFFFF; border: 1px solid {CR.BTN_LINE}; border-radius: {h // 2}px;"
-                    f" padding: 0 {px(14)}px; color: {CR.TEXT2}; }}"
-                    f"QPushButton:hover {{ background: {CR.HOVER}; }}"
-                    f"QPushButton:pressed {{ background: #F6EBD3; }}")
+    b.setFixedHeight(px(35))
     return b
 
 
 def _arrow_button(icon, tip):
-    import qtawesome as qta
     b = QPushButton()
-    b.setIcon(qta.icon(icon, color=CR.TEXT2))
+    b._icon_name = icon
     b.setIconSize(QSize(px(16), px(16)))
-    h = px(34)
-    b.setFixedSize(h, h)
+    b.setFixedSize(px(35), px(35))
     b.setToolTip(tip)
     b.setCursor(Qt.PointingHandCursor)
-    b.setStyleSheet(f"QPushButton {{ background: #FFFFFF; border: 1px solid {CR.BTN_LINE}; border-radius: {h // 2}px; }}"
-                    f"QPushButton:hover {{ background: {CR.HOVER}; }}"
-                    f"QPushButton:pressed {{ background: #F6EBD3; }}")
     return b
 
 
 def _window_button(icon, tip, danger=False):
     import qtawesome as qta
     b = QPushButton()
-    b.setIcon(qta.icon(icon, color='#6B6458'))
     b.setIconSize(QSize(px(14), px(14)))
     b.setFixedSize(px(38), px(30))
     b.setToolTip(tip)
     b.setCursor(Qt.PointingHandCursor)
-    hover = '#E5484D' if danger else '#F1E6CF'
-    b.setStyleSheet(f"QPushButton {{ background: transparent; border: none; border-radius: 8px; }}"
+    hover = '#C93A5C' if danger else 'rgba(255,255,255,170)'
+    b.setStyleSheet(f"QPushButton {{ background: transparent; border: none; border-radius: {px(8)}px; }}"
                     f"QPushButton:hover {{ background: {hover}; }}")
+
+    def recolor():
+        b._icons = (qta.icon(icon, color=CR.TEXT), qta.icon(icon, color='#FFFFFF'))
+        b.setIcon(b._icons[0])
+    b.recolor = recolor
+    recolor()
     if danger:
-        b._icons = (qta.icon(icon, color='#6B6458'), qta.icon(icon, color='#FFFFFF'))
         b.enterEvent = lambda e, b=b: b.setIcon(b._icons[1])
         b.leaveEvent = lambda e, b=b: b.setIcon(b._icons[0])
     return b
@@ -963,13 +1029,13 @@ def _window_button(icon, tip, danger=False):
 
 class _PinButton(QPushButton):
     """📌 고정 ▾ 단추. 핀 · 꺾쇠는 이모지 글자 대신 벡터 아이콘을 직접 그려 화면 배율에서도 또렷하게.
-    고정 중이면 꽉 찬 보라 핀 · 보라 글자."""
+    고정 중이면 꽉 찬 핀 · 그 달의 오늘 색 바탕."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.label = '고정'
         self.on = False
-        self.setFont(_ui_font(10, QFont.DemiBold))
+        self.setFont(_jf(11.5))
 
     def set_state(self, label, on):
         self.label, self.on = label, on
@@ -982,7 +1048,7 @@ class _PinButton(QPushButton):
     def sizeHint(self):
         fm = QFontMetrics(self.font())
         ic = self._icon_px()
-        return QSize(px(14) + ic + px(6) + fm.horizontalAdvance(self.label) + px(6) + px(10) + px(14), px(34))
+        return QSize(px(14) + ic + px(6) + fm.horizontalAdvance(self.label) + px(6) + px(10) + px(14), px(35))
 
     def minimumSizeHint(self):
         return self.sizeHint()
@@ -995,7 +1061,7 @@ class _PinButton(QPushButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
-        color = CR.PIN_TEXT if self.on else CR.TEXT2
+        color = CR.BLOB_TEXT if self.on else CR.TEXT
         ic = self._icon_px()
         x = px(14)
         cy = self.height() // 2
@@ -1006,7 +1072,7 @@ class _PinButton(QPushButton):
         p.setPen(QColor(color))
         fm = QFontMetrics(self.font())
         tw = fm.horizontalAdvance(self.label)
-        p.drawText(QRect(x, 0, tw + 2, self.height()), Qt.AlignVCenter | Qt.AlignLeft, self.label)
+        p.drawText(QRect(x, px(2), tw + 2, self.height() - px(3)), Qt.AlignVCenter | Qt.AlignLeft, self.label)
         x += tw + px(6)
         cs = px(10)
         qta.icon('ph.caret-down-bold', color=color).paint(p, QRect(x, cy - cs // 2, cs, cs))
@@ -1032,7 +1098,9 @@ class _HeaderBar(QWidget):
         self._right.setGeometry(self.width() - rw.width(), (h - rw.height()) // 2, rw.width(), rw.height())
         cw = self._center.sizeHint()
         x = (self.width() - cw.width()) // 2
-        x = max(x, lw.width() + px(12))                    # 창이 좁으면 왼쪽과 겹치지 않게
+        lo, hi = lw.width(), self.width() - rw.width() - cw.width()
+        if x < lo + px(12) or x > hi - px(12):             # 창이 좁으면 왼쪽 · 오른쪽 사이 한가운데로 (겹치지 않게)
+            x = max(lo, (lo + hi) // 2)
         self._center.setGeometry(x, (h - cw.height()) // 2, cw.width(), cw.height())
 
     def _place(self):
@@ -1041,8 +1109,18 @@ class _HeaderBar(QWidget):
         self.resizeEvent(QResizeEvent(self.size(), self.size()))
 
 
+class _ArtPane(QWidget):
+    """달력 쪽 바탕: 그 달의 수채화를 창 크기에 맞춰 그린다."""
+
+    def paintEvent(self, e):
+        from PyQt5.QtGui import QPainter
+        p = QPainter(self)
+        ct.paint_art(p, self, CR.MONTH, 'main')
+        p.end()
+
+
 class NativeCalendarDialog(QDialog):
-    """월간 달력 창 (크림 디자인). Windows 제목표시줄 없이 머리줄이 대신하고, 오른쪽에 고른 날의 할 일 패널.
+    """월간 달력 창 (달마다 바뀌는 수채화 디자인). Windows 제목표시줄 없이 머리줄이 대신하고, 오른쪽에 고른 날의 할 일 패널.
     📌 고정: 고정 안 함 · 항상 위에 · 바탕화면에 붙이기(다른 창 아래 · 위치 잠금)."""
 
     def __init__(self, open_windows, parent=None):
@@ -1058,6 +1136,8 @@ class NativeCalendarDialog(QDialog):
         _TEXT_SCALE[0] = load_text_scale()
         _TASK_SCALE[0] = load_task_scale()
         self._lock_frame = False
+        self._theme_mode = ct.load_mode()                # 'auto' 매달 바뀌기 · '1'~'12' 하나로 고정
+        use_theme(ct.theme_month(self._theme_mode, self._current_date.month))
         self.setMinimumSize(px(900), px(600))
         self._build_ui()
         self._apply_pin(self._pin, save=False)
@@ -1066,13 +1146,11 @@ class NativeCalendarDialog(QDialog):
     # ── 화면 ─────────────────────────────────────────────────
     def _build_ui(self):
         self.setObjectName('CalWin')
-        self.setStyleSheet(f"QDialog#CalWin {{ background: {CR.BG}; }}")
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        main = QWidget()
-        main.setStyleSheet('background: transparent;')
+        main = self._main = _ArtPane()
         mv = QVBoxLayout(main)
         mv.setContentsMargins(px(26), px(18), px(22), px(18))
         mv.setSpacing(px(10))
@@ -1083,13 +1161,11 @@ class NativeCalendarDialog(QDialog):
         lh.setContentsMargins(0, 0, 0, 0)
         lh.setSpacing(px(10))
         self._year_label = QLabel()
-        self._year_label.setFont(_ui_font(18, QFont.Bold))
-        self._year_label.setStyleSheet(f"color: {CR.TEXT2}; background: transparent;")
+        self._year_label.setFont(_jf(19.5))
         lh.addWidget(self._year_label)
         self._info_label = QLabel()
         self._info_label.setTextFormat(Qt.RichText)
-        self._info_label.setFont(_ui_font(10, QFont.Medium))
-        self._info_label.setStyleSheet(f"color: {CR.MUTED}; background: transparent;")
+        self._info_label.setFont(_ui_font(10, QFont.DemiBold))
         lh.addWidget(self._info_label)
 
         # 가운데: ‹ 11월 ›
@@ -1100,9 +1176,8 @@ class NativeCalendarDialog(QDialog):
         self.btn_prev = _arrow_button('ph.caret-left-bold', '지난 달')
         self.btn_prev.clicked.connect(self._prev_month)
         self._month_title = QLabel()
-        self._month_title.setFont(_ui_font(22, QFont.Bold))
+        self._month_title.setFont(_jf(25))
         self._month_title.setAlignment(Qt.AlignCenter)
-        self._month_title.setStyleSheet(f"color: {CR.TEXT}; background: transparent;")
         self._month_title.setFixedWidth(QFontMetrics(self._month_title.font()).horizontalAdvance('12월') + px(24))
         self.btn_next = _arrow_button('ph.caret-right-bold', '다음 달')
         self.btn_next.clicked.connect(self._next_month)
@@ -1116,21 +1191,15 @@ class NativeCalendarDialog(QDialog):
         rh.setContentsMargins(0, 0, 0, 0)
         rh.setSpacing(px(8))
         self.btn_today = _round_button('오늘', '이번 달 · 오늘로')
-        h = px(34)
-        self.btn_today.setStyleSheet(                       # 크림 바탕 (달력 색에 맞춤)
-            f"QPushButton {{ background: #FFF1D6; border: 1px solid #EAD7AE; border-radius: {h // 2}px;"
-            f" padding: 0 {px(14)}px; color: {CR.TEXT2}; }}"
-            f"QPushButton:hover {{ background: #FFE9BF; }}"
-            f"QPushButton:pressed {{ background: #F8DFAE; }}")
         self.btn_today.clicked.connect(self._go_today)
         rh.addWidget(self.btn_today)
         self.btn_pin = _PinButton()
         self.btn_pin.setCursor(Qt.PointingHandCursor)
-        self.btn_pin.setFixedHeight(px(34))
+        self.btn_pin.setFixedHeight(px(35))
         self.btn_pin.setToolTip('달력 고정: 고정 안 함 · 항상 위에 · 바탕화면에 붙이기')
         self.btn_pin.clicked.connect(self._show_pin_menu)
         rh.addWidget(self.btn_pin)
-        self.btn_size = _arrow_button('ph.text-aa-bold', '글자 크기 (업무 글자 · 날짜 · 요일 글자 따로)')
+        self.btn_size = _arrow_button('ph.text-aa-bold', '달력 그림 · 글자 크기')
         self.btn_size.clicked.connect(self._show_size_menu)
         rh.addWidget(self.btn_size)
 
@@ -1142,12 +1211,10 @@ class NativeCalendarDialog(QDialog):
         dow.setContentsMargins(2, px(4), 2, 0)
         dow.setSpacing(px(6))
         self._dow_labels = []
-        for i, name in enumerate(['일', '월', '화', '수', '목', '금', '토']):
+        for name in ['일', '월', '화', '수', '목', '금', '토']:
             lbl = QLabel(name)
             self._dow_labels.append(lbl)
-            lbl.setFont(_cf(9.5, QFont.DemiBold))
-            color = CR.SUN if i == 0 else (CR.SAT if i == 6 else CR.MUTED)
-            lbl.setStyleSheet(f"color: {color}; background: transparent; padding-left: 9px;")
+            lbl.setFont(_cjf(11.5))
             dow.addWidget(lbl, 1)
         mv.addLayout(dow)
 
@@ -1170,18 +1237,59 @@ class NativeCalendarDialog(QDialog):
         self._panel.top_bar.addWidget(self.btn_win_min)
         self._panel.top_bar.addWidget(self.btn_win_close)
         root.addWidget(self._panel)
+        self._restyle()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        w = max(px(300), min(px(420), int(self.width() * PANEL_FRAC)))   # 옆 패널은 창 폭의 비율로
+        if self._panel.width() != w:
+            self._panel.setFixedWidth(w)
+
+    # ── 달마다 바뀌는 그림 · 색 ───────────────────────────────
+    def _restyle(self):
+        """머리줄 · 요일 · 패널을 지금 달의 색으로 (칸 · 할 일 줄은 새로 만들 때 저절로)."""
+        import qtawesome as qta
+        for lbl in (self._year_label, self._month_title, self._info_label):
+            lbl.setStyleSheet(f"color: {CR.TEXT}; background: transparent;")
+        self._year_label.setStyleSheet(self._year_label.styleSheet() + f"padding-top: {px(4)}px;")
+        self._month_title.setStyleSheet(self._month_title.styleSheet() + f"padding-top: {px(5)}px;")
+        for i, lbl in enumerate(self._dow_labels):
+            color = CR.SUN if i == 0 else (CR.SAT if i == 6 else CR.TEXT)
+            lbl.setStyleSheet(f"color: {color}; background: transparent; padding-left: {px(12)}px;")
+        for b in (self.btn_prev, self.btn_next, self.btn_size):
+            b.setIcon(qta.icon(b._icon_name, color=CR.TEXT))
+            b.setStyleSheet(_btn_qss())
+        self.btn_today.setStyleSheet(_btn_qss(CR.BLOB, CR.TODAY_LINE, CR.BLOB_TEXT, CR.TODAY_BG, pad=px(15)))
+        for b in (self.btn_win_min, self.btn_win_close):
+            b.recolor()
+        self._update_pin_button()
+        self._panel.restyle()
+        self._main.update()
+
+    def _sync_theme(self):
+        """보고 있는 달(또는 고정한 달)의 그림으로. 바뀌었으면 True."""
+        m = ct.theme_month(self._theme_mode, self._current_date.month)
+        if m == CR.MONTH:
+            return False
+        use_theme(m)
+        self._restyle()
+        return True
+
+    def set_theme_mode(self, mode):
+        """달력 그림: 'auto' 매달 바뀌기 · '1'~'12' 하나로 고정. 고른 것을 기억한다."""
+        mode = str(mode)
+        if mode != 'auto' and mode not in {str(m) for m in ct.THEMES}:
+            return
+        self._theme_mode = mode
+        from db import set_setting
+        set_setting(ct.THEME_KEY, mode)
+        self._render_calendar()
 
     def _update_pin_button(self):
         on = self._pin != 'none'
         self.btn_pin.set_state(PIN_LABEL[self._pin], on)
         self.btn_pin.setAccessibleName(f'고정: {PIN_LABEL[self._pin]}')
-        h = px(34)
-        if on:
-            qss = (f"QPushButton {{ background: {CR.PIN_BG}; border: 1px solid {CR.PIN_LINE}; border-radius: {h // 2}px;"
-                   f" padding: 0 {px(14)}px; color: {CR.PIN_TEXT}; }} QPushButton:hover {{ background: #E0E7FF; }}")
-        else:
-            qss = (f"QPushButton {{ background: #FFFFFF; border: 1px solid {CR.BTN_LINE}; border-radius: {h // 2}px;"
-                   f" padding: 0 {px(14)}px; color: {CR.TEXT2}; }} QPushButton:hover {{ background: {CR.HOVER}; }}")
+        qss = _btn_qss(CR.BLOB, CR.TODAY_LINE, CR.BLOB_TEXT, CR.TODAY_BG) if on else _btn_qss()
         self.btn_pin.setStyleSheet(qss)
         self.btn_win_min.setVisible(False)                       # 작업 표시줄에 없는 창: 내리기 없음 (✕로 닫기)
         self._header._place()
@@ -1200,6 +1308,14 @@ class NativeCalendarDialog(QDialog):
     def _show_size_menu(self):
         from . import menu_style as ms
         menu = ms.make_menu(self)
+        sub = ms.add_submenu(menu, '달력 그림', icon='ph.palette')
+        ms.add_action(sub, '매달 바뀌기', lambda: self.set_theme_mode('auto'), checked=self._theme_mode == 'auto')
+        sub.addSeparator()
+        ms.add_header(sub, '하나로 고정')
+        for m, t in ct.THEMES.items():
+            ms.add_action(sub, f"{m}월  ·  {t['name']}", lambda k=m: self.set_theme_mode(k),
+                          checked=self._theme_mode == str(m))
+        menu.addSeparator()
         ms.add_header(menu, '업무 글자')
         for label, val in TEXT_SIZES:
             ms.add_action(menu, label, lambda v=val: self.set_task_scale(v),
@@ -1237,7 +1353,7 @@ class NativeCalendarDialog(QDialog):
 
     def _refresh_fonts(self):
         for lbl in self._dow_labels:
-            lbl.setFont(_cf(9.5, QFont.DemiBold))
+            lbl.setFont(_cjf(11.5))
         self._panel.apply_fonts()
         self._render_calendar()
         self._panel.load(self._selected, self._task_data.get(self._selected, []))
@@ -1359,6 +1475,8 @@ class NativeCalendarDialog(QDialog):
     def _render_calendar(self):
         from datetime import timedelta
         y, m = self._current_date.year, self._current_date.month
+        if self._sync_theme() and self._panel.current_date_str:           # 할 일 줄도 새 색으로
+            self._panel.load(self._panel.current_date_str, self._task_data.get(self._panel.current_date_str, []))
         self._year_label.setText(str(y))
         self._month_title.setText(f'{m}월')
         self._info_label.setText(self._month_info(y, m))

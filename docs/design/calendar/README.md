@@ -1,6 +1,6 @@
 # 달력 수채화 디자인 시안 (2026-12-27)
 
-앱에는 아직 넣지 않은 시안이다. 월마다 하나씩 쓰는 방식을 검토 중.
+앱의 달력에 들어간 디자인의 원본이다 (`ui/calendar_themes.py` · `assets/calendar`).
 
 | 파일 | 이름 | 색감 |
 |---|---|---|
@@ -18,3 +18,4 @@
 
 - `months.js`: 새로 그린 9달의 그림. `gen12.js`: 색표와 화면 틀. `node gen12.js 11` 처럼 달을 골라 만들 수 있다.
 - 유주는 `assets/yuju/hello.png` 를 그대로 쓴다.
+- 앱 그림 다시 뽑기: `node export_app.js && python3 export_app.py` → `assets/calendar/NN_main.jpg` · `NN_side.jpg`

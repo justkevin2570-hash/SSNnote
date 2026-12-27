@@ -16,6 +16,7 @@ a = Analysis(
         ('assets/위화살표.png', 'assets'),
         ('assets/popup_images', 'assets/popup_images'),
         ('assets/yuju', 'assets/yuju'),
+        ('assets/calendar', 'assets/calendar'),
         ('assets/tray.ico', 'assets'),
         ('assets/icon_doc.ico', 'assets'),
         ('assets/icon_budget.ico', 'assets'),
