@@ -58,7 +58,7 @@ from html import escape as html_escape  # noqa: E402
 import doc_attach  # 붙임 줄을 붙임 개수에 맞춤
 import doc_style   # 내 공문 스타일: 비슷한 저장 공문 + 나만의 작성 규칙을 AI에 함께 보냄
 from ui.theme import keep_light  # 예산·공문 창은 라이트 전용
-from ui.common import fit_to_screen, default_geometry, px, icon_png, icon_label, scaled_size, load_jua
+from ui.common import fit_to_screen, default_geometry, px, icon_png, icon_label, scaled_size, load_jua, _load_pretendard
 
 
 # ── 색 · 디자인 (⋯ → 디자인): 포스트잇(기본) · 하늘하늘. 틀과 기능은 같고 색과 모양만 다르다 ──
@@ -147,8 +147,10 @@ def apply_design(name: str) -> str:
     for k, v in _DESIGNS[name].items():
         setattr(C, k, v)
     C.NAME = name
-    if name == 'sky' and QApplication.instance() is not None:
-        load_jua()
+    if QApplication.instance() is not None:
+        _load_pretendard()                          # 다른 창이 먼저 안 불러왔어도 앱에 넣은 글꼴로
+        if name == 'sky':
+            load_jua()
     return name
 
 
@@ -199,32 +201,34 @@ def _chunky(sel, bg, edge, hover, color='', depth=3) -> str:
 
 def _sky_qss() -> str:
     """「하늘하늘」만의 모양 (공통 QSS 뒤에 덧붙인다)."""
+    # 주아는 제목 · 큰 단추 · 이름표에만. 획이 굵고 틈이 좁아 작은 단추에서는 ㄹ · ㅌ 받침이 뭉개진다 → 프리텐다드
     jua = "font-family: 'Jua', 'Pretendard'; font-weight: 400;"
+    small = f"font-family: {_FONT}; font-weight: 600;"
     chip = 'QPushButton#StartChip, QPushButton#TypeChip'
     main = 'QPushButton#Primary, QPushButton#SaveButton'
     return f"""
     QWidget#DocCentral {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #A9E0FF, stop:1 #E6F7FF); }}
     QFrame#Header {{ border-bottom: 4px solid #1F6CC4; }}
-    QPushButton {{ {jua} }}
+    QPushButton {{ {small} }}
     QLabel#WindowTitle {{ {jua} font-size: 16pt; padding-top: 3px; }}
     QLabel#FormKey {{ {jua} color: {C.ACCENT}; font-size: 11pt; padding: 3px 2px 0 14px; }}
     QLabel#AskLabel {{ {jua} color: {C.ACCENT}; font-size: 12pt; }}
     QLabel#StartHint {{ color: {C.MUTED}; padding: 0 4px; }}
     {_chunky('QPushButton', C.SURFACE, '#C3DAF0', '#F6FBFF', '#2F5487')}
-    QPushButton#StartChip, QPushButton#TypeChip, QPushButton#SavedDocs, QPushButton#Chip {{ padding-top: 3px; }}
+    QPushButton#StartChip, QPushButton#TypeChip, QPushButton#SavedDocs, QPushButton#Chip {{ padding-top: 1px; }}
     QPushButton:disabled {{ background: #F2F8FD; border: none; border-bottom: 3px solid #DCEAF6; color: {C.FAINT}; }}
     QPushButton#Ghost, QPushButton#More, QPushButton#WinButton {{ background: transparent; border: none; color: white; }}
     QPushButton#Ghost:hover, QPushButton#More:hover, QPushButton#WinButton:hover {{
         background: rgba(255,255,255,0.20); border: none; border-radius: 10px; color: white; }}
     QPushButton#WinButton[close="true"]:hover {{ background: #E5484D; }}
     {_chunky(chip, C.SURFACE, '#C3DAF0', '#F6FBFF', '#2F5487')}
-    {chip} {{ {jua} font-size: 10.5pt; min-height: 27px; max-height: 27px; }}
+    {chip} {{ {small} font-size: 10.5pt; min-height: {px(28)}px; max-height: {px(28)}px; }}
     {_chunky('QPushButton#Chip', C.SURFACE, '#BCD8F2', '#F1F8FF', '#2F5487')}
-    QPushButton#Chip {{ {jua} border-radius: 12px; }}
+    QPushButton#Chip {{ {small} border-radius: 12px; }}
     {_chunky('QPushButton#FieldCopy', '#EAF4FF', '#C3DAF0', '#DDEDFD', '#2F5487', 2)}
-    QPushButton#FieldCopy {{ {jua} min-height: 25px; max-height: 25px; border-radius: 10px; }}
+    QPushButton#FieldCopy {{ {small} min-height: {px(25)}px; max-height: {px(25)}px; border-radius: 10px; }}
     {_chunky('QPushButton#SavedDocs', C.SAVED_BG, C.SAVED_LINE, C.SAVED_HOVER, C.SAVED_TEXT)}
-    QPushButton#SavedDocs {{ {jua} font-size: 10.5pt; min-height: 27px; max-height: 27px; }}
+    QPushButton#SavedDocs {{ {small} font-size: 10.5pt; min-height: {px(28)}px; max-height: {px(28)}px; }}
     {_chunky(main, C.PRIMARY, '#C04E08', '#F47B2D', 'white', 4)}
     {main} {{ {jua} font-size: 11pt; }}
     QPushButton#Primary:disabled, QPushButton#SaveButton:disabled {{
@@ -317,9 +321,9 @@ def _style_template() -> str:
         font-weight: 600; color: {C.BODY}; }}
     QPushButton#RecvToggle:hover {{ color: {C.ACCENT}; }}
     QFrame#StartSep {{ background: {C.BORDER}; border: none; }}
-    QPushButton#StartIcon {{ padding: 0; min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }}
-    QPushButton#StartChip {{ padding: 0 10px; min-height: 30px; max-height: 30px; font-weight: 600; color: {C.TEXT}; }}
-    QPushButton#SavedDocs {{ padding: 0 12px; min-height: 30px; max-height: 30px; font-weight: 700;
+    QPushButton#StartIcon {{ padding: 0; min-width: {px(30)}px; max-width: {px(30)}px; min-height: {px(30)}px; max-height: {px(30)}px; }}
+    QPushButton#StartChip {{ padding: 0 10px; min-height: {px(30)}px; max-height: {px(30)}px; font-weight: 600; color: {C.TEXT}; }}
+    QPushButton#SavedDocs {{ padding: 0 12px; min-height: {px(30)}px; max-height: {px(30)}px; font-weight: 700;
         background: {C.SAVED_BG}; border: 1px solid {C.SAVED_LINE}; color: {C.SAVED_TEXT}; }}
     QPushButton#SavedDocs:hover {{ background: {C.SAVED_HOVER}; border-color: {C.BORDER_HI}; }}
     QPushButton[copied="true"] {{ background: #ECFDF5; border-color: #A7F3D0; color: #047857; }}
@@ -398,7 +402,7 @@ def _style_template() -> str:
     QPushButton#WinButton {{ background: transparent; border: none; border-radius: 6px; padding: 0; }}
     QPushButton#WinButton:hover {{ background: {C.HOVER}; }}
     QPushButton#WinButton[close="true"]:hover {{ background: #FAD4D4; }}
-    QPushButton#FieldCopy {{ padding: 0 9px; min-height: 26px; max-height: 26px; font-size: 9.5pt; font-weight: 600; }}
+    QPushButton#FieldCopy {{ padding: 0 9px; min-height: {px(26)}px; max-height: {px(26)}px; font-size: 9.5pt; font-weight: 600; }}
 
     /* 제목 · 관련 번호 줄 */
     QLabel#FormKey {{ color: {C.MUTED}; font-size: 10pt; font-weight: 700; padding: 0 2px 0 4px; }}
@@ -1391,7 +1395,8 @@ def _fit_kbd(btn, show=None):
         pad = lab.sizeHint().width() + 13
         sky = C.NAME == 'sky'                       # 통통한 단추: 아래 두께만큼 글자 · 상자를 맞춤
         btn.layout().setContentsMargins(0, 0, 7, 3 if sky else 0)
-        btn.setStyleSheet(btn._base_qss + f' QPushButton {{ padding-right: {pad}px;{" padding-top: 3px; padding-bottom: 0;" if sky else ""} }}')
+        top = 3 if btn.objectName() in ('Primary', 'SaveButton') else 0     # 주아는 글자가 위로 붙어 있어 조금 내림
+        btn.setStyleSheet(btn._base_qss + f' QPushButton {{ padding-right: {pad}px;{f" padding-top: {top}px; padding-bottom: 0;" if sky else ""} }}')
     else:
         btn.setStyleSheet(btn._base_qss)
 
@@ -1777,7 +1782,7 @@ class DocumentEditorWindow(QMainWindow):
         self.btn_check.clicked.connect(self._toggle_format_check)
         self.btn_save_exit = QPushButton("저장 후 나가기")
         self.btn_save_exit.setObjectName("SaveButton")
-        self.btn_save_exit.setMinimumHeight(_input_h)
+        self.btn_save_exit.setMinimumHeight(px(36))
         self.btn_save_exit.setMinimumWidth(px(130))
         self.btn_save_exit.setToolTip('저장하고 창 닫기 (Ctrl+S)')
         self.btn_save_exit.setCursor(Qt.PointingHandCursor)

@@ -74,7 +74,10 @@ def test_switch_keeps_text_and_is_remembered(ed):
     assert w.title_input.text() == '2026학년도 진로 특강 운영 계획' and w.editor.toPlainText() == '1. 본문입니다.'
     assert w._mode == 'edit' and not w.editor.rule_color and w.lbl_ask.text() == '부탁'
     from PyQt5.QtGui import QFontInfo
-    assert QFontInfo(w.btn_copy.font()).family() == 'Jua'                  # 앱에 넣은 글꼴로 실제로 그려짐
+    assert QFontInfo(w.btn_save_exit.font()).family() == 'Jua'             # 큰 단추: 앱에 넣은 둥근 글꼴로 실제로 그려짐
+    for b in (w.btn_copy, w.btn_doc_type, w.btn_attach):
+        b.ensurePolished()
+        assert QFontInfo(b.font()).family() == 'Pretendard'                # 작은 단추: ㄹ · ㅌ 받침이 뭉개지지 않게
     assert QFontInfo(w.editor.font()).family() != 'Jua'                    # 본문은 읽기 편한 글꼴 그대로
     w.set_design('note')
     assert w.editor.rule_color and not w.btn_save_exit._kbd.isHidden() and w.step_box.isHidden()
