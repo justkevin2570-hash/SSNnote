@@ -100,7 +100,7 @@ const ART={
  [[872,740],[886,744],[1166,742],[1152,746],[1176,736]].forEach(([x,y],i)=>{const h=78+R()*30,k=i<2?10:-12;line(`M${x} ${y}Q${x} ${y-h*.6} ${x+k} ${y-h}`,'#A08A5E',1.8,.8);for(let j=0;j<9;j++)line(`M${x+k-j*k*.09} ${y-h+j*5}q${k*.7} -3 ${k*.9} 6`,'#EBD9B4',3,.85)});
  // 유주
  c.save();c.filter='blur(5px)';c.fillStyle='rgba(90,80,50,.35)';c.beginPath();c.ellipse(1022,728,54,8,0,0,7);c.fill();c.restore();
- c.save();c.filter='saturate(.86) contrast(.93) brightness(1.05)';const YH=184,YW=YH*YU.width/YU.height;c.drawImage(YU,1022-YW/2,730-YH,YW,YH);c.restore();
+ if(window.YV==2)at(1022,727,1.2,yuju2);else if(window.YV==3)at(1026,727,1.2,yuju3);else{const YH=184,YW=YH*YU.width/YU.height;c.drawImage(YU,1022-YW/2,730-YH,YW,YH)}
  // 유자 바구니
  at(1112,738,1.05,()=>{[[-14,-24],[0,-28],[14,-24],[-7,-34],[8,-35]].forEach(q=>yuja(q[0],q[1],8.5));paint('M-26 -22H26L20 2H-20Z','#C79A62',{a:.62,w:7,edge:'#8F6638'});line('M-24 -14H24M-22 -6H22M-14 -22L-11 2M0 -22V2M14 -22L11 2','#8F6638',1.2,.5)});yuja(930,734,8.5);yuja(948,740,7);yuja(1066,742,7)},
 12(){grad([[0,'#7F8FCB',.7],[.3,'#A7B2E2',.52],[.62,'#CFCDEE',.45],[1,'#C3DBEF',.55]]);wash(150,40,280,90,'#7484CE',{a:.013});wash(720,20,260,70,'#8C7FD0',{a:.015});wash(1060,230,230,150,'#6F78C2',{a:.018});wash(380,520,340,130,'#D4BEEA',{a:.012});

@@ -19,3 +19,4 @@
 - `months.js`: 새로 그린 9달의 그림. `gen12.js`: 색표와 화면 틀. `node gen12.js 11` 처럼 달을 골라 만들 수 있다.
 - 유주는 `assets/yuju/hello.png` 를 그대로 쓴다.
 - 앱 그림 다시 뽑기: `node export_app.js && python3 export_app.py` → `assets/calendar/NN_main.jpg` · `NN_side.jpg`
+- 수채화풍 유주 시안 (`yuju.js` · `yuju_wash.py`): `YV=1|2|3 node gen12.js 11` (1번은 먼저 `mkdir -p out && python3 yuju_wash.py`). 고른 뒤 앱 그림을 다시 뽑는다.
