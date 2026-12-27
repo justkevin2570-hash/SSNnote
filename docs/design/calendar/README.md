@@ -17,6 +17,5 @@
 7 바닷속 · 8 구름 섬 · 9 달빛 산수 · 10 단풍 숲 · 11 유자밭과 유주 · 12 오로라와 북극곰
 
 - `months.js`: 새로 그린 9달의 그림. `gen12.js`: 색표와 화면 틀. `node gen12.js 11` 처럼 달을 골라 만들 수 있다.
-- 유주는 `assets/yuju/hello.png` 를 그대로 쓴다.
 - 앱 그림 다시 뽑기: `node export_app.js && python3 export_app.py` → `assets/calendar/NN_main.jpg` · `NN_side.jpg`
-- 수채화풍 유주 시안 (`yuju.js` · `yuju_wash.py`): `YV=1|2|3 node gen12.js 11` (1번은 먼저 `mkdir -p out && python3 yuju_wash.py`). 고른 뒤 앱 그림을 다시 뽑는다.
+- 11월 유주: `node yuju_pick.js && python3 yuju_wash.py pick` → `out/yuju_pick_wash.png` (원본 유주 + 유자 따는 팔 · 바구니를 물감풍으로). 11월을 그리기 전에 먼저 만든다.
