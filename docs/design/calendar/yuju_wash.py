@@ -9,7 +9,7 @@ SIT = 'sit' in sys.argv                                           # 앉은 유�
 im = Image.open(H + ('/out/yuju_pick.png' if PICK else '/out/yuju_sit.png' if SIT else '/../../../assets/yuju/hello.png')).convert('RGBA')
 al = np.asarray(im.split()[3]).astype(float) / 255
 bg = Image.new('RGBA', im.size, '#E9DCC4'); bg.alpha_composite(im); rgb = bg.convert('RGB')
-soft = np.asarray(rgb.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.GaussianBlur(.6))).astype(float)
+soft = np.asarray(rgb.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MedianFilter(3 if PICK or SIT else 5)).filter(ImageFilter.GaussianBlur(.6))).astype(float)
 a = np.asarray(rgb).astype(float)
 lum = a @ [.3, .59, .11]
 line = np.clip((125 - lum) / 70, 0, 1)
@@ -19,7 +19,7 @@ face = (((xx - 222) / 62) ** 2 + ((yy - 152) / 40) ** 2 < 1) | ((yy > 262) & (yy
 if PICK:
     face |= (xx < 136) & (yy > 353) & (yy < 396)                   # 바구니 결
 line = np.asarray(Image.fromarray((line * 255).astype('uint8')).filter(ImageFilter.GaussianBlur(.7))).astype(float) / 255
-out = soft + (255 - soft) * .13                                   # 물 탄 색
+out = soft + (255 - soft) * (.13 if PICK or SIT else .20)                                   # 물 탄 색
 g = out @ [.3, .59, .11]; out = g[..., None] + (out - g[..., None]) * .92
 tint = np.array([188, 132, 84.])                                  # 외곽선 → 옅은 갈색 물감
 k = (line * .62)[..., None]

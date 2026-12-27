@@ -18,5 +18,6 @@
 
 - `months.js`: 새로 그린 9달의 그림. `gen12.js`: 색표와 화면 틀. `node gen12.js 11` 처럼 달을 골라 만들 수 있다.
 - 앱 그림 다시 뽑기: `node export_app.js && python3 export_app.py` → `assets/calendar/NN_main.jpg` · `NN_side.jpg`
-- 11월 유주: `node yuju_pick.js && python3 yuju_wash.py pick` → `out/yuju_pick_wash.png` (원본 유주 + 유자 따는 팔 · 바구니를 물감풍으로). 11월을 그리기 전에 먼저 만든다.
-- 11월 시안 「유자밭 나들이」(앉은 유주): `python3 yuju_parts.py && node yuju_sit.js && python3 yuju_wash.py sit`, 그다음 `SIT=1 node gen12.js 11`. 앱에는 아직 넣지 않았다.
+- 11월 유주: 원본(`assets/yuju/hello.png`)에 물감을 입힌 것. 11월을 그리기 전에 `mkdir -p out && python3 yuju_wash.py`.
+- 쓰지 않은 11월 시안: 유자 따기 `node yuju_pick.js && python3 yuju_wash.py pick` → `SCENE=pick node gen12.js 11`,
+  나들이 `python3 yuju_parts.py && node yuju_sit.js && python3 yuju_wash.py sit` → `SCENE=sit node gen12.js 11`.
