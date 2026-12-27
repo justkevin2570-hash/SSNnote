@@ -5,7 +5,8 @@ import numpy as np
 from PIL import Image, ImageFilter
 H = os.path.dirname(os.path.abspath(__file__))
 PICK = 'pick' in sys.argv                                         # 유자 따는 유주 (yuju_pick.js 다음에)
-im = Image.open(H + ('/out/yuju_pick.png' if PICK else '/../../../assets/yuju/hello.png')).convert('RGBA')
+SIT = 'sit' in sys.argv                                           # 앉은 유주 (yuju_sit.js 다음에)
+im = Image.open(H + ('/out/yuju_pick.png' if PICK else '/out/yuju_sit.png' if SIT else '/../../../assets/yuju/hello.png')).convert('RGBA')
 al = np.asarray(im.split()[3]).astype(float) / 255
 bg = Image.new('RGBA', im.size, '#E9DCC4'); bg.alpha_composite(im); rgb = bg.convert('RGB')
 soft = np.asarray(rgb.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.GaussianBlur(.6))).astype(float)
@@ -13,6 +14,7 @@ a = np.asarray(rgb).astype(float)
 lum = a @ [.3, .59, .11]
 line = np.clip((125 - lum) / 70, 0, 1)
 yy, xx = np.mgrid[:im.height, :im.width]
+xx = xx - (100 if SIT else 0)
 face = (((xx - 222) / 62) ** 2 + ((yy - 152) / 40) ** 2 < 1) | ((yy > 262) & (yy < 325) & (xx > 172) & (xx < 285))   # 눈 · 입 · 배지는 또렷하게
 if PICK:
     face |= (xx < 136) & (yy > 353) & (yy < 396)                   # 바구니 결
@@ -31,4 +33,4 @@ out = 255 - (255 - out) * (.70 + .66 * n)[..., None]
 # 안쪽 가장자리로 물감이 모이는 느낌
 ed = al - np.asarray(im.split()[3].filter(ImageFilter.GaussianBlur(9))).astype(float) / 255
 out *= (1 - np.clip(ed, 0, 1)[..., None] * np.array([.10, .16, .22]))
-Image.fromarray(np.dstack([np.clip(out, 0, 255), al * 246]).astype('uint8'), 'RGBA').save(H + ('/out/yuju_pick_wash.png' if PICK else '/out/yuju_wash.png'))
+Image.fromarray(np.dstack([np.clip(out, 0, 255), al * 246]).astype('uint8'), 'RGBA').save(H + ('/out/yuju_pick_wash.png' if PICK else '/out/yuju_sit_wash.png' if SIT else '/out/yuju_wash.png'))
