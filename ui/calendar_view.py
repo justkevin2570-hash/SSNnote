@@ -609,6 +609,39 @@ class DetailTaskRow(QWidget):
         super().leaveEvent(e)
 
 
+class _AddButton(QPushButton):
+    """[＋ 이 날에 업무 추가]: 글자를 눈에 보이는 높이로 재서 위아래 한가운데에 그린다.
+    글꼴의 줄 높이로 맞추면 주아는 위로 치우치고, 주아에 없는 '＋'는 다른 글꼴이 섞여 줄이 밀렸다 → ＋는 선으로 그림."""
+
+    def paintEvent(self, e):
+        from PyQt5.QtCore import QPointF
+        from PyQt5.QtGui import QColor, QPainter, QPen
+        from PyQt5.QtWidgets import QStyle, QStyleOptionButton
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        opt.text = ''
+        p = QPainter(self)
+        self.style().drawControl(QStyle.CE_PushButton, opt, p, self)      # 바탕 · 점선 테두리 · 마우스 올림
+        ink = self.ink_rect()
+        x, cy, arm = px(16), self.height() / 2, ink.height() * .36
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(CR.TEXT), max(1.5, ink.height() * .13), Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(x, cy), QPointF(x + arm * 2, cy))
+        p.drawLine(QPointF(x + arm, cy - arm), QPointF(x + arm, cy + arm))
+        p.setPen(QColor(CR.TEXT))
+        p.setFont(self.font())
+        p.drawText(int(round(x + arm * 2 + ink.height() * .7)), self.baseline(), self.text())
+        p.end()
+
+    def ink_rect(self):
+        return self.fontMetrics().tightBoundingRect(self.text())
+
+    def baseline(self) -> int:
+        """글자 획의 위 · 아래 끝이 단추 한가운데에서 같은 거리가 되는 기준선."""
+        r = self.ink_rect()
+        return int(round((self.height() - r.height()) / 2 - r.top()))
+
+
 class DayDetailPanel(QWidget):
     """달력 오른쪽 옆 패널: 고른 날의 할 일 (추가 · 편집 · 삭제)."""
     task_edited = pyqtSignal()
@@ -651,7 +684,7 @@ class DayDetailPanel(QWidget):
         self._task_list_layout = QVBoxLayout(self._task_container)
         self._task_list_layout.setSpacing(px(6))
         self._task_list_layout.setContentsMargins(0, 0, px(4), 0)
-        self._btn_add = QPushButton('＋  이 날에 업무 추가')
+        self._btn_add = _AddButton('이 날에 업무 추가')
         self._btn_add.setCursor(Qt.PointingHandCursor)
         self._btn_add.clicked.connect(self._on_add_task)
         self._task_list_layout.addWidget(self._btn_add)
@@ -681,7 +714,7 @@ class DayDetailPanel(QWidget):
             f"QScrollBar::handle:vertical {{ background: {CR.LINE}; border-radius: {px(6) // 2}px; min-height: {px(30)}px; }}"
             "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }")
         self._btn_add.setStyleSheet(
-            f"QPushButton {{ text-align: left; padding: {px(12)}px {px(14)}px {px(9)}px {px(14)}px; color: {CR.TEXT};"
+            f"QPushButton {{ text-align: left; padding: {px(12)}px {px(14)}px; color: {CR.TEXT};"
             f" background: rgba(255,255,255,190); border: {px(2)}px dashed {CR.ACCENT}; border-radius: {px(12)}px; }}"
             f"QPushButton:hover {{ background: rgba(255,255,255,225); }}")
         self.update()

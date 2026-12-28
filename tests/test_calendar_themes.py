@@ -146,3 +146,20 @@ def test_crowded_cell_shows_only_more_label(env):
     app.processEvents()
     assert cell._plan() == [] and cell._hidden_count == 3
     cal.close()
+
+
+def test_add_button_text_is_vertically_centered(env):
+    """[＋ 이 날에 업무 추가]: 실제로 그려진 글자의 위 · 아래 여백이 같다 (글자 크기를 바꿔도)."""
+    db, app = env
+    cal = _cal(app)
+    b = cal._panel._btn_add
+    for pt in (11, 14, 18):
+        f = b.font()
+        f.setPointSizeF(pt)
+        b.setFont(f)
+        app.processEvents()
+        ink = b.ink_rect()
+        top = b.baseline() + ink.top()
+        assert abs(top - (b.height() - top - ink.height())) <= 1
+        assert ink.height() < b.height()
+    cal.close()
