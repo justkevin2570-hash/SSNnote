@@ -7,7 +7,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, QDate, QEvent, QPoint, QPointF, QRectF, QSettings, QSize, pyqtSignal
 from PyQt5.QtGui import QFont, QFontMetrics, QMouseEvent
-from .common import load_jua, px, icon_png
+from .common import load_jua, _load_pretendard, px, icon_png
 from . import calendar_themes as ct
 
 from .theme import DARK as _DARK
@@ -146,6 +146,7 @@ def _cjf(pt):
 
 
 def _ui_font(pt, weight=QFont.Normal):
+    _load_pretendard()                                  # 다른 창이 먼저 안 불러왔어도 앱에 넣은 글꼴로
     f = QFont('Pretendard GOV', 10)
     f.setFamilies(['Pretendard GOV', 'Pretendard', 'Malgun Gothic'])
     f.setPointSizeF(pt)
@@ -611,7 +612,7 @@ class DetailTaskRow(QWidget):
 
 class _AddButton(QPushButton):
     """[＋ 이 날에 업무 추가]: 글자를 눈에 보이는 높이로 재서 위아래 한가운데에 그린다.
-    글꼴의 줄 높이로 맞추면 주아는 위로 치우치고, 주아에 없는 '＋'는 다른 글꼴이 섞여 줄이 밀렸다 → ＋는 선으로 그림."""
+    글꼴의 줄 높이로 맞추면 위아래로 치우치고, 글꼴에 없는 '＋'는 다른 글꼴이 섞여 줄이 밀렸다 → ＋는 선으로 그림."""
 
     def paintEvent(self, e):
         from PyQt5.QtCore import QPointF
@@ -724,7 +725,7 @@ class DayDetailPanel(QWidget):
         self._kicker.setFont(_cjf(11.5))
         self._date_label.setFont(_cjf(19))
         self._count_label.setFont(_cf(9.5, QFont.Medium))
-        self._btn_add.setFont(_cjf(11))
+        self._btn_add.setFont(_cf(10.5, QFont.DemiBold))     # 주아는 획 틈이 좁아 작은 글자에서 ㄹ 받침이 뭉개짐
 
     def load(self, date_str, tasks):
         self.current_date_str = date_str

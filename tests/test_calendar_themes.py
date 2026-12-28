@@ -153,6 +153,8 @@ def test_add_button_text_is_vertically_centered(env):
     db, app = env
     cal = _cal(app)
     b = cal._panel._btn_add
+    from PyQt5.QtGui import QFontInfo
+    assert QFontInfo(b.font()).family().startswith('Pretendard')      # 작은 글자는 주아 대신 (ㄹ 받침 뭉개짐)
     for pt in (11, 14, 18):
         f = b.font()
         f.setPointSizeF(pt)
