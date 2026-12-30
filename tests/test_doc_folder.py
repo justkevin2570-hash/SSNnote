@@ -282,3 +282,34 @@ def test_background_check_never_raises(win, monkeypatch):  # noqa: F811
     n = watch().count
     watch().refresh()
     assert watch().count == n
+
+
+def test_task_name_without_year(win, tmp_path):  # noqa: F811
+    from intake_items import without_year
+    for a, b in (('2027학년도 동아리 신청', '동아리 신청'), ('2027년 동아리 신청', '동아리 신청'), ('2027. 동아리 신청', '동아리 신청'),
+                 ('2027년 1월 급식비 보고', '1월 급식비 보고'), ('2020.3.1.자 교원명부', '2020.3.1.자 교원명부'),
+                 ('2027. 3. 1.자 명부', '2027. 3. 1.자 명부'), ('2027년 3월 1일자 명부', '2027년 3월 1일자 명부'),
+                 ('2027~2028학년도 계획', '2027~2028학년도 계획'), ('2027학년도', '2027학년도'), ('동아리 2027년 신청', '동아리 2027년 신청')):
+        assert without_year(a) == b, a
+    w, app, db = win
+    root = tmp_path / '공문'
+    for no, name in ((31, '2027학년도 정보공시 제출'), (32, '2027년 안전점검 제출')):
+        official(root, no, lines=[l.replace('2027년 정보공시 자료 제출 안내', name) for l in DOC])
+    d = _press(w, app)
+    a, b = d.panes
+    ra, rb = (next(r for r in p.rows if r.item.main) for p in d.panes)
+    assert not a.cb_no_year.isChecked() and '2027' in ra.name.text()      # 처음에는 꺼져 있다
+    b.rows[0].name.setPlainText('2027년 내가 쓴 이름')
+    a.cb_no_year.click()
+    assert b.cb_no_year.isChecked()                                      # 한 번에 모두
+    assert not ra.name.text().startswith('2027') and not a.row.title.text().startswith('2027')
+    assert b.rows[0].name.text() == '2027년 내가 쓴 이름'                 # 직접 고친 것은 그대로
+    d.btn_add.click()
+    ts = [t for t in db.get_tasks(w.window_id) if t['name'].startswith('정보공시')]
+    assert ts and '2027학년도' in json.loads(ts[0]['draft'])['title']      # 회신 공문 제목에는 연도
+    official(root, 33, lines=[l.replace('2027년 정보공시 자료 제출 안내', '2027년 급식 제출') for l in DOC])
+    d = _press(w, app)
+    assert d.pane.cb_no_year.isChecked() and not d.pane.rows[0].name.text().startswith('2027')   # 기억한다
+    d.pane.cb_no_year.click()
+    assert d.pane.rows[0].name.text().startswith('2027년')
+    d.reject()

@@ -218,6 +218,9 @@ def _pair(left, ev):
     return w
 
 
+NO_YEAR = 'intake_no_year'
+
+
 class ItemRow(QWidget):
     """낼 것 하나: 체크 · 이름 · 날짜 · 상태 · [공문 1건] · 원문 조각."""
 
@@ -237,6 +240,7 @@ class ItemRow(QWidget):
         v = QVBoxLayout()
         v.setSpacing(px(3))
         g.addLayout(v, 1)
+        self._auto = item.name                           # 앱이 넣은 이름 (직접 고치면 연도 체크가 건드리지 않는다)
         self.name = _NameEdit(item.name)
         v.addWidget(self.name)
         line = QHBoxLayout()
@@ -291,6 +295,17 @@ class ItemRow(QWidget):
         if editing or (item.pick and not item.when):
             self._toggle_editor()
         self._refresh(quiet=True)
+
+    def set_no_year(self, on):
+        import intake_items
+        if self.name.text() == self._auto:
+            self._auto = ' '.join((intake_items.without_year(self.item.name) if on else self.item.name).split())
+            self.name.setPlainText(self._auto)
+
+    def full_name(self):
+        """회신 공문 제목에 쓸 이름: 연도만 뺀 것이면 연도가 있는 원래 이름."""
+        t = self.name.text().strip()
+        return self.item.name if t == self._auto else t
 
     @staticmethod
     def _file_row(x):
@@ -389,6 +404,7 @@ class ItemRow(QWidget):
 class IntakePane(QWidget):
     """공문 하나: 찾은 것과 그 근거. 넣을 것을 고른다."""
     changed = pyqtSignal()
+    no_year_toggled = pyqtSignal(bool)
 
     def __init__(self, entry, window_id):
         super().__init__()
@@ -453,6 +469,19 @@ class IntakePane(QWidget):
         lv.addWidget(c)
 
         self.card_items = c = _Card('낼 것')
+        import intake_items
+        self.cb_no_year = QCheckBox('업무 제목에 연도 빼기')
+        self.cb_no_year.setFont(_ui_font(9.5))
+        self.cb_no_year.setCursor(Qt.PointingHandCursor)
+        self.cb_no_year.setToolTip('업무 목록에서만 빠져요. [공문 작성]의 제목에는 연도가 그대로 들어가요')
+        self.cb_no_year.setChecked(db.get_setting(NO_YEAR) == '1')
+        self.cb_no_year.setVisible(any(intake_items.without_year(i.name) != i.name for i in p.items))
+        self.cb_no_year.toggled.connect(self._no_year)
+        c.v.removeWidget(c.head)
+        h = QHBoxLayout()
+        h.addWidget(c.head, 1)
+        h.addWidget(self.cb_no_year)
+        c.v.addLayout(h)
         self.lbl_ask = c.note(p.ask)
         self.lbl_ask.setVisible(bool(p.ask))
         if p.ask:
@@ -550,14 +579,22 @@ class IntakePane(QWidget):
             box.addWidget(line)
         import intake_items
         row = ItemRow(item, self._sync, editing, intake_items.submits_for(item, self._plan))
+        row.set_no_year(self.cb_no_year.isChecked())
         self.rows.append(row)
         box.addWidget(row)
         return row
 
+    def _no_year(self, on):
+        import db
+        db.set_setting(NO_YEAR, '1' if on else '0')      # 다음 공문에도 그대로
+        for r in self.rows:
+            r.set_no_year(on)
+        self.no_year_toggled.emit(on)
+
     def _add_own(self):
         from intake_items import Item
         main = next((r for r in self.rows if r.item.main), self.rows[0])
-        row = self._add_row(Item(main.name.text().strip(), date.today().isoformat(), pick=False, doc=True), editing=True)
+        row = self._add_row(Item(main.full_name(), date.today().isoformat(), pick=False, doc=True), editing=True)
         row.set_when(row.item.when)
         QApplication.processEvents()
         self._scroll.ensureWidgetVisible(row)
@@ -648,13 +685,13 @@ class IntakePane(QWidget):
         ids = []
         for i, row in enumerate(self.chosen()):
             it = row.item
-            it.name, it.doc = row.name.text().strip(), row.chip.isChecked()
+            name, it.name, it.doc = row.name.text().strip(), row.full_name(), row.chip.isChecked()
             note = []
             if dest and it.when and not it.event:
                 note.append(f'제출할 곳: {dest}')
             if self._r.method and i == 0:
                 note.append(f'제출방법: {self._r.method}')
-            tid = db.add_task(self._window_id, it.name, it.when, recurrence=it.recurrence if it.when else '',
+            tid = db.add_task(self._window_id, name, it.when, recurrence=it.recurrence if it.when else '',
                               notes='\n'.join(note), related_no=no)
             ids.append(tid)
             if row.submits and it.when:
@@ -730,8 +767,28 @@ class IntakeDialog(QDialog):
             f"QScrollBar::handle:vertical {{ background: {P.FAINT}; border-radius: {px(3)}px; min-height: {px(30)}px; }}"
             f"QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ height: 0; background: none; }}")
         self._build()
+        self._title_rows()
         self._sync()
         self._place()
+
+    def _title_rows(self):
+        import db
+        import intake_items
+        on = db.get_setting(NO_YEAR) == '1'
+        for p in self.panes:
+            if p.row.full:
+                p.row.title.setText(intake_items.without_year(p.row.full) if on else p.row.full)
+
+    def _set_no_year(self, on):
+        """「업무 제목에 연도 빼기」는 함께 처리하는 공문 모두에 한꺼번에."""
+        for p in self.panes:
+            if isinstance(p, IntakePane) and p.cb_no_year.isChecked() != on:
+                p.cb_no_year.blockSignals(True)
+                p.cb_no_year.setChecked(on)
+                p.cb_no_year.blockSignals(False)
+                for r in p.rows:
+                    r.set_no_year(on)
+        self._title_rows()
 
     def _build(self):
         v = QVBoxLayout(self)
@@ -749,8 +806,10 @@ class IntakeDialog(QDialog):
             else:
                 pane = IntakePane(e, self._memo.window_id)
                 pane.changed.connect(self._sync)
+                pane.no_year_toggled.connect(self._set_no_year)
                 kind, title = (0 if pane.waiting() else 1 if pane.chosen() else 2), e.result.tasks[0].name
             row = _ListRow(title, _short_no(e))
+            row.full = '' if e.error else title          # 연도를 빼기 전 이름
             row.clicked.connect(lambda p=pane: self.show_pane(p))
             pane.row, pane.kind = row, kind
             self.panes.append(pane)

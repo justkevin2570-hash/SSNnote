@@ -502,6 +502,14 @@ def materials(body, attach_names=()):
     return list(dict.fromkeys(out))[:9]
 
 
+_LEAD_YEAR = re.compile(r'^\s*20\d\d\s*(?:학년도|년도|년(?!\s*\d+\s*월\s*\d+\s*일)|\.(?!\s*\d))\s*')
+
+
+def without_year(name) -> str:
+    """업무 이름 맨 앞의 「2027학년도」 · 「2027년」 · 「2027.」을 뺀다. 날짜(2027. 3. 1.자)와 기간은 그대로."""
+    return _LEAD_YEAR.sub('', name) or name
+
+
 # ── 제출할 파일 찾기 ───────────────────────────────────────────
 _FORM = re.compile(r'서식|양식|신청서|보고서|정산서|계획서|추천서|확인서|동의서|서약서|명단|명렬|조사표|점검표|현황표|작성용|제출용')
 _NOT_FORM = re.compile(r'요령|예시|방법|매뉴얼|안내서|길라잡이|가이드')
