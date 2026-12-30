@@ -227,7 +227,7 @@ def test_drop_review_and_add(win, tmp_path):
     shown, dlg = _drop(w, app, [odt, str(pdf)])
     assert shown and w._intake_drop.overlay.isHidden() and dlg.isVisible()
     assert dlg.pane._plan.unread and dlg.pane._plan.unread[0][0] == '붙임2. 작성 요령.pdf'      # 못 읽은 붙임은 알려 준다
-    assert dlg.btn_add.isEnabled() and dlg.btn_add.text() == '1건 처리하기 (업무 2개)' and dlg.side.isHidden()
+    assert dlg.btn_add.isEnabled() and dlg.btn_add.text() == '업무 2개 넣기' and dlg.side.isHidden()
     dlg.btn_add.click()
     ts = {t['name']: t for t in db.get_tasks(w.window_id)}
     t = ts['2027년 정보공시 자료 제출']
@@ -240,7 +240,7 @@ def test_drop_review_and_add(win, tmp_path):
     app.processEvents()
     w._intake_drop.dialog = None
     _, dlg = _drop(w, app, [odt])
-    assert dlg.pane.dup and not dlg.pane.chosen()                                               # 같은 공문을 또 놓으면 알려 준다
+    assert dlg.pane.dup and dlg.btn_add.text() == '파일만 정리하기'                                              # 같은 공문을 또 놓으면 알려 준다
     dlg.reject()
 
 

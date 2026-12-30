@@ -111,6 +111,11 @@ def _wait(w, app):
     raise AssertionError('창이 안 뜸')
 
 
+def _click(d, skip=False):
+    d._ready_at = 0                                                   # 잇달아 두 번 누르는 것을 막는 짧은 시간을 건너뛴다
+    (d.btn_skip if skip else d.btn_add).click()
+
+
 def _press(w, app):
     w._intake_drop.dialog = None
     w.btn_intake.main.click()
@@ -129,23 +134,69 @@ def test_button_processes_many(win, tmp_path):  # noqa: F811
     refresh_buttons()
     assert w.btn_intake.count == 3
     d = _press(w, app)
-    assert len(d.panes) == 3 and not d.side.isHidden() and '2건 처리하기' in d.btn_add.text()
-    assert d.pane.kind == 0 and d.pane.waiting()                     # 골라야 할 것부터 보여 준다
-    assert next(p for p in d.panes if p.entry.prefix.endswith('-3')).chosen() == []
+    assert len(d.panes) == 3 and not d.side.isHidden() and d.lbl_count.text() == '남은 공문 3건'
+    ask, sub, info = d.panes                                          # 골라야 할 것 → 바로 넣을 것 → 안내
+    assert [p.entry.prefix[-1] for p in d.panes] == ['2', '1', '3']
+    assert d.pane is ask and not d.btn_add.isEnabled() and ask.row.info.text() == '날짜 고르기'
+    assert info.info and info.chosen() == [] and info.row.info.text() == '안내'
+    d.show_pane(sub)
     d.btn_add.click()
+    assert d.panes == [ask, info] and d.pane is info                  # 한 건만 넣고, 그 자리로 올라온 공문을 보여 준다
+    assert d.btn_add.text() == '파일만 정리하기' and d.btn_skip.isHidden()
+    d.btn_add.click()
+    assert d.panes == [ask, info]                                     # 두 번 눌러도 다음 공문까지 처리하지 않는다
     done = sorted(os.listdir(root / F.DONE))
-    assert len(done) == 3 and os.path.exists(root / '회의 메모.txt')
-    assert [n for n in os.listdir(root) if n.startswith(S)] == [f'{S}-2_본문_자료 제출.odt']
+    assert len(done) == 2 and os.path.exists(root / '회의 메모.txt')
     ts = db.get_tasks(w.window_id)
     assert ts and all('-1(' in t['related_no'] for t in ts)
     assert all(json.loads(t['attachments']) == [] for t in ts)          # 받은 파일은 업무에 늘어놓지 않는다
-    assert w.btn_intake.count == 1 and '1건은 아직' in w.findChildren(_Toast)[-1].text()
+    assert w.btn_intake.count == 2
+    _click(d)
+    assert len(db.get_tasks(w.window_id)) == len(ts) and d.pane is ask
+    d.reject()                                                        # 중간에 닫으면 남은 것은 폴더에
+    assert w.btn_intake.count == 1 and '1건은 남겨' in w.findChildren(_Toast)[-1].text()
+    assert [n for n in os.listdir(root) if n.startswith(S)] == [f'{S}-2_본문_자료 제출.odt']
     d = _press(w, app)                                                # 남은 것은 「업무로 넣지 않기」로도 정리
-    assert not d.btn_add.isEnabled()
-    d.pane.cb_skip.setChecked(True)
-    assert d.btn_add.text() == '1건 처리하기 (업무 없음)'
+    assert not d.btn_add.isEnabled() and d.btn_skip.text() == '업무로 넣지 않기'
+    _click(d, skip=True)
+    assert d.result() == 1 and w.btn_intake.count == 0 and len(os.listdir(root / F.DONE)) == 4
+
+
+def test_seventh_slides_in(win, tmp_path):  # noqa: F811
+    from PyQt5.QtTest import QTest
+    w, app, db = win
+    root = tmp_path / '공문'
+    for i in range(41, 49):
+        official(root, i)
+    d = _press(w, app)
+    QTest.qWait(20)
+    q = d.queue
+    seen = lambda: [r for r in q.rows if not r.isHidden()]
+    n = len(seen())
+    assert 1 < n <= q.MOST and q.more.text() == f'아래에 {8 - n}건 더 있어요'
+    second, late = q.rows[1], q.rows[n]
+    d.show_pane(d.panes[0])
+    _click(d)
+    assert late in seen() and len(seen()) == n and d.pane.row is second
+    QTest.qWait(700)
+    assert second.y() == 0 and late.y() == (n - 1) * q.step()
+    for _ in range(7):
+        _click(d)
+    assert d.pane is None and d.isVisible() and d.btn_add.text() == '닫기' and w.btn_intake.count == 0
     d.btn_add.click()
-    assert w.btn_intake.count == 0 and len(os.listdir(root / F.DONE)) == 4
+    assert d.result() == 1
+
+
+def test_info_can_become_task(win, tmp_path):  # noqa: F811
+    w, app, db = win
+    root = tmp_path / '공문'
+    official(root, 51, lines=GUIDE)
+    d = _press(w, app)
+    assert d.btn_add.text() == '파일만 정리하기' and d.pane.rows[0].isHidden()
+    d.pane.btn_more.click()
+    assert d.btn_add.text() == '업무 넣기' and not d.pane.rows[0].isHidden()
+    d.btn_add.click()
+    assert len(db.get_tasks(w.window_id)) == 1
 
 
 def test_already_done_is_told(win, tmp_path):  # noqa: F811
@@ -154,7 +205,7 @@ def test_already_done_is_told(win, tmp_path):  # noqa: F811
     put(root / F.DONE, f'{S}-5_본문.odt')
     official(root, 5)
     d = _press(w, app)
-    assert d.pane.dup and not d.pane.chosen() and d.btn_add.isEnabled()
+    assert d.pane.dup and d.btn_add.text() == '파일만 정리하기' and d.btn_skip.text().startswith('그래도')
     d.reject()
     assert w.btn_intake.count == 1
 
@@ -172,6 +223,8 @@ def test_locked_file_keeps_document(win, tmp_path, monkeypatch):  # noqa: F811
     d.btn_add.click()
     QTest.qWait(20)
     assert os.path.exists(p) and not db.get_tasks(w.window_id) and '열려' in said[0]
+    assert d.isVisible() and d.pane                                    # 닫고 다시 누를 수 있게 그대로 둔다
+    d.reject()
 
 
 def test_drop_goes_to_same_place(win, tmp_path):  # noqa: F811
@@ -182,14 +235,15 @@ def test_drop_goes_to_same_place(win, tmp_path):  # noqa: F811
     b = official(src, 8, lines=[l.replace('나. 제출기한: 2027. 1. 8.(금) 10:00까지', '나. 2차 신청: 2027. 1. 8.(금)까지') for l in DOC])
     _, d = _drop(w, app, [a, b])
     assert os.listdir(root) == [F.DONE]                               # 취소하면 아무것도 복사하지 않게, 아직은 그대로
+    d.show_pane(d.panes[1])
     d.btn_add.click()
+    d.reject()
     assert os.path.exists(a) and os.path.exists(b)                    # 원래 파일은 그대로
     assert os.listdir(root / F.DONE) == [os.path.basename(a)] and os.path.exists(root / os.path.basename(b))
     assert w.btn_intake.count == 1
     w._intake_drop.dialog = None
     _, d = _drop(w, app, [b])                                         # 남겨 둔 것을 다시 끌어다 놓아도 두 벌이 되지 않는다
-    d.pane.cb_skip.setChecked(True)
-    d.btn_add.click()
+    _click(d, skip=True)
     assert w.btn_intake.count == 0 and len(os.listdir(root / F.DONE)) == 2
 
 
@@ -298,18 +352,19 @@ def test_task_name_without_year(win, tmp_path):  # noqa: F811
     d = _press(w, app)
     a, b = d.panes
     ra, rb = (next(r for r in p.rows if r.item.main) for p in d.panes)
-    assert not a.cb_no_year.isChecked() and '2027' in ra.name.text()      # 처음에는 꺼져 있다
+    assert not d.cb_no_year.isChecked() and '2027' in ra.name.text()      # 처음에는 꺼져 있다
     b.rows[0].name.setPlainText('2027년 내가 쓴 이름')
-    a.cb_no_year.click()
-    assert b.cb_no_year.isChecked()                                      # 한 번에 모두
+    d.cb_no_year.click()                                                 # 한 번에 모두
     assert not ra.name.text().startswith('2027') and not a.row.title.text().startswith('2027')
     assert b.rows[0].name.text() == '2027년 내가 쓴 이름'                 # 직접 고친 것은 그대로
+    _click(d)
+    _click(d)
     d.btn_add.click()
     ts = [t for t in db.get_tasks(w.window_id) if t['name'].startswith('정보공시')]
     assert ts and '2027학년도' in json.loads(ts[0]['draft'])['title']      # 회신 공문 제목에는 연도
     official(root, 33, lines=[l.replace('2027년 정보공시 자료 제출 안내', '2027년 급식 제출') for l in DOC])
     d = _press(w, app)
-    assert d.pane.cb_no_year.isChecked() and not d.pane.rows[0].name.text().startswith('2027')   # 기억한다
-    d.pane.cb_no_year.click()
+    assert d.cb_no_year.isChecked() and not d.pane.rows[0].name.text().startswith('2027')   # 기억한다
+    d.cb_no_year.click()
     assert d.pane.rows[0].name.text().startswith('2027년')
     d.reject()

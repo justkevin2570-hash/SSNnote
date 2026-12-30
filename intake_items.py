@@ -420,7 +420,7 @@ def build(doc, r, path='', attached=None) -> Plan:
         by_org = bool(org and doc.org) and I.sender_of(r.doc_no, doc.org)[1]
         plan.no_sure = bool(issued) and (by_name or by_org)
         plan.no_why = ('파일 이름의 부서와 같아요' if by_name else '맨 위 기관 이름과 맞아요') if plan.no_sure \
-            else '시행일이 비어 있어요' if not issued else '번호가 한 군데에만 있어서, 조각과 같은지 봐 주세요'
+            else '시행일이 비어 있어요' if not issued else '번호가 한 군데에만 있어서, 원문과 같은지 봐 주세요'
         q = doc.no_quote or r.doc_no
         plan.no_ev = Evidence('공문 맨 아래 시행 줄 (접수번호 · 이름은 빼고)', path, [(q, True)], marks=[re.sub(r'^시\s*행(?:\s*일\s*자)?\s*[:：]?\s*', '', q)])
     else:

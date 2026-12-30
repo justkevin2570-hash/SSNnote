@@ -1,29 +1,40 @@
-"""ui/intake_dialog.py — 「공문 처리」 창: 여러 공문을 한꺼번에. 낼 것마다 근거가 된 원문 조각을 보여 주고 업무와 공문 초안으로 넣는다.
+"""ui/intake_dialog.py — 「공문 처리」 창: 왼쪽은 남은 공문, 오른쪽은 고른 공문의 정리표. 한 건씩 넣으면 목록에서 사라지고 아래 것이 올라온다.
 
-왼쪽은 앱이 찾은 것, 오른쪽은 그 근거(원문 조각). 본문은 [공문 전체 보기]를 눌러야 나온다.
-고를 것이 남은 공문은 처리하지 않고 남겨 둔다. 본문과 붙임의 글은 저장하지 않는다.
+값마다 근거가 된 원문 한 줄을 보여 준다([원문 보기]로 조각을 펼침). 본문은 [공문 전체 보기]를 눌러야 나온다.
+처리하지 않고 닫은 공문은 남겨 둔다. 본문과 붙임의 글은 저장하지 않는다.
 """
 import html
 import json
 import os
 import re
+import time
 from datetime import date
 
-from PyQt5.QtCore import QDate, QLocale, Qt, QTime, QUrl, pyqtSignal
-from PyQt5.QtGui import QDesktopServices, QFont, QFontMetrics
-from PyQt5.QtWidgets import (QApplication, QCheckBox, QDateEdit, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                             QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QTextBrowser, QTimeEdit, QVBoxLayout, QWidget)
+from PyQt5.QtCore import QDate, QEasingCurve, QLocale, QPoint, QPropertyAnimation, Qt, QTime, QTimer, QUrl, pyqtSignal
+from PyQt5.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter
+from PyQt5.QtWidgets import (QApplication, QCheckBox, QDateEdit, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+                             QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QTextBrowser, QTimeEdit, QVBoxLayout, QWidget)
 
-from .calendar_view import P, _DARK, _ghost_button, _plain_tip, _primary_button, _ui_font
+from .calendar_view import _DARK, _plain_tip, _ui_font
 from .common import fit_to_screen, icon_png, px
 
-if _DARK:
-    BADGE = {'sure': ('#1F3A2B', '#8FD6AE'), 'ask': ('#4A3414', '#F3C480'), 'sender': ('#21385C', '#A9C6F5'), 'info': ('#34353A', '#C9CBD1')}
-    ASK_BOX, ASK_LINE, CHIP, CHIP_FG = '#2A2418', '#8A6528', '#21385C', '#A9C6F5'
-else:
-    BADGE = {'sure': ('#E2F3E8', '#23744A'), 'ask': ('#FDEBCF', '#8A4A08'), 'sender': ('#E7EDFB', '#3956A5'), 'info': ('#EFEEEA', '#5F5D56')}
-    ASK_BOX, ASK_LINE, CHIP, CHIP_FG = '#FFF9EF', '#E8A64A', '#E7EDFB', '#3956A5'
-BADGE_TEXT = {'sure': '확실해요', 'ask': '확인해 주세요', 'sender': '보낸 곳이에요'}
+
+class P:
+    """이 창의 색: 연한 풀색 바탕에 초록 버튼."""
+    if _DARK:
+        BG, SURFACE, TOP, TAB, LINE = '#1B211D', '#161B18', '#222B24', '#2D3930', '#303B33'
+        TEXT, TEXT2, MUTED, FAINT = '#E3EAE4', '#B9C5BC', '#9DAAA0', '#5C6B60'
+        HOVER, SOFT, OFF = '#354338', '#2D3930', '#2A322C'
+        PRIMARY, PRIMARY_TEXT, PRIMARY_HOVER, ACCENT = '#7CC49E', '#0F1A14', '#93D3B0', '#8FD6AE'
+        MARK, ASK, ASK_BOX, ASK_LINE, NOTE, NOTE_TEXT = '#475619', '#F3B27A', '#2E261B', '#8A6528', '#E3EAE4', '#1B211D'
+    else:
+        BG, SURFACE, TOP, TAB, LINE = '#FFFFFF', '#F3F6EE', '#E6EDDC', '#D5E1C8', '#E3E9DD'
+        TEXT, TEXT2, MUTED, FAINT = '#24302A', '#4A594F', '#617066', '#B4C1B0'
+        HOVER, SOFT, OFF = '#CBDABC', '#DFE8D6', '#D3DCCE'
+        PRIMARY, PRIMARY_TEXT, PRIMARY_HOVER, ACCENT = '#2E6B4F', '#FFFFFF', '#255942', '#2E6B4F'
+        MARK, ASK, ASK_BOX, ASK_LINE, NOTE, NOTE_TEXT = '#DDF0A9', '#A8430B', '#FFF6EA', '#EBC28F', '#24302A', '#FFFFFF'
+
+
 _W = '월화수목금토일'
 
 
@@ -50,22 +61,6 @@ def _label(text='', size=9.5, color=None, weight=QFont.Normal, wrap=True):
     return lb
 
 
-class _Badge(QLabel):
-    def __init__(self, kind=None):
-        super().__init__()
-        self.setFont(_ui_font(8.5, QFont.DemiBold))
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.set(kind)
-
-    def set(self, kind, text=''):
-        self.kind = kind
-        self.setVisible(bool(kind))
-        if kind:
-            bg, fg = BADGE[kind]
-            self.setText(text or BADGE_TEXT[kind])
-            self.setStyleSheet(f"color: {fg}; background: {bg}; border-radius: {px(8)}px; padding: {px(2)}px {px(9)}px;")
-
-
 class _Card(QFrame):
     def __init__(self, title='', ask=False):
         super().__init__()
@@ -73,10 +68,10 @@ class _Card(QFrame):
         self.v = QVBoxLayout(self)
         self.v.setContentsMargins(px(15), px(10), px(15), px(12))
         self.v.setSpacing(px(5))
-        self.setStyleSheet(f"QFrame#Card {{ background: {ASK_BOX if ask else P.BG}; border: 1px solid {ASK_LINE if ask else P.LINE};"
+        self.setStyleSheet(f"QFrame#Card {{ background: {P.ASK_BOX if ask else P.BG}; border: 1px solid {P.ASK_LINE if ask else P.LINE};"
                            f" border-radius: {px(10)}px; }}")
         if title:
-            self.head = _label(title, 9, P.MUTED, QFont.DemiBold)
+            self.head = _label(title, 10.5, P.ASK if ask else P.TEXT, QFont.DemiBold)
             self.v.addWidget(self.head)
 
     def note(self, text):
@@ -85,10 +80,11 @@ class _Card(QFrame):
         return lb
 
 
-def _edit(text, size=10.5, weight=QFont.DemiBold):
+def _edit(text, size=12.5, weight=QFont.DemiBold):
     e = QLineEdit(text)
     e.setFont(_ui_font(size, weight))
     e.setCursorPosition(0)
+    e.setTextMargins(-2, 0, 0, 0)                        # 글자 칸 안쪽 여백만큼 당겨 다른 글자와 왼쪽을 맞춘다
     e.setToolTip(_plain_tip(text))
     e.textChanged.connect(lambda t: e.setToolTip(_plain_tip(t)))
     e.setStyleSheet(f"QLineEdit {{ background: transparent; border: none; border-bottom: 1px solid transparent; padding: {px(2)}px 0;"
@@ -99,9 +95,9 @@ def _edit(text, size=10.5, weight=QFont.DemiBold):
 class _NameEdit(QPlainTextEdit):
     """업무 이름 — 길면 여러 줄로 보여 끝이 잘리지 않는다 (Enter로 줄을 나누지는 않음)."""
 
-    def __init__(self, text):
+    def __init__(self, text, size=12, weight=QFont.DemiBold):
         super().__init__(text)
-        self.setFont(_ui_font(10.5, QFont.DemiBold))
+        self.setFont(_ui_font(size, weight))
         self.setFrameShape(QFrame.NoFrame)
         self.document().setDocumentMargin(0)
         self.setTabChangesFocus(True)
@@ -130,24 +126,50 @@ class _NameEdit(QPlainTextEdit):
         e.ignore()
 
 
-def _link(text):
+def _link(text, size=10.5, color=None):
     b = QPushButton(text)
     b.setAutoDefault(False)
     b.setCursor(Qt.PointingHandCursor)
-    b.setFont(_ui_font(9))
-    b.setStyleSheet(f"QPushButton {{ border: none; background: transparent; color: {CHIP_FG}; padding: 0; text-align: left; }}"
-                    "QPushButton:hover { text-decoration: underline; }")
+    f = _ui_font(size)
+    f.setUnderline(True)
+    b.setFont(f)
+    b.setStyleSheet(f"QPushButton {{ border: none; background: transparent; color: {color or P.MUTED}; padding: 0; text-align: left; }}"
+                    f"QPushButton:hover, QPushButton:focus {{ color: {P.ACCENT}; }}")
     return b
 
 
-def _marked(text, marks):
-    """글자를 HTML로. marks에 있는 글자는 노랗게."""
+def _button(text, main=False):
+    b = QPushButton(text)
+    b.setAutoDefault(False)                              # Enter를 잘못 눌러 넣지 않게
+    b.setCursor(Qt.PointingHandCursor)
+    b.setFont(_ui_font(11.5, QFont.DemiBold))
+    bg, fg, over = (P.PRIMARY, P.PRIMARY_TEXT, P.PRIMARY_HOVER) if main else (P.SOFT, P.ACCENT, P.HOVER)
+    b.setStyleSheet(f"QPushButton {{ background: {bg}; color: {fg}; border: {px(2)}px solid {bg}; border-radius: {px(9)}px; padding: {px(9)}px {px(22)}px; }}"
+                    f"QPushButton:hover {{ background: {over}; border-color: {over}; }} QPushButton:focus {{ border-color: {P.TEXT}; }}"
+                    f"QPushButton:disabled {{ background: {P.OFF}; border-color: {P.OFF}; color: {P.MUTED}; }}")
+    return b
+
+
+def _check(text=''):
+    c = QCheckBox(text)
+    c.setFont(_ui_font(10.5))
+    c.setCursor(Qt.PointingHandCursor)
+    n = px(18)
+    c.setStyleSheet(f"QCheckBox {{ spacing: {px(8)}px; color: {P.MUTED}; background: transparent; }}"
+                    f"QCheckBox::indicator {{ width: {n}px; height: {n}px; border: 1px solid {P.MUTED}; border-radius: {px(5)}px; background: {P.BG}; }}"
+                    f"QCheckBox::indicator:checked {{ background: {P.PRIMARY}; border-color: {P.PRIMARY}; image: url({icon_png('ph.check-bold', P.PRIMARY_TEXT, 28)}); }}"
+                    f"QCheckBox::indicator:focus {{ border: {px(2)}px solid {P.ACCENT}; }}")
+    return c
+
+
+def _marked(text, marks, color='#DDF0A9'):
+    """글자를 HTML로. marks에 있는 글자는 형광펜으로."""
     spans = sorted({(text.find(m), text.find(m) + len(m)) for m in marks if m and m in text})
     out, at = [], 0
     for a, b in spans:
         if a < at:
             continue
-        out += [html.escape(text[at:a]), f'<span style="background-color:#FFE58A;">{html.escape(text[a:b])}</span>']
+        out += [html.escape(text[at:a]), f'<span style="background-color:{color};">{html.escape(text[a:b])}</span>']
         at = b
     return ''.join(out) + html.escape(text[at:])
 
@@ -173,8 +195,7 @@ class Snippet(QFrame):
         src.setToolTip(_plain_tip(ev.src))
         h.addWidget(src, 1)
         if ev.path:
-            b = _link('원본 열기')
-            b.setStyleSheet(b.styleSheet().replace(CHIP_FG, '#3956A5'))
+            b = _link('원본 열기', 9, '#4F5F54')
             b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(ev.path)))
             h.addWidget(b)
         v.addWidget(head)
@@ -204,93 +225,107 @@ class Snippet(QFrame):
                 ' border-style:solid;">' + ''.join(out) + '</table>')
 
 
-def _pair(left, ev):
-    """왼쪽 값 : 오른쪽 원문 조각 = 5 : 6."""
-    w = QWidget()
-    h = QHBoxLayout(w)
-    h.setContentsMargins(0, px(7), 0, px(7))
-    h.setSpacing(px(16))
-    h.addWidget(left, 5, Qt.AlignVCenter)
-    if ev:
-        h.addWidget(Snippet(ev), 6, Qt.AlignVCenter)
-    else:
-        h.addStretch(6)
-    return w
+class _Proof(QWidget):
+    """근거 한 줄: 어느 문서의 어떤 글자를 보고 찾았는지. [원문 보기]를 누르면 원문 조각을 펼친다."""
+
+    def __init__(self, ev):
+        super().__init__()
+        self.ev, self.snip = ev, None
+        self.v = QVBoxLayout(self)
+        self.v.setContentsMargins(0, 0, 0, 0)
+        self.v.setSpacing(px(6))
+        if ev.table:
+            text = '  ·  '.join(c for c in ev.table[-1] if c.strip())
+        else:
+            text = next((t for t, hot in ev.lines if hot), ev.lines[0][0] if ev.lines else '').strip()
+        lb = self.lbl = _label('', 10.5, P.MUTED)
+        lb.setTextFormat(Qt.RichText)
+        lb.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
+        lb.setText(f'{html.escape(self._where(ev.src))}&nbsp; <span style="color:{P.TEXT2};">{_marked(text, ev.marks, P.MARK)}</span>'
+                   f'&nbsp;&nbsp; <a href="#" style="color:{P.MUTED};">원문&nbsp;보기</a>')
+        lb.linkActivated.connect(self.toggle)
+        self.v.addWidget(lb)
+
+    @staticmethod
+    def _where(src):
+        """'본문' · '맨 아래' · '붙임1. 계획.hwp · 표' (맨 앞 번호를 떼고, 길면 가운데를 줄임)."""
+        if '시행 줄' in src:
+            return '맨 아래'
+        import doc_folder
+        pre = doc_folder.prefix_of(src)
+        t = re.sub('^공문 본문', '본문', src[len(pre):].lstrip('_ -') if pre and src.startswith(pre) else src)
+        return t if len(t) <= 32 else f'{t[:16]}…{t[-14:]}'
+
+    def toggle(self, *_):
+        if self.snip is None:
+            self.snip = Snippet(self.ev)
+            self.v.addWidget(self.snip)
+        else:
+            self.snip.setVisible(self.snip.isHidden())
+
+
+def _line():
+    f = QFrame()
+    f.setFixedHeight(1)
+    f.setStyleSheet(f'background: {P.LINE}; border: none;')
+    return f
 
 
 NO_YEAR = 'intake_no_year'
 
 
 class ItemRow(QWidget):
-    """낼 것 하나: 체크 · 이름 · 날짜 · 상태 · [공문 1건] · 원문 조각."""
+    """낼 것 하나. solo(하나뿐)면 이름은 창 제목 자리에, 제출할 파일은 정리표의 제 칸에 놓인다."""
 
-    def __init__(self, item, changed, editing=False, submits=()):
+    def __init__(self, item, changed, editing=False, submits=(), solo=False):
         super().__init__()
-        self.item, self._changed = item, changed
+        self.item, self._changed, self.solo = item, changed, solo
         self.submits = list(submits)
         self.touched = False                             # 날짜를 직접 고쳤는지
-        left = QWidget()
-        g = QHBoxLayout(left)
+        g = QHBoxLayout(self)
         g.setContentsMargins(0, 0, 0, 0)
-        g.setSpacing(px(9))
-        self.cb = QCheckBox()
+        g.setSpacing(px(11))
+        self.cb = _check()
         self.cb.setChecked(item.checked)
-        self.cb.setCursor(Qt.PointingHandCursor)
+        self.cb.setVisible(not solo)
         g.addWidget(self.cb, 0, Qt.AlignTop)
-        v = QVBoxLayout()
-        v.setSpacing(px(3))
+        self._v = v = QVBoxLayout()
+        v.setSpacing(px(4))
         g.addLayout(v, 1)
         self._auto = item.name                           # 앱이 넣은 이름 (직접 고치면 연도 체크가 건드리지 않는다)
-        self.name = _NameEdit(item.name)
-        v.addWidget(self.name)
+        self.name = _NameEdit(item.name, 19, QFont.Bold) if solo else _NameEdit(item.name)
+        if not solo:
+            v.addWidget(self.name)
         line = QHBoxLayout()
-        line.setSpacing(px(8))
-        self.lbl = _label('', 14, P.TEXT, QFont.Bold, wrap=False)
+        line.setSpacing(px(10))
+        self.lbl = _label('', 16 if solo else 14, P.TEXT, QFont.DemiBold, wrap=False)
         line.addWidget(self.lbl)
-        self.left = _label('', 9.5, wrap=False)
+        self.left = _label('', 11.5, P.MUTED, wrap=False)
         line.addWidget(self.left)
+        line.addStretch()
         self.btn_date = _link('날짜 바꾸기')
         self.btn_date.clicked.connect(self._toggle_editor)
         line.addWidget(self.btn_date)
-        line.addStretch()
         v.addLayout(line)
-        self.why = _label('', 9)
-        v.addWidget(self.why)
         self.box = None
-        self._v = v
-        chips = QHBoxLayout()
-        chips.setSpacing(px(8))
-        self.badge = _Badge()
-        chips.addWidget(self.badge)
-        self.chip = QPushButton()
-        self.chip.setCheckable(True)
-        self.chip.setChecked(item.doc)
-        self.chip.setAutoDefault(False)
-        self.chip.setCursor(Qt.PointingHandCursor)
-        self.chip.setFont(_ui_font(8.5, QFont.DemiBold))
-        self.chip.setToolTip('누르면 회신 공문 초안을 만들지 바꿔요')
-        self.chip.setStyleSheet(
-            f"QPushButton {{ border: 1px solid {P.LINE}; border-radius: {px(6)}px; padding: {px(2)}px {px(9)}px; background: transparent; color: {P.MUTED}; }}"
-            f"QPushButton:checked {{ background: {CHIP}; color: {CHIP_FG}; border-color: {CHIP}; }}")
-        chips.addWidget(self.chip)
-        chips.addStretch()
-        v.addLayout(chips)
+        self._at = v.count()                             # 날짜 고치는 칸이 들어갈 자리
+        self.why = _label('', 10.5, P.ASK)
+        v.addWidget(self.why)
+        if item.ev:
+            v.addWidget(_Proof(item.ev))
         self.files = QWidget()                           # 제출할 파일: 받은 서식은 눌러서 바로 연다
         fv = QVBoxLayout(self.files)
-        fv.setContentsMargins(0, px(3), 0, 0)
-        fv.setSpacing(px(3))
-        if self.submits:
-            fv.addWidget(_label(f'제출할 파일 {len(self.submits)}개', 9, P.MUTED, QFont.DemiBold))
-        elif not item.event:
-            fv.addWidget(_label('제출할 파일: 정해진 서식을 찾지 못했어요', 9))
+        fv.setContentsMargins(0, 0 if solo else px(4), 0, 0)
+        fv.setSpacing(px(6))
+        if self.submits and not solo:
+            fv.addWidget(_label(f'제출할 파일 {len(self.submits)}개', 10.5, P.MUTED))
+        elif not self.submits and not item.event:
+            fv.addWidget(_label('정해진 서식을 찾지 못했어요' if solo else '제출할 파일: 정해진 서식을 찾지 못했어요', 10.5, P.MUTED))
         for x in self.submits:
             fv.addWidget(self._file_row(x))
-        v.addWidget(self.files)
-        o = QVBoxLayout(self)
-        o.setContentsMargins(0, 0, 0, 0)
-        o.addWidget(_pair(left, item.ev))
+        if not solo:
+            v.addWidget(self.files)
         self.cb.toggled.connect(self._refresh)
-        self.chip.toggled.connect(self._refresh)
         self.name.textChanged.connect(lambda *_: self._changed())
         if editing or (item.pick and not item.when):
             self._toggle_editor()
@@ -312,16 +347,17 @@ class ItemRow(QWidget):
         w = QWidget()
         h = QHBoxLayout(w)
         h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(px(8))
-        h.addWidget(_label('·  ' + x.name + (f' ({x.where})' if x.where else ''), 9.5, P.TEXT), 1)
+        h.setSpacing(px(10))
+        lb = _label(x.name + (f' ({x.where})' if x.where else ''), 12, P.TEXT, QFont.Medium)
+        h.addWidget(lb, 1)
         if x.path:
             b = _link('서식 열기')
             b.setToolTip(_plain_tip(os.path.basename(x.path) + (f' 안의 「{x.where}」' if x.where else '')))
             b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(x.path)))
         else:
-            b = _label('직접 준비', 9, wrap=False)
+            b = _label('직접 준비', 10.5, P.MUTED, wrap=False)
             b.setToolTip('받은 붙임에 서식이 없어요. 학교에서 만든 파일을 내면 돼요')
-        h.addWidget(b, 0, Qt.AlignTop)
+        h.addWidget(b, 0, Qt.AlignVCenter)
         return w
 
     def _toggle_editor(self):
@@ -333,8 +369,8 @@ class ItemRow(QWidget):
     def _make_editor(self):
         self.box = QWidget()
         h = QHBoxLayout(self.box)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(px(6))
+        h.setContentsMargins(0, px(4), 0, px(4))
+        h.setSpacing(px(8))
         when = self.item.when
         d = QDate.fromString(when[:10], 'yyyy-MM-dd') if when else QDate.currentDate()
         self.ed_date = QDateEdit(d)
@@ -343,24 +379,24 @@ class ItemRow(QWidget):
         self.ed_date.setCalendarWidget(CustomCalendarWidget())
         self.ed_date.setLocale(QLocale(QLocale.Korean, QLocale.SouthKorea))
         self.ed_date.setDisplayFormat('yyyy. M. d. (ddd)')
-        self.cb_time = QCheckBox('시각')
+        self.cb_time = _check('시각')
         self.cb_time.setChecked(len(when) > 10)
         self.ed_time = QTimeEdit(QTime.fromString(when[11:16], 'HH:mm') if len(when) > 10 else QTime(17, 0))
         self.ed_time.setDisplayFormat('HH:mm')
         self.ed_time.setEnabled(self.cb_time.isChecked())
-        qss = f"border: 1px solid {P.LINE}; border-radius: {px(6)}px; padding: {px(3)}px {px(6)}px; background: {P.BG}; color: {P.TEXT};"
+        qss = f"border: 1px solid {P.FAINT}; border-radius: {px(7)}px; padding: {px(4)}px {px(8)}px; background: {P.BG}; color: {P.TEXT};"
         self.ed_date.setStyleSheet(f"QDateEdit {{ {qss} }} QDateEdit::drop-down {{ border: none; width: {px(18)}px; }}"
                                    f"QDateEdit::down-arrow {{ image: url({icon_png('ph.caret-down', P.MUTED, 14)}); width: {px(11)}px; height: {px(11)}px; }}")
         self.ed_time.setStyleSheet(f"QTimeEdit {{ {qss} }} QTimeEdit::up-button, QTimeEdit::down-button {{ width: 0; }}"
                                    f"QTimeEdit:disabled {{ color: {P.FAINT}; }}")
         for w in (self.ed_date, self.cb_time, self.ed_time):
-            w.setFont(_ui_font(9.5))
+            w.setFont(_ui_font(10.5))
             h.addWidget(w)
-        self.ed_date.setMinimumWidth(QFontMetrics(self.ed_date.font()).horizontalAdvance('2026. 12. 30. (수)') + px(38))
+        self.ed_date.setMinimumWidth(QFontMetrics(self.ed_date.font()).horizontalAdvance('2026. 12. 30. (수)') + px(44))
         self.btn_none = _link('기한 없음')
         h.addWidget(self.btn_none)
         h.addStretch()
-        self._v.insertWidget(2, self.box)
+        self._v.insertWidget(self._at, self.box)
         self.ed_date.dateChanged.connect(self._picked)
         self.ed_time.timeChanged.connect(self._picked)
         self.cb_time.toggled.connect(lambda on: (self.ed_time.setEnabled(on), self._picked()))
@@ -380,20 +416,15 @@ class ItemRow(QWidget):
         it = self.item
         unset = it.pick and not it.when and not self.touched
         self.lbl.setText('날짜를 정해 주세요' if unset else fmt_when(it.when))
+        self.lbl.setStyleSheet(f'color: {P.ASK if unset else P.TEXT};')
         self.left.setText(left_text(it.when) if it.when else '')
         self.left.setVisible(bool(it.when))
-        self.why.setText('' if self.touched else it.why)
-        self.why.setVisible(bool(self.why.text()))
         on = self.cb.isChecked()
-        if it.event:
-            self.badge.set(None)
-        elif self.touched:
-            self.badge.set('sure', '직접 정했어요')
-        else:
-            self.badge.set('sure' if it.sure or (it.pick and on) else 'ask')
-        self.chip.setText('공문 1건' if self.chip.isChecked() else '공문 없음')
-        self.chip.setVisible(on)
-        self.files.setVisible(on and bool(it.when or it.pick))
+        ask = not (self.touched or it.sure or it.event or it.pick)
+        self.why.setText('' if self.touched else (it.why or '확인해 주세요') if ask else it.why)
+        self.why.setStyleSheet(f'color: {P.ASK if ask else P.MUTED};')
+        self.why.setVisible(bool(self.why.text()))
+        self.files.setVisible(self.solo or on and bool(it.when or it.pick))
         if not quiet:
             self._changed()
 
@@ -402,20 +433,19 @@ class ItemRow(QWidget):
 
 
 class IntakePane(QWidget):
-    """공문 하나: 찾은 것과 그 근거. 넣을 것을 고른다."""
+    """공문 하나의 정리표: 제출기한 · 제출할 파일 · 제출할 곳 · 관련번호와 그 근거."""
     changed = pyqtSignal()
-    no_year_toggled = pyqtSignal(bool)
 
     def __init__(self, entry, window_id):
         super().__init__()
         self.entry, self._window_id = entry, window_id
         self._r, self._path, self._files, self._plan = entry.result, entry.path, list(entry.files), entry.plan
         self._dest_known = not (self._plan.dest_state == 'ask' and self._r.dest_options and any(i.when for i in self._plan.items))
+        self.title = self._r.tasks[0].name               # 연도를 빼기 전 이름
         self.rows = []
         self._built = False
         self._build()
         self._built = True
-        self._sync()
 
     def needed_height(self, w):
         lay = self._inner.layout()
@@ -423,7 +453,32 @@ class IntakePane(QWidget):
         return lay.heightForWidth(w) if lay.hasHeightForWidth() else self._inner.sizeHint().height()
 
     # ── 화면 ─────────────────────────────────────────────────
+    def _row(self, caption, *widgets):
+        """정리표의 한 줄."""
+        w = QWidget()
+        o = QVBoxLayout(w)
+        o.setContentsMargins(0, 0, 0, 0)
+        o.setSpacing(0)
+        o.addWidget(_line())
+        h = QHBoxLayout()
+        h.setContentsMargins(0, px(14), 0, px(14))
+        h.setSpacing(px(14))
+        cap = _label(caption, 11, P.MUTED, QFont.Medium, wrap=False)
+        cap.setFixedWidth(QFontMetrics(cap.font()).horizontalAdvance('제출할 파일') + px(14))
+        cap.setContentsMargins(0, px(3), 0, 0)
+        h.addWidget(cap, 0, Qt.AlignTop)
+        v = QVBoxLayout()
+        v.setSpacing(px(4))
+        for x in widgets:
+            v.addWidget(x)
+        h.addLayout(v, 1)
+        o.addLayout(h)
+        self._lv.addWidget(w)
+        w.box, w.cap = v, cap
+        return w
+
     def _build(self):
+        import db
         r, p = self._r, self._plan
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -433,225 +488,215 @@ class IntakePane(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = self._inner = QWidget()
         inner.setObjectName('Inner')
-        lv = QVBoxLayout(inner)
-        lv.setContentsMargins(0, 0, px(6), 0)
-        lv.setSpacing(px(10))
+        lv = self._lv = QVBoxLayout(inner)
+        lv.setContentsMargins(px(32), px(22), px(32), px(12))
+        lv.setSpacing(0)
         scroll.setWidget(inner)
         root.addWidget(scroll, 1)
 
-        import db
         dup = db.tasks_with_related_no(r.doc_no)
         self.dup = bool(dup) or self.entry.done_before
+        self.hold = self.dup or self.entry.own           # 업무로 넣지 않는 것이 기본
         self.receipt_bad = self.entry.doc.receipt_ok is False
+        main = [it for it in p.items if not it.event]
+        events = [it for it in p.items if it.event]
+        solo = len(main) == 1
+        self.info = not any(it.when or it.pick for it in main)       # 낼 것이 없는 안내 공문
+
+        cards = []
         if self.dup:
             c = _Card('이미 처리한 공문이에요', ask=True)
-            c.note((f'관련번호가 같은 업무가 있어요: {dup[0]}' + (f' 외 {len(dup) - 1}개' if len(dup) > 1 else '') if dup
-                    else '「처리된 공문」에 번호가 같은 공문이 있어요') + '. 또 넣지 않도록 아래 「업무로 넣지 않기」에 체크해 두었어요.')
-            lv.addWidget(c)
+            c.note(f'관련번호가 같은 업무가 있어요: {dup[0]}' + (f' 외 {len(dup) - 1}개' if len(dup) > 1 else '') if dup
+                   else '「처리된 공문」에 번호가 같은 공문이 있어요')
+            cards.append(c)
         if self.entry.own:
             c = _Card('우리 학교에서 쓴 공문 같아요', ask=True)
-            c.note('받은 공문이 아니어서, 아래 「업무로 넣지 않기」에 체크해 두었어요.')
-            lv.addWidget(c)
+            c.note('받은 공문이 아니어서 파일만 정리하면 돼요')
+            cards.append(c)
         if self.receipt_bad:
             c = _Card('파일 이름의 번호를 확인해 주세요', ask=True)
-            c.note('파일 이름 맨 앞의 번호와 공문에 적힌 접수번호가 달라요. 다른 공문의 파일이 섞였을 수 있어요.')
-            lv.addWidget(c)
-
-        c = _Card('받은 공문' + (f'  {self.entry.prefix} · 파일 {len(self._files) + 1}개' if self.entry.prefix else ''))
-        b = _link('공문 전체 보기')
-        b.clicked.connect(self._show_body)
-        c.v.removeWidget(c.head)
-        h = QHBoxLayout()
-        h.addWidget(c.head, 1)
-        h.addWidget(b)
-        c.v.addLayout(h)
-        c.v.addWidget(_label(r.title, 12.5, P.TEXT, QFont.Bold))
-        lv.addWidget(c)
-
-        self.card_items = c = _Card('낼 것')
-        import intake_items
-        self.cb_no_year = QCheckBox('업무 제목에 연도 빼기')
-        self.cb_no_year.setFont(_ui_font(9.5))
-        self.cb_no_year.setCursor(Qt.PointingHandCursor)
-        self.cb_no_year.setToolTip('업무 목록에서만 빠져요. [공문 작성]의 제목에는 연도가 그대로 들어가요')
-        self.cb_no_year.setChecked(db.get_setting(NO_YEAR) == '1')
-        self.cb_no_year.setVisible(any(intake_items.without_year(i.name) != i.name for i in p.items))
-        self.cb_no_year.toggled.connect(self._no_year)
-        c.v.removeWidget(c.head)
-        h = QHBoxLayout()
-        h.addWidget(c.head, 1)
-        h.addWidget(self.cb_no_year)
-        c.v.addLayout(h)
-        self.lbl_ask = c.note(p.ask)
-        self.lbl_ask.setVisible(bool(p.ask))
-        if p.ask:
-            c.setStyleSheet(c.styleSheet().replace(P.BG, ASK_BOX, 1).replace(P.LINE, ASK_LINE, 1))
-        self._items_box = QVBoxLayout()
-        self._items_box.setSpacing(0)
-        c.v.addLayout(self._items_box)
-        for it in p.items:
-            if not it.event:
-                self._add_row(it)
-        self.btn_more = _link('+ 날짜 직접 추가')
-        self.btn_more.clicked.connect(self._add_own)
-        h = QHBoxLayout()
-        h.addWidget(self.btn_more)
-        h.addStretch()
-        self.cb_skip = QCheckBox('업무로 넣지 않기')     # 우리 학교와 상관없는 공문 등: 파일만 정리한다
-        self.cb_skip.setFont(_ui_font(9.5))
-        self.cb_skip.setCursor(Qt.PointingHandCursor)
-        self.cb_skip.setChecked(self.dup or self.entry.own)
-        self.cb_skip.setVisible(self.cb_skip.isChecked() or any(i.checked or i.pick for i in p.items))
-        self.cb_skip.toggled.connect(self._sync)
-        h.addWidget(self.cb_skip)
-        c.v.addLayout(h)
-        lv.addWidget(c)
-
-        events = [it for it in p.items if it.event]
-        if events or p.notes:
-            c = _Card('참고  (체크하면 업무로도 넣어요)' if events else '참고  (날짜가 없어서 업무로 넣지 않아요)')
-            for it in events:
-                self._add_row(it, c.v)
-            for text, ev in p.notes[:8]:
-                c.v.addWidget(self._note_row(text, ev))
-            lv.addWidget(c)
-
-        c = _Card()
-        left = QWidget()
-        v = QVBoxLayout(left)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(px(3))
-        v.addLayout(self._caption('관련번호', _Badge('sure' if p.no_sure else 'ask')))
-        self.ed_no = _edit(r.doc_no)
-        self.ed_no.setPlaceholderText('없으면 비워 두세요')
-        v.addWidget(self.ed_no)
-        v.addWidget(_label(p.no_why, 9))
-        c.v.addWidget(_pair(left, p.no_ev))
-        left = QWidget()
-        v = QVBoxLayout(left)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(px(3))
-        needs = any(i.when or i.pick for i in p.items if not i.event)
-        self.badge_dest = _Badge(p.dest_state if needs or p.dest_state != 'ask' else None)
-        v.addLayout(self._caption('제출할 곳' if needs else '공문을 보낸 곳', self.badge_dest))
-        self.ed_dest = _edit(r.dest)
-        self.ed_dest.setPlaceholderText('없으면 비워 두세요')
-        self.ed_dest.textEdited.connect(lambda *_: self._set_dest(None))
-        v.addWidget(self.ed_dest)
-        if needs:
-            v.addWidget(_label(p.dest_why, 9))
-        for name in r.dest_options:
-            b = _ghost_button(name)
-            b.setAutoDefault(False)
-            b.clicked.connect(lambda _, n=name: self._set_dest(n))
-            v.addWidget(b, 0, Qt.AlignLeft)
-        c.v.addWidget(_pair(left, p.dest_ev))
-        lv.addWidget(c)
-
+            c.note('파일 이름 맨 앞의 번호와 공문에 적힌 접수번호가 달라요. 다른 공문의 파일이 섞였을 수 있어요')
+            cards.append(c)
         if p.unread or not r.attach_ok:                  # 붙임은 문제가 있을 때만 알린다
             c = _Card('붙임을 확인해 주세요', ask=True)
             for name, why in p.unread[:12]:
-                c.v.addWidget(_label(f'·  {name}   (읽지 못했어요: {why})', 9.5, P.TEXT))
+                c.v.addWidget(_label(f'·  {name}   (읽지 못했어요: {why})', 10, P.TEXT))
             if not r.attach_ok:
                 c.note(r.attach_note)
             if p.unread:
-                c.note('읽지 못한 붙임에 기한이 더 있을 수 있어요. 열어서 봐 주세요.')
+                c.note('읽지 못한 붙임에 기한이 더 있을 수 있어요. 열어서 봐 주세요')
+            cards.append(c)
+        for c in cards:
             lv.addWidget(c)
+            lv.addSpacing(px(10))
+
+        head = QVBoxLayout()
+        head.setSpacing(px(4))
+        lv.addLayout(head)
+        self.h1 = None
+        if not solo:
+            self.h1 = _label(self.title, 19, P.TEXT, QFont.Bold)
+            head.addWidget(self.h1)
+        h = QHBoxLayout()
+        h.setSpacing(px(18))
+        n = f'파일 {len(self._files) + 1}개'
+        h.addWidget(_label(f'{self.entry.prefix}  ·  {n}' if self.entry.prefix else n, 11, P.MUTED, wrap=False))
+        h.addStretch()
+        b = _link('공문 전체 보기')
+        b.setToolTip(_plain_tip(r.title))
+        b.clicked.connect(self._show_body)
+        h.addWidget(b)
+        self.btn_more = _link('+ 날짜 추가')
+        self.btn_more.clicked.connect(self._add_own)
+        h.addWidget(self.btn_more)
+        head.addLayout(h)
+        lv.addSpacing(px(14))
+
+        self.lbl_ask = _label(p.ask, 12.5, P.ASK, QFont.DemiBold)
+        self.lbl_ask.setVisible(bool(p.ask))
+        self.lbl_info = QWidget()
+        v = QVBoxLayout(self.lbl_info)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(px(3))
+        v.addWidget(_label('제출할 것이 없는 안내 공문이에요', 12.5, P.TEXT, QFont.DemiBold))
+        v.addWidget(_label('업무로 넣지 않고 파일만 「처리된 공문」으로 옮겨요', 10.5, P.MUTED))
+        self.lbl_info.setVisible(self.info)
+        sec = self._row('제출기한', self.lbl_ask, self.lbl_info)
+        self._items_box = QVBoxLayout()
+        self._items_box.setSpacing(px(14))
+        self._items_box.setContentsMargins(0, px(8) if p.ask else 0, 0, 0)
+        sec.box.addLayout(self._items_box)
+        for it in main:
+            self._add_row(it, solo=solo)
+        if solo:
+            head.insertWidget(0, self.rows[0].name)
+        for x in self.rows:
+            x.setVisible(not self.info)
+        self.sec_files = None
+        if solo:
+            self.sec_files = self._row('제출할 파일', self.rows[0].files)
+            self.sec_files.setVisible(not self.info)
+
+        need = not self.info
+        self.ed_dest = _edit(r.dest)
+        self.ed_dest.setPlaceholderText('없으면 비워 두세요')
+        self.ed_dest.textEdited.connect(lambda *_: self._set_dest(None))
+        sec = self._row('제출할 곳' if need else '보낸 곳', self.ed_dest)
+        self.dest_why = _label(p.dest_why, 10.5, P.ASK if p.dest_state == 'ask' else P.MUTED)
+        self.dest_why.setVisible(need and p.dest_state != 'sure' and bool(p.dest_why))
+        sec.box.addWidget(self.dest_why)
+        for name in r.dest_options:
+            b = _button(name)
+            b.setFont(_ui_font(10.5, QFont.DemiBold))
+            b.clicked.connect(lambda _, n=name: self._set_dest(n))
+            sec.box.addWidget(b, 0, Qt.AlignLeft)
+        if p.dest_ev:
+            sec.box.addWidget(_Proof(p.dest_ev))
+
+        self.ed_no = _edit(r.doc_no)
+        self.ed_no.setPlaceholderText('없으면 비워 두세요')
+        self.ed_no.setToolTip(_plain_tip(p.no_why))
+        sec = self._row('관련번호', self.ed_no)
+        if not p.no_sure and p.no_why:
+            sec.box.addWidget(_label(p.no_why, 10.5, P.ASK))
+        if p.no_ev:
+            sec.box.addWidget(_Proof(p.no_ev))
+
+        if events or p.notes:
+            sec = self._row('참고', _label('체크하면 업무로도 넣어요' if events else '날짜가 없어서 업무로 넣지 않아요', 10.5, P.MUTED))
+            for it in events:
+                self._add_row(it, sec.box)
+            for text, ev in p.notes[:8]:
+                sec.box.addWidget(_label(text, 11, P.TEXT))
+                if ev:
+                    sec.box.addWidget(_Proof(ev))
+        lv.addWidget(_line())
+        lv.addSpacing(px(10))
         lv.addWidget(_label(('본문의 끝을 찾지 못해 확실한 곳까지만 읽었어요.  ' if not r.end_found else '')
-                            + '이 PC 안에서만 읽어요. 결재자 이름 · 전화 · 주소는 버렸고, 본문과 붙임의 글은 저장하지 않아요.', 9, P.MUTED))
+                            + '이 PC 안에서만 읽어요. 결재자 이름 · 전화 · 주소는 버렸고, 본문과 붙임의 글은 저장하지 않아요.', 9.5, P.MUTED))
         lv.addStretch()
 
-    @staticmethod
-    def _caption(text, badge):
-        h = QHBoxLayout()
-        h.setSpacing(px(8))
-        h.addWidget(_label(text, 9, P.MUTED, QFont.DemiBold, wrap=False))
-        h.addWidget(badge)
-        h.addStretch()
-        return h
-
-    def _add_row(self, item, box=None, editing=False):
-        box = box or self._items_box
-        if box.count() and box is self._items_box:
-            line = QFrame()
-            line.setFixedHeight(1)
-            line.setStyleSheet(f'background: {P.LINE};')
-            box.addWidget(line)
+    def _add_row(self, item, box=None, editing=False, solo=False):
         import intake_items
-        row = ItemRow(item, self._sync, editing, intake_items.submits_for(item, self._plan))
-        row.set_no_year(self.cb_no_year.isChecked())
+        row = ItemRow(item, self._sync, editing, intake_items.submits_for(item, self._plan), solo)
         self.rows.append(row)
-        box.addWidget(row)
+        (box if box is not None else self._items_box).addWidget(row)
         return row
 
-    def _no_year(self, on):
-        import db
-        db.set_setting(NO_YEAR, '1' if on else '0')      # 다음 공문에도 그대로
+    def set_no_year(self, on):
+        import intake_items
+        if self.h1:
+            self.h1.setText(intake_items.without_year(self.title) if on else self.title)
         for r in self.rows:
             r.set_no_year(on)
-        self.no_year_toggled.emit(on)
 
     def _add_own(self):
         from intake_items import Item
-        main = next((r for r in self.rows if r.item.main), self.rows[0])
+        first = self.rows[0]
+        if self.info and not self.lbl_info.isHidden():   # 안내 공문: 숨겨 둔 첫 줄에 날짜를 넣는다
+            self.lbl_info.hide()
+            first.show()
+            first._toggle_editor()
+            first.set_when(date.today().isoformat())
+            if self.sec_files:
+                self.sec_files.show()
+            return
+        main = next((r for r in self.rows if r.item.main), first)
+        if first.solo:
+            first.cb.show()                              # 둘이 되었으니 하나를 뺄 수 있게
         row = self._add_row(Item(main.full_name(), date.today().isoformat(), pick=False, doc=True), editing=True)
         row.set_when(row.item.when)
         QApplication.processEvents()
         self._scroll.ensureWidgetVisible(row)
-
-    def _note_row(self, text, ev):
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(0, 0, 0, 0)
-        h = QHBoxLayout()
-        h.addWidget(_label(text, 9.5, P.TEXT), 1)
-        v.addLayout(h)
-        if ev:
-            b = _link('원문 보기')
-            h.addWidget(b, 0, Qt.AlignTop)
-            snip = Snippet(ev)
-            snip.hide()
-            v.addWidget(snip)
-            b.clicked.connect(lambda: snip.setVisible(snip.isHidden()))
-        return w
 
     # ── 고르기 ───────────────────────────────────────────────
     def _set_dest(self, name):
         if name is not None:
             self.ed_dest.setText(name)
         self._dest_known = True
-        self.badge_dest.set('sure', '직접 정했어요')
+        self.dest_why.hide()
         self._sync()
 
     def chosen(self):
-        """넣을 것들 [ItemRow]. 비어 있으면 업무 없이 파일만 정리한다."""
-        return [] if self.cb_skip.isChecked() else [r for r in self.rows if r.ready()]
+        """업무로 넣을 것들 [ItemRow]."""
+        return [r for r in self.rows if r.ready()]
 
     def waiting(self):
-        """아직 처리할 수 없으면 그 까닭, 처리할 수 있으면 ''."""
-        if self.cb_skip.isChecked():
-            return ''
+        """아직 업무로 넣을 수 없으면 그 까닭, 넣을 수 있으면 ''."""
         got = self.chosen()
         picks = [r for r in self.rows if r.item.pick]
         known = not picks or any(r.item.pick or r.touched for r in got if not r.item.event)
         half = any(r.cb.isChecked() and not r.ready() for r in self.rows)      # 체크했는데 날짜나 이름이 비어 있음
         if not known or half:
-            return '낼 날짜를 골라 주세요'
+            return '날짜를 골라 주세요' if not known or all(r.name.text().strip() for r in self.rows) else '업무 이름을 적어 주세요'
         return '제출할 곳을 골라 주세요' if got and not self._dest_known else ''
 
     def doubts(self):
         """넣을 것 가운데 앱이 확신하지 못하는 것의 수."""
         return sum(not (r.item.sure or r.touched or r.item.event or r.item.pick) for r in self.chosen()) + self.receipt_bad
 
-    def _sync(self, *_):
-        if not self._built:
-            return
+    def kind(self):
+        """목록 차례: 0 날짜 등을 골라야 함 · 1 바로 넣을 수 있음 · 2 업무로 넣지 않음."""
+        return 2 if self.hold else 0 if self.waiting() else 1 if self.chosen() else 2
+
+    def order(self):
+        return self.kind(), min((r.item.when for r in self.chosen() if r.item.when), default='9')
+
+    def state(self):
+        """목록의 둘째 줄 (글자, 눈에 띄게 할지)."""
+        if self.hold:
+            return '이미 처리함' if self.dup else '우리 학교 공문', False
+        if self.waiting():
+            return ('제출할 곳 고르기' if '곳' in self.waiting() else '이름 적기' if '이름' in self.waiting() else '날짜 고르기'), True
         got = self.chosen()
-        n = sum(not r.item.event and bool(r.item.when) for r in got)
-        self.card_items.head.setText(f'낼 것 {n}번' if n else '낼 것')
-        for r in self.rows:
-            r.setEnabled(not self.cb_skip.isChecked())
-        self.changed.emit()
+        if not got:
+            return '안내' if self.info else '업무 없음', False
+        t = fmt_when(min((r.item.when for r in got if r.item.when), default='')) + (f' 외 {len(got) - 1}' if len(got) > 1 else '')
+        return (t + ' · 확인 필요', True) if self.doubts() else (t, False)
+
+    def _sync(self, *_):
+        if self._built:
+            self.changed.emit()
 
     # ── 끝내기 ───────────────────────────────────────────────
     def _show_body(self):
@@ -661,6 +706,7 @@ class IntakePane(QWidget):
         d.setStyleSheet(f'QDialog {{ background: {P.SURFACE}; }}')
         v = QVBoxLayout(d)
         v.setContentsMargins(px(14), px(14), px(14), px(14))
+        v.setSpacing(px(10))
         view = QTextBrowser()
         view.setOpenLinks(False)
         view.setFont(_ui_font(10.5))
@@ -668,11 +714,10 @@ class IntakePane(QWidget):
         text = '\n'.join(re.sub(r'\s*\t[\s\t]*', '   ·   ', l.strip('\t')).rstrip() for l in self._r.body.split('\n'))
         view.setPlainText(self._r.title + '\n\n' + text)
         v.addWidget(view)
-        b = _ghost_button('본문 복사')
-        b.setAutoDefault(False)
+        b = _button('본문 복사')
         b.clicked.connect(lambda: (QApplication.clipboard().setText(re.sub(r'\t+', '  ', self._r.body)), b.setText('✓ 복사됨')))
         v.addWidget(b, 0, Qt.AlignLeft)
-        d.resize(int(self.width() * .7), int(self.height() * .85))
+        d.resize(int(self.width() * .9), int(self.height() * .95))
         d.show()
         self._body_view = view
 
@@ -685,7 +730,7 @@ class IntakePane(QWidget):
         ids = []
         for i, row in enumerate(self.chosen()):
             it = row.item
-            name, it.name, it.doc = row.name.text().strip(), row.full_name(), row.chip.isChecked()
+            name, it.name = row.name.text().strip(), row.full_name()
             note = []
             if dest and it.when and not it.event:
                 note.append(f'제출할 곳: {dest}')
@@ -703,35 +748,100 @@ class IntakePane(QWidget):
         return ids
 
 
+class _ErrorPane(QWidget):
+    """읽지 못한 공문."""
+    hold = dup = info = False
+    rows = ()
+
+    def __init__(self, entry):
+        super().__init__()
+        self.entry, self.title = entry, os.path.basename(entry.path)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(px(32), px(22), px(32), px(12))
+        c = _Card('읽지 못한 공문이에요', ask=True)
+        c.v.addWidget(_label(self.title, 12, P.TEXT, QFont.DemiBold))
+        c.note(entry.error)
+        c.note('파일은 그 자리에 그대로 둘게요.')
+        b = _link('원본 열기')
+        b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(entry.path)))
+        c.v.addWidget(b, 0, Qt.AlignLeft)
+        v.addWidget(c)
+        v.addStretch()
+
+    def order(self):
+        return 3, ''
+
+    def state(self):
+        return '읽지 못함', True
+
+    def waiting(self):
+        return ''
+
+
+class _Elided(QLabel):
+    """한 줄에 다 안 들어가면 끝을 …로. text()는 온전한 글자."""
+
+    def __init__(self, text, size, color, weight):
+        super().__init__(text)
+        self.setTextFormat(Qt.PlainText)
+        self.setFont(_ui_font(size, weight))
+        self.setMinimumWidth(1)
+        self.color(color)
+
+    def color(self, c):
+        self._c = QColor(c)
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setPen(self._c)
+        r = self.contentsRect()
+        p.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, self.fontMetrics().elidedText(self.text(), Qt.ElideRight, r.width()))
+
+
 class _ListRow(QFrame):
     """왼쪽 목록의 공문 하나."""
     clicked = pyqtSignal()
 
-    def __init__(self, title, info):
-        super().__init__()
+    def __init__(self, title, parent):
+        super().__init__(parent)
         self.setObjectName('Row')
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         v = QVBoxLayout(self)
-        v.setContentsMargins(px(13), px(8), px(10), px(9))
-        v.setSpacing(px(4))
-        self.title = _label(title, 10, P.TEXT)
+        v.setContentsMargins(px(14), px(9), px(10), px(10))
+        v.setSpacing(px(2))
+        self.title = _Elided('', 11.5, P.TEXT, QFont.DemiBold)
         v.addWidget(self.title)
-        h = QHBoxLayout()
-        h.setSpacing(px(7))
-        self.badge = _Badge()
-        h.addWidget(self.badge)
-        self.info = _label(info, 9, wrap=False)
-        h.addWidget(self.info)
-        h.addStretch()
-        v.addLayout(h)
+        self.info = _Elided('', 10.5, P.MUTED, QFont.Medium)
+        v.addWidget(self.info)
+        self.set_title(title)
         self.set_on(False)
 
-    def set_on(self, on):
+    def set_title(self, t):
+        self.title.setText(t)
+        self.setToolTip(_plain_tip(t))
+        self.setAccessibleName(t)
+
+    def set_info(self, text, hot):
+        self.info.setText(text)
+        self.info.color(P.ASK if hot else P.MUTED)
+
+    def set_on(self, on, ring=False):
         self.on = on
-        self.setStyleSheet(f"QFrame#Row {{ border: none; border-top: 1px solid {P.LINE}; border-left: {px(3)}px solid {CHIP_FG if on else 'transparent'};"
-                           f" background: {CHIP if on else 'transparent'}; }}" + ('' if on else f"QFrame#Row:hover {{ background: {P.HOVER}; }}")
-                           + f"QFrame#Row:focus {{ border-top: 1px solid {CHIP_FG}; }}")
+        self.title.color(P.ACCENT if on else P.TEXT)
+        r = px(11)
+        self.setStyleSheet(f"QFrame#Row {{ border: {px(2)}px solid {P.ACCENT if ring else 'transparent'}; border-top-left-radius: {r}px; border-bottom-left-radius: {r}px;"
+                           f" background: {P.BG if on else P.TAB}; }}" + ('' if on else f"QFrame#Row:hover {{ background: {P.HOVER}; }}"))
+
+    def keyReleaseEvent(self, e):
+        if e.key() in (Qt.Key_Tab, Qt.Key_Backtab):      # 테두리는 Tab 키로 옮겨 왔을 때만
+            self.set_on(self.on, ring=True)
+        super().keyReleaseEvent(e)
+
+    def focusOutEvent(self, e):
+        self.set_on(self.on)
+        super().focusOutEvent(e)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -744,12 +854,85 @@ class _ListRow(QFrame):
             super().keyPressEvent(e)
 
 
-def _short_no(entry):
-    return entry.prefix.rsplit('-', 1)[-1] if entry.prefix else '번호 없음'
+class _Queue(QWidget):
+    """남은 공문 목록. 한 번에 여섯까지 보이고, 하나를 빼면 아래 것이 한 칸씩 올라온다."""
+    MOST = 6
+
+    def __init__(self):
+        super().__init__()
+        self.rows, self._seen, self._anims = [], set(), {}
+        self.more = _label('', 10.5, P.MUTED, wrap=False)
+        self.more.setParent(self)
+
+    def step(self):
+        return max((r.sizeHint().height() for r in self.rows), default=px(60)) + px(8)
+
+    def full_height(self):
+        n = min(len(self.rows), self.MOST)
+        return n * self.step() + (self.more.fontMetrics().height() + px(8) if len(self.rows) > n else 0)
+
+    def fits(self):
+        n, foot = len(self.rows), self.more.fontMetrics().height() + px(4)
+        can = (self.height() + px(8)) // self.step()
+        if n <= min(can, self.MOST):
+            return n
+        return max(1, min(self.MOST, (self.height() - foot) // self.step()))
+
+    def place(self, move=False):
+        h, n = self.step(), self.fits()
+        for i, r in enumerate(self.rows):
+            if i >= n:
+                r.hide()
+                self._seen.discard(r)
+                continue
+            to = QPoint(0, i * h)
+            r.resize(self.width(), h - px(8))
+            if r not in self._seen:
+                self._seen.add(r)
+                r.move(0, (i + 1) * h if move else i * h)
+                r.show()
+            if move and r.pos() != to:
+                self._slide(r, to, 320)
+            else:
+                self._stop(r)
+                r.move(to)
+        rest = len(self.rows) - n
+        self.more.setText(f'아래에 {rest}건 더 있어요' if rest > 0 else '')
+        self.more.adjustSize()
+        self.more.move(px(12), n * h - px(2))
+        self.more.setVisible(rest > 0)
+
+    def _stop(self, r):
+        a = self._anims.pop(r, None)
+        if a:
+            a.stop()
+
+    def _slide(self, r, to, ms):
+        self._stop(r)
+        a = self._anims[r] = QPropertyAnimation(r, b'pos', self)
+        a.setDuration(ms)
+        a.setEndValue(to)
+        a.setEasingCurve(QEasingCurve.OutCubic)
+        a.start()
+        return a
+
+    def take(self, r):
+        """목록에서 뺀다: 왼쪽으로 빠져나가고 아래 것들이 올라온다."""
+        self.rows.remove(r)
+        self._seen.discard(r)
+        r.setEnabled(False)
+        r.set_on(False)
+        r.lower()
+        self._slide(r, QPoint(-self.width(), r.y()), 200).finished.connect(lambda: (self._anims.pop(r, None), r.hide(), r.deleteLater()))
+        self.place(move=True)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.place()
 
 
 class IntakeDialog(QDialog):
-    """「공문 처리」 창: 왼쪽은 공문 목록, 오른쪽은 고른 공문. 공문이 하나면 목록은 숨긴다."""
+    """「공문 처리」 창: 왼쪽은 남은 공문, 오른쪽은 고른 공문. 공문이 하나면 목록은 숨긴다."""
 
     def __init__(self, entries, memo, root='', left=()):
         super().__init__(memo, Qt.Dialog | Qt.WindowCloseButtonHint)
@@ -759,229 +942,253 @@ class IntakeDialog(QDialog):
         self._memo, self._root = memo, root
         self.entries = list(entries)
         self.left = list(left) + [(os.path.basename(f), '어느 공문의 붙임인지 알 수 없어요') for e in self.entries for f in e.loose]
-        self.result_text, self.failed = '', []
+        self.result_text = ''
+        self.added, self.docs, self.filed = 0, 0, 0      # 넣은 업무 · 업무로 넣은 공문 · 파일만 정리한 공문
+        self._ready_at = 0
         self.setStyleSheet(
-            f"QDialog {{ background: {P.SURFACE}; }} QLabel, QCheckBox {{ background: transparent; color: {P.TEXT}; }}"
+            f"QDialog, QStackedWidget {{ background: {P.BG}; }} QLabel {{ background: transparent; color: {P.TEXT}; }}"
             f"QScrollArea, QWidget#Inner {{ background: transparent; border: none; }}"
+            f"QWidget#Side {{ background: {P.TOP}; }} QWidget#Foot {{ background: {P.SURFACE}; }}"
             f"QScrollBar:vertical {{ width: {px(7)}px; background: transparent; margin: 0; }}"
             f"QScrollBar::handle:vertical {{ background: {P.FAINT}; border-radius: {px(3)}px; min-height: {px(30)}px; }}"
             f"QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ height: 0; background: none; }}")
         self._build()
-        self._title_rows()
-        self._sync()
+        self._set_no_year(self.cb_no_year.isChecked())
+        self.show_pane(self.panes[0])
         self._place()
 
-    def _title_rows(self):
+    def _build(self):
         import db
         import intake_items
-        on = db.get_setting(NO_YEAR) == '1'
-        for p in self.panes:
-            if p.row.full:
-                p.row.title.setText(intake_items.without_year(p.row.full) if on else p.row.full)
-
-    def _set_no_year(self, on):
-        """「업무 제목에 연도 빼기」는 함께 처리하는 공문 모두에 한꺼번에."""
-        for p in self.panes:
-            if isinstance(p, IntakePane) and p.cb_no_year.isChecked() != on:
-                p.cb_no_year.blockSignals(True)
-                p.cb_no_year.setChecked(on)
-                p.cb_no_year.blockSignals(False)
-                for r in p.rows:
-                    r.set_no_year(on)
-        self._title_rows()
-
-    def _build(self):
         v = QVBoxLayout(self)
-        v.setContentsMargins(px(16), px(14), px(16), px(14))
-        v.setSpacing(px(12))
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
         body = QHBoxLayout()
-        body.setSpacing(px(14))
+        body.setSpacing(0)
         v.addLayout(body, 1)
-        self.stack = QStackedWidget()
-        self.panes, rows = [], [[], [], [], []]
-        for e in self.entries:
-            if e.error:
-                pane = self._error_page(e)
-                kind, title = 3, os.path.basename(e.path)
-            else:
-                pane = IntakePane(e, self._memo.window_id)
-                pane.changed.connect(self._sync)
-                pane.no_year_toggled.connect(self._set_no_year)
-                kind, title = (0 if pane.waiting() else 1 if pane.chosen() else 2), e.result.tasks[0].name
-            row = _ListRow(title, _short_no(e))
-            row.full = '' if e.error else title          # 연도를 빼기 전 이름
-            row.clicked.connect(lambda p=pane: self.show_pane(p))
-            pane.row, pane.kind = row, kind
-            self.panes.append(pane)
-            self.stack.addWidget(pane)
-            rows[kind].append(row)
-        self.side = QScrollArea()
-        self.side.setWidgetResizable(True)
-        self.side.setFrameShape(QFrame.NoFrame)
-        self.side.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        inner = QWidget()
-        inner.setObjectName('Inner')
-        sv = QVBoxLayout(inner)
-        sv.setContentsMargins(0, 0, px(4), 0)
-        box = QFrame()
-        box.setObjectName('List')
-        box.setStyleSheet(f"QFrame#List {{ background: {P.BG}; border: 1px solid {P.LINE}; border-radius: {px(10)}px; }}")
-        bv = QVBoxLayout(box)
-        bv.setContentsMargins(1, px(2), 1, px(6))
-        bv.setSpacing(0)
-        self.heads = []
-        for part in rows:
-            head = _label('', 9, P.MUTED, QFont.DemiBold)
-            head.setContentsMargins(px(13), px(8), px(8), px(5))
-            head.setVisible(bool(part))
-            self.heads.append(head)
-            bv.addWidget(head)
-            for r in part:
-                bv.addWidget(r)
-        if self.left:
-            head = _label('그대로 두는 파일', 9, P.MUTED, QFont.DemiBold)
-            head.setContentsMargins(px(13), px(8), px(8), px(2))
-            bv.addWidget(head)
-            for name, why in self.left[:10]:
-                lb = _label(f'{name}\n{why}', 9)
-                lb.setContentsMargins(px(13), px(2), px(8), px(3))
-                bv.addWidget(lb)
-            if len(self.left) > 10:
-                lb = _label(f'외 {len(self.left) - 10}개', 9)
-                lb.setContentsMargins(px(13), 0, px(8), 0)
-                bv.addWidget(lb)
-        sv.addWidget(box)
-        sv.addStretch()
-        self.side.setWidget(inner)
+        self.panes = sorted((_ErrorPane(e) if e.error else IntakePane(e, self._memo.window_id) for e in self.entries), key=lambda p: p.order())
         self.many = len(self.panes) > 1 or bool(self.left)
+
+        self.side = QWidget()
+        self.side.setObjectName('Side')
+        self.side.setAttribute(Qt.WA_StyledBackground)
+        sv = QVBoxLayout(self.side)
+        sv.setContentsMargins(px(16), px(20), 0, px(14))
+        sv.setSpacing(px(12))
+        self.lbl_count = _label('', 13, P.TEXT, QFont.DemiBold, wrap=False)
+        self.lbl_count.setContentsMargins(px(12), 0, 0, 0)
+        sv.addWidget(self.lbl_count)
+        self.queue = _Queue()
+        sv.addWidget(self.queue, 1)
+        if self.left:
+            lb = self.lbl_left = _label(f'그대로 두는 파일 {len(self.left)}개', 10.5, P.MUTED, wrap=False)
+            lb.setContentsMargins(px(12), 0, 0, 0)
+            lb.setToolTip(_plain_tip('\n'.join(f'{n}: {why}' for n, why in self.left[:12]) + (f'\n외 {len(self.left) - 12}개' if len(self.left) > 12 else '')))
+            sv.addWidget(lb)
         self.side.setVisible(self.many)
         body.addWidget(self.side, 10)
-        body.addWidget(self.stack, 21)
+        self.stack = QStackedWidget()
+        body.addWidget(self.stack, 29)
+        for p in self.panes:
+            p.row = _ListRow(p.title, self.queue)
+            p.row.clicked.connect(lambda p=p: self.show_pane(p))
+            self.queue.rows.append(p.row)
+            self.stack.addWidget(p)
+            if isinstance(p, IntakePane):
+                p.changed.connect(self._sync)
 
-        row = QHBoxLayout()
-        row.setSpacing(px(8))
-        self.btn_folder = _ghost_button('공문 폴더 열기')
-        self.btn_folder.setAutoDefault(False)
+        foot = self.foot = QWidget()
+        foot.setObjectName('Foot')
+        foot.setAttribute(Qt.WA_StyledBackground)
+        row = QHBoxLayout(foot)
+        row.setContentsMargins(px(28), px(13), px(32), px(13))
+        row.setSpacing(px(10))
+        self.btn_folder = _link('공문 폴더 열기', 11)
         self.btn_folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self._root)))
         self.btn_folder.setVisible(bool(self._root))
         row.addWidget(self.btn_folder)
-        self.lbl_wait = _label('', 9.5, BADGE['ask'][1], QFont.DemiBold)
+        row.addSpacing(px(10))
+        self.cb_no_year = _check('업무 제목에 연도 빼기')
+        self.cb_no_year.setToolTip('업무 목록에서만 빠져요. [공문 작성]의 제목에는 연도가 그대로 들어가요')
+        self.cb_no_year.setChecked(db.get_setting(NO_YEAR) == '1')
+        self.has_year = any(intake_items.without_year(r.item.name) != r.item.name for p in self.panes for r in p.rows)
+        self.cb_no_year.setVisible(self.has_year)
+        self.cb_no_year.toggled.connect(lambda on: (db.set_setting(NO_YEAR, '1' if on else '0'), self._set_no_year(on)))   # 다음 공문에도 그대로
+        row.addWidget(self.cb_no_year)
+        self.lbl_wait = _label('', 11, P.ASK, QFont.DemiBold, wrap=False)
         self.lbl_wait.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         row.addWidget(self.lbl_wait, 1)
-        b = _ghost_button('취소')
-        b.setAutoDefault(False)
-        b.clicked.connect(self.reject)
-        row.addWidget(b)
-        self.btn_add = _primary_button('처리하기')
-        self.btn_add.setStyleSheet(self.btn_add.styleSheet() + f"QPushButton:disabled {{ background: {P.CHIP_HOVER}; color: {P.MUTED}; }}")
-        self.btn_add.setAutoDefault(False)               # Enter를 잘못 눌러 넣지 않게
-        self.btn_add.clicked.connect(self._on_add)
+        self.btn_skip = _button('업무로 넣지 않기')
+        self.btn_skip.clicked.connect(lambda: self._out(self.pane.hold))
+        row.addWidget(self.btn_skip)
+        self.btn_add = _button('업무 넣기', main=True)
+        self.btn_add.clicked.connect(self._on_main)
         row.addWidget(self.btn_add)
-        v.addLayout(row)
-        self.show_pane(min(self.panes, key=lambda p: p.kind))
+        v.addWidget(foot)
 
-    def _error_page(self, e):
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(0, 0, 0, 0)
-        c = _Card('읽지 못한 공문', ask=True)
-        c.v.addWidget(_label(os.path.basename(e.path), 11, P.TEXT, QFont.DemiBold))
-        c.note(e.error)
-        c.note('파일은 그 자리에 그대로 둘게요.')
-        b = _link('원본 열기')
-        b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(e.path)))
-        c.v.addWidget(b, 0, Qt.AlignLeft)
-        v.addWidget(c)
-        v.addStretch()
-        return w
+        self.note = QLabel(self)                         # 방금 넣은 것을 잠깐 알려 준다
+        self.note.setTextFormat(Qt.PlainText)
+        self.note.setFont(_ui_font(11, QFont.Medium))
+        self.note.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.note.setStyleSheet(f"background: {P.NOTE}; color: {P.NOTE_TEXT}; border-radius: {px(9)}px; padding: {px(9)}px {px(16)}px;")
+        self.note.hide()
+        self._note_timer = QTimer(self)
+        self._note_timer.setSingleShot(True)
+        self._note_timer.timeout.connect(self.note.hide)
 
     def _place(self):
         scr = (self._memo.screen() if hasattr(self._memo, 'screen') else None) or QApplication.primaryScreen()
         a = scr.availableGeometry()
-        w = min(px(1200 if self.many else 900), int(a.width() * .92))
-        inner = int((w - px(46)) * 21 / 31) if self.many else w - px(32)
-        need = max([p.needed_height(inner - px(12)) for p in self.panes if isinstance(p, IntakePane)][:6] or [0])
-        h = max(px(420), min(need + px(86), int(a.height() * .88)))
+        w = min(px(1040 if self.many else 780), int(a.width() * .92))
+        inner = w * 29 // 39 if self.many else w
+        need = max([p.needed_height(inner) for p in self.panes if isinstance(p, IntakePane)][:self.queue.MOST] or [0])
+        if self.many:
+            need = max(need, self.queue.full_height() + px(80) + (px(30) if self.left else 0))
+        h = max(px(420), min(need + self.foot.sizeHint().height() + px(4), int(a.height() * .88)))
         c = self._memo.frameGeometry().center()
         x, y, w, h = fit_to_screen(c.x() - w // 2, c.y() - h // 2, w, h)
         self.setGeometry(x, y, w, h)
 
     @property
     def pane(self):
-        return self.stack.currentWidget()
+        """지금 보는 공문. 모두 끝났으면 None."""
+        w = self.stack.currentWidget()
+        return w if w in self.panes else None
 
     def show_pane(self, pane):
         self.stack.setCurrentWidget(pane)
         for p in self.panes:
             p.row.set_on(p is pane)
+        self._sync()
 
-    def ready(self):
-        """지금 처리할 수 있는 공문들."""
-        return [p for p in self.panes if isinstance(p, IntakePane) and not p.waiting()]
+    def _set_no_year(self, on):
+        """「업무 제목에 연도 빼기」는 함께 처리하는 공문 모두에 한꺼번에."""
+        import intake_items
+        for p in self.panes:
+            if isinstance(p, IntakePane):
+                p.set_no_year(on)
+                p.row.set_title(intake_items.without_year(p.title) if on else p.title)
 
     def _sync(self, *_):
-        if not hasattr(self, 'btn_add'):
-            return
-        wait = 0
+        self.lbl_count.setText(f'남은 공문 {len(self.panes)}건' if self.panes else '모두 처리했어요')
         for p in self.panes:
-            if not isinstance(p, IntakePane):
-                p.row.badge.set('ask', '못 읽음')
-                continue
-            n, why = len(p.chosen()), p.waiting()
-            wait += bool(why)
-            if why:
-                p.row.badge.set('ask', '골라 주세요')
-            elif n:
-                d = p.doubts()
-                p.row.badge.set('ask' if d else 'sure', f'확인할 것 {d}개' if d else '다 골랐어요' if p.kind == 0 else '확실해요')
+            p.row.set_info(*p.state())
+        p = self.pane
+        self.cb_no_year.setVisible(self.has_year and bool(p))
+        main, skip, wait = '닫기', '', ''
+        if isinstance(p, _ErrorPane):
+            main = '그대로 두기'
+        elif p:
+            n, wait = len(p.chosen()), p.waiting()
+            add = f'업무 {n}개 넣기' if n > 1 else '업무 넣기'
+            if p.hold:
+                main, skip, wait = '파일만 정리하기', '그래도 ' + add if n and not wait else '', ''
+            elif n or wait:
+                main, skip = add, '업무로 넣지 않기'
             else:
-                p.row.badge.set('info', '이미 처리함' if p.dup else '우리 학교 공문' if p.entry.own else '업무 없음' if p.kind < 2 else '안내')
-            files = len(p.entry.all_files)
-            p.row.info.setText(f'{_short_no(p.entry)} · ' + (f'업무 {n}개' if n else f'파일 {files}개'))
-        count = [sum(p.kind == k for p in self.panes) for k in range(4)]
-        todo = sum(p.kind == 0 and bool(p.waiting()) for p in self.panes)
-        self.heads[0].setText(f'골라야 할 것 {todo}건' if todo else '다 골랐어요')
-        self.heads[1].setText(f'바로 넣을 수 있는 것 {count[1]}건')
-        self.heads[2].setText(f'업무로 넣지 않는 것 {count[2]}건 (파일만 정리)')
-        self.heads[3].setText(f'읽지 못한 것 {count[3]}건')
-        ready = self.ready()
-        n = sum(len(p.chosen()) for p in ready)
-        self.btn_add.setEnabled(bool(ready))
-        self.btn_add.setText(f'{len(ready)}건 처리하기 ' + (f'(업무 {n}개)' if n else '(업무 없음)') if ready else '처리하기')
-        self.lbl_wait.setText('' if not wait else self.pane.waiting() if len(self.panes) == 1 else f'고르지 않은 {wait}건은 남겨 둬요')
+                main = '파일만 정리하기'
+        self.btn_add.setText(main)
+        self.btn_add.setEnabled(not wait)
+        self.btn_skip.setText(skip)
+        self.btn_skip.setVisible(bool(skip))
+        self.lbl_wait.setText(wait)
 
     # ── 처리하기 ─────────────────────────────────────────────
-    def _on_add(self):
-        """공문마다: 파일을 「처리된 공문」으로 옮긴 다음 업무를 넣는다. 못 옮긴 공문은 업무도 넣지 않는다."""
+    def _on_main(self):
+        p = self.pane
+        if p is None:
+            self.accept()
+        elif isinstance(p, _ErrorPane):
+            self._next(p, '')
+        else:
+            self._out(not p.hold and bool(p.chosen()))
+
+    def _out(self, add):
+        """지금 보는 공문 한 건: 파일을 「처리된 공문」으로 옮긴 다음 업무를 넣고 목록에서 뺀다. 못 옮기면 업무도 넣지 않는다."""
         import doc_folder
-        ready = self.ready()
-        if not ready:
+        p = self.pane
+        if not isinstance(p, IntakePane) or time.monotonic() < self._ready_at or (add and (p.waiting() or not p.chosen())):
+            return                                       # 두 번 눌러서 다음 공문까지 들어가지 않게
+        e, moved, ids = p.entry, None, []
+        try:
+            moved = doc_folder.finish(e.all_files, self._root, e.prefix) if self._root else None
+            if add:
+                ids = p.save(moved.paths if moved else {})
+        except doc_folder.CantMove as why:
+            return self._failed(str(why))
+        except Exception as x:
+            print(f'[intake] 처리 실패: {type(x).__name__}')
+            if moved:
+                moved.undo()
+            return self._failed('업무로 넣지 못했어요' if add else '파일을 정리하지 못했어요')
+        self.added += len(ids)
+        self.docs += bool(ids)
+        self.filed += not ids
+        if ids:
+            self._memo._refresh_tasks()
+            for tid in ids:
+                self._memo._highlight_task(tid)
+        from .intake_folder import refresh_buttons
+        refresh_buttons()
+        self._next(p, ('업무로 넣었어요: ' if ids else '파일만 정리했어요: ') + p.row.title.text())
+
+    def _failed(self, why):
+        QMessageBox.warning(self, '공문 처리', f'이 공문은 처리하지 못했어요. 파일은 그대로 있어요.\n\n{why}')
+
+    def _next(self, p, said):
+        """처리한 공문을 빼고, 그 자리로 올라온 공문을 보여 준다."""
+        self._ready_at = time.monotonic() + .4
+        i = self.panes.index(p)
+        self.panes.remove(p)
+        self.queue.take(p.row)
+        if self.panes:
+            self.show_pane(self.panes[min(i, len(self.panes) - 1)])
+        elif not self.many or not (self.docs or self.filed):
+            self.accept()
             return
-        self.btn_add.setEnabled(False)
-        ids, ok, failed = [], 0, []
-        for p in ready:
-            e = p.entry
-            moved = None
-            try:
-                moved = doc_folder.finish(e.all_files, self._root, e.prefix) if self._root else None
-                ids += p.save(moved.paths if moved else {})
-                ok += 1
-            except doc_folder.CantMove as why:
-                failed.append(f'{e.prefix or os.path.basename(e.path)}: {why}')
-            except Exception as x:
-                print(f'[intake] 처리 실패: {type(x).__name__}')
-                if moved:
-                    moved.undo()
-                failed.append(f'{e.prefix or os.path.basename(e.path)}: 업무로 넣지 못했어요')
-        rest = [p for p in self.panes if p not in ready and isinstance(p, IntakePane)]
-        if self._root:
-            for p in rest:                               # 끌어다 놓은 공문이면 다음에 고를 수 있게 공문 폴더에 둔다
-                doc_folder.keep(p.entry.all_files, self._root, p.entry.prefix)
-        self._memo._refresh_tasks()
-        for tid in ids:
-            self._memo._highlight_task(tid)
-        text = f'공문 {ok}건을 처리했어요. ' + (f'업무 {len(ids)}개를 넣었어요.' if ids else '넣은 업무는 없어요.') if ok else ''
-        if text and rest:
-            text += f'\n{len(rest)}건은 아직 고르지 않았어요: ' + ', '.join(p.row.title.text() for p in rest[:3]) + (' …' if len(rest) > 3 else '')
-        self.result_text, self.failed = text, failed
-        self.accept()
+        else:
+            self.stack.addWidget(self._done_page())
+            self.stack.setCurrentIndex(self.stack.count() - 1)
+            self._sync()
+        self.stack.removeWidget(p)
+        p.hide()
+        p.deleteLater()
+        if said:
+            self._tell(said)
+
+    def _tell(self, text):
+        n = self.note
+        n.setText(QFontMetrics(n.font()).elidedText(text, Qt.ElideRight, self.width() // 2 - px(40)))
+        n.adjustSize()
+        n.move(px(16), self.foot.y() + (self.foot.height() - n.height()) // 2)
+        n.show()
+        n.raise_()
+        self._note_timer.start(1900)
+
+    def _summary(self):
+        got = [f'업무 {self.added}개를 넣었어요'] if self.added else []
+        return ', '.join(got + ([f'공문 {self.filed}건은 파일만 정리했어요'] if self.filed else []))
+
+    def _done_page(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setSpacing(px(8))
+        v.addStretch()
+        for t, size, color, weight in (('모두 끝났어요', 19, P.TEXT, QFont.Bold), (self._summary(), 12, P.MUTED, QFont.Normal)):
+            lb = _label(t, size, color, weight)
+            lb.setAlignment(Qt.AlignCenter)
+            v.addWidget(lb)
+        v.addStretch()
+        return w
+
+    def done(self, code):
+        """어떻게 닫든: 처리하던 중이면 남은 공문을 공문 폴더에 두고, 무엇을 했는지 업무창에 알린다."""
+        if (self.docs or self.filed) and not self.result_text:
+            rest = [p for p in self.panes if isinstance(p, IntakePane)]
+            if self._root:
+                import doc_folder
+                for p in rest:                           # 끌어다 놓은 공문이면 다음에 할 수 있게
+                    doc_folder.keep(p.entry.all_files, self._root, p.entry.prefix)
+            if rest or not self.many:
+                self.result_text = self._summary() + (f'\n{len(rest)}건은 남겨 두었어요' if rest else '')
+        super().done(code)

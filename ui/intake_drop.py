@@ -219,16 +219,13 @@ class IntakeDrop(QObject):
             QMessageBox.information(self._win, '공문 처리', entries[0].error)
             return
         d = self.dialog = IntakeDialog(entries, self._win, root, left)
-        d.accepted.connect(lambda: self._finished(d.result_text, d.failed))
+        d.finished.connect(lambda *_: self._finished(d.result_text))
         d.show()
         d.raise_()
         d.activateWindow()
 
-    def _finished(self, text, failed):
+    def _finished(self, text):
         from .intake_folder import refresh_buttons, show_toast
         refresh_buttons()
         if text:
             show_toast(self._win, text)
-        if failed:
-            QTimer.singleShot(0, lambda: QMessageBox.warning(
-                self._win, '공문 처리', '처리하지 못한 공문이 있어요. 파일은 그대로 있어요.\n\n' + '\n'.join(failed[:8])))
