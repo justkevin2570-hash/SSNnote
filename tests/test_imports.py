@@ -9,6 +9,7 @@ pytest.importorskip('PyQt5')
 
 MODULES = ['db', 'dashboard', 'doc_ai', 'doc_style', 'budget_image', 'budget_types', 'budget_ai', 'privacy', 'school_profile', 'korean_search', 'claude_connect',
            'ai_client', 'updater', 'capture', 'window', 'document_editor', 'budget', 'selfcheck',
+           'doc_intake', 'intake_items', 'attach_read', 'olefile', 'pypdf', 'xlrd',
            'ui.common', 'ui.theme', 'ui.widgets', 'ui.dialogs', 'ui.chrome', 'ui.task_row', 'ui.document_row',
            'ui.calendar_view', 'ui.calendar_themes', 'ui.capture_panel', 'ui.dashboard_dialog',
            'ui.command_palette']

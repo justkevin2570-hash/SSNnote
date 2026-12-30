@@ -1,10 +1,8 @@
 """ui/task_row.py — 업무 목록의 한 줄(TaskRow)과 그 안의 보조 위젯들 (메모 버튼, 인라인 메모 편집기 등)."""
 import os
 import sys
-import html
 import json
 import subprocess
-import ctypes
 from datetime import date
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
@@ -12,13 +10,12 @@ from PyQt5.QtWidgets import (
     QMenu, QAction, QMessageBox, QDialog, QCalendarWidget, QPlainTextEdit, QSizePolicy, QGraphicsOpacityEffect, QTimeEdit,
     QCheckBox, QFrame
 )
-from PyQt5.QtCore import Qt, QDate, QTime, QEvent, QTimer, QPoint, QPointF, QRectF, QSize, pyqtSignal, QMimeData
+from PyQt5.QtCore import Qt, QDate, QTime, QEvent, QTimer, QPoint, QPointF, QRectF, QSize, pyqtSignal
 from PyQt5.QtGui import QFont, QFontMetrics, QFontMetricsF, QColor, QPainter, QTextCharFormat, QPalette, QTextOption, QTextLayout, QIcon, QTextCursor
 from db import (update_task,
                 set_task_priority, set_task_recurrence, get_task_notes, set_task_notes,
                 get_task_related_no, set_task_related_no,
                 get_task_attachments, set_task_attachments)
-from capture import ScreenCaptureOverlay, run_ocr, grab_fullscreen, _normalize_doc_number, find_doc_number
 from .common import _base_path, _svg_icon, MAT, mat_font, MI, mi_font, pr_font, note_font, note_scale, set_note_bold, themed_pixmap, px
 from .dates import calc_dday
 from .widgets import AddDateButton, CustomCalendarWidget, DdayLabel, RotatedMenuButton
@@ -351,6 +348,7 @@ class _InlineNoteEdit(QWidget):
     MAX_HEIGHT = 280    # 상한: 도달 시 에디터 내부 세로 스크롤
     closeRequested = pyqtSignal()
     relatedNoChanged = pyqtSignal()
+    docRequested = pyqtSignal()
 
     def __init__(self, parent=None, scale=1.0):
         super().__init__(parent)
@@ -384,35 +382,14 @@ class _InlineNoteEdit(QWidget):
         self.ref_edit.installEventFilter(self)
         top.addWidget(self.ref_edit, 1)
 
-        self.btn_copy = QPushButton('복사')
-        self.btn_copy.setCursor(Qt.PointingHandCursor)
-        self.btn_copy.setFixedWidth(px(56))
-        _btn_font = pr_font(int(12 * scale))
-        self.btn_copy.setFont(_btn_font)
-        self.btn_copy.setFixedHeight(self.ref_edit.sizeHint().height())
-        self.btn_copy.setStyleSheet(f"""
-            QPushButton {{
-                background: {tc("rgba(255,255,255,0.6)")};
-                border: 1px solid {_ac};
-                border-radius: 4px;
-                padding: 2px 6px;
-                color: {T.TEXT_ON_NOTE};
-            }}
-            QPushButton:hover {{ background: {rgba(_ac, 0.25)}; }}
-            QPushButton:pressed {{ background: {rgba(_ac, 0.42)}; padding: 2px 0 0 2px; }}
-        """)
-        self.btn_copy.clicked.connect(self._copy_related_no)
-        top.addWidget(self.btn_copy)
-
-        self.btn_shot = QPushButton('스크린샷')
-        self.btn_shot.setCursor(Qt.PointingHandCursor)
-        # 고정 80px은 Pretendard 4글자(68px@12pt) + 패딩/보더(14px)보다 좁아 잘림.
+        self.btn_doc = QPushButton('공문 작성')          # 이 업무의 회신 공문 열기
+        self.btn_doc.setCursor(Qt.PointingHandCursor)
+        self.btn_doc.setToolTip('이 업무의 공문을 열어요 (쓰던 내용은 업무에 그대로 남아요)')
+        self.btn_doc.setFont(pr_font(int(12 * scale)))
         # 실제 폰트 메트릭으로 폭 계산 → 글자 크기(1.0~1.2)·DPI 배율과 무관하게 항상 맞음.
-        self.btn_shot.setFont(_btn_font)
-        _fm = self.btn_shot.fontMetrics()
-        self.btn_shot.setFixedWidth(_fm.horizontalAdvance('스크린샷') + 18)  # 14(QSS 패딩/보더) + 4(여유)
-        self.btn_shot.setFixedHeight(self.ref_edit.sizeHint().height())  # 세로 = 복사와 동일
-        self.btn_shot.setStyleSheet(f"""
+        self.btn_doc.setFixedWidth(self.btn_doc.fontMetrics().horizontalAdvance(self.btn_doc.text()) + px(18))
+        self.btn_doc.setFixedHeight(self.ref_edit.sizeHint().height())
+        self.btn_doc.setStyleSheet(f"""
             QPushButton {{
                 background: {tc("rgba(255,255,255,0.6)")};
                 border: 1px solid {_ac};
@@ -423,8 +400,8 @@ class _InlineNoteEdit(QWidget):
             QPushButton:hover {{ background: {rgba(_ac, 0.25)}; }}
             QPushButton:pressed {{ background: {rgba(_ac, 0.42)}; padding: 2px 0 0 2px; }}
         """)
-        self.btn_shot.clicked.connect(self._start_inline_capture)
-        top.addWidget(self.btn_shot)
+        self.btn_doc.clicked.connect(self.docRequested)
+        top.addWidget(self.btn_doc)
         outer.addLayout(top)
 
         self.editor = QPlainTextEdit()
@@ -477,166 +454,6 @@ class _InlineNoteEdit(QWidget):
                 self.closeRequested.emit()
                 return True
         return super().eventFilter(watched, event)
-
-    def _copy_related_no(self):
-        text = self.ref_edit.text().strip()
-        if not text:
-            return
-        mime = QMimeData()
-        mime.setHtml(
-            "<span style='font-family:굴림체; font-size:12pt; letter-spacing:0;'>"
-            + html.escape(text) + "</span>"
-        )
-        mime.setText(text)
-        QApplication.clipboard().setMimeData(mime)
-
-    # ── 캡처 → 관련번호 자동 입력 ──────────────────────────────
-    def _start_inline_capture(self):
-        self._capture_win = self.window()
-        if self._capture_win is not None:
-            self._capture_win.hide()
-        QApplication.processEvents()
-        QTimer.singleShot(250, self._show_inline_capture_overlay)
-
-    def _show_inline_capture_overlay(self):
-        from capture import open_overlay
-        self._overlay = open_overlay('shot')
-        self._overlay.region_captured.connect(self._on_inline_capture_complete)
-        self._overlay.cancelled.connect(self._restore_inline_window)
-        self._overlay.show()
-        self._overlay.activateWindow()
-        self._overlay.setFocus()
-
-    def _restore_inline_window(self):
-        if getattr(self, '_capture_win', None) is not None:
-            self._capture_win.show()
-            self._capture_win.raise_()
-            self._capture_win.activateWindow()
-            try:
-                hwnd = int(self._capture_win.winId())
-                ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                ctypes.windll.user32.SetForegroundWindow(hwnd)
-            except Exception:
-                pass
-            self._capture_win = None
-
-    def _on_inline_capture_complete(self, pixmap):
-        """업무 메모 [스크린샷] — 공문 캡처(Ctrl+Shift+X)와 같은 방법으로 관련 번호를 읽는다.
-        ① PC 글자 인식으로 번호 줄을 찾아 바로 넣고 ② AI가 연결돼 있으면 AI가 다시 읽어 더 정확한 값으로 바꾼다.
-        개인정보 보호 모드면 공문 캡처처럼: 개인정보가 안 보일 때만 그림, 보이면 가린 글자만 보낸다."""
-        if hasattr(self, '_overlay'):
-            try:
-                self._overlay.region_captured.disconnect()  # 중복 호출 방지
-            except TypeError:
-                pass
-        self._restore_inline_window()
-        try:
-            import winrt  # noqa: F401
-            has_ocr = True
-        except ImportError:
-            has_ocr = False
-        try:
-            import ai_client
-            ai_on = ai_client.load_ai_mode() != 'none' and ai_client.get_adapter() is not None
-            needs_text = ai_on and ai_client.text_only_required()
-        except Exception:
-            ai_on, needs_text = False, False
-        if needs_text and not has_ocr:
-            ai_on = False                     # 글자만 보내야 하는데 PC 글자 인식이 없으면 AI도 못 씀
-        if not has_ocr and not ai_on:
-            QMessageBox.warning(
-                self, '글자 인식 불가',
-                'Windows 글자 인식(OCR)을 쓸 수 없고 AI도 연결돼 있지 않아요.\n'
-                '관련 번호를 직접 적거나, 메뉴 → 설정 → AI 연결을 해 주세요.')
-            return
-
-        task_id = getattr(self, 'task_id', None)
-        st = {'ocr': not has_ocr, 'ai': not ai_on, 'found': False, 'ai_filled': False,
-              'auto': None, 'ai_started': False}
-        edit = self.ref_edit
-        old_ph = edit._ph_text
-        edit._ph_text = 'AI가 번호를 읽는 중…' if ai_on else '번호를 읽는 중…'
-        edit.update()
-
-        def put(num):
-            if not num:
-                return
-            st['found'] = True
-            try:
-                cur = edit.text().strip()
-                if not cur or cur == st['auto']:
-                    edit.setText(num)
-                    edit.setCursorPosition(0)
-                    st['auto'] = num
-            except RuntimeError:                         # 그 사이 메모 칸이 다시 만들어짐 → 저장소에 바로
-                if task_id is not None:
-                    cur = (get_task_related_no(task_id) or '').strip()
-                    if not cur or cur == st['auto']:
-                        set_task_related_no(task_id, num)
-                        st['auto'] = num
-
-        def finish():
-            if not (st['ocr'] and st['ai']):
-                return
-            try:
-                edit._ph_text = old_ph
-                edit.update()
-                if not st['found']:
-                    QMessageBox.information(self, '알림', '관련 번호를 찾지 못했어요. 글자가 작거나 공문번호가 없는 화면일 수 있어요.')
-            except RuntimeError:
-                pass
-
-        def start_ai(text=''):
-            if st['ai_started']:
-                return
-            st['ai_started'] = True
-            import doc_ai
-            from .capture_panel import CapturePanel, _ALIVE_WORKERS
-            use_text = needs_text
-            image_ok = False
-            if use_text and CapturePanel._clean_enough_for_image(text):
-                use_text, image_ok = False, True
-            if use_text and not text.strip():
-                st['ai'] = True
-                finish()
-                return
-            w = doc_ai.DocAnalysisWorker(pixmap=None if use_text else pixmap, ocr_text=text if use_text else '',
-                                         image_ok=image_ok)
-            _ALIVE_WORKERS.add(w)
-            w.finished.connect(lambda: _ALIVE_WORKERS.discard(w))
-
-            def done(a, _info):
-                st['ai_filled'] = True
-                put(a.get('doc_number', ''))
-                st['ai'] = True
-                finish()
-
-            def fail(_msg):
-                st['ai'] = True
-                finish()
-            w.analyzed.connect(done)
-            w.failed.connect(fail)
-            w.start()
-
-        if ai_on and not needs_text:
-            start_ai()                        # 그림으로 바로 (글자 인식을 기다리지 않음)
-
-        def after_ocr(text):
-            if not st['ai_filled']:
-                put(find_doc_number(text))
-            st['ocr'] = True
-            if ai_on and needs_text:
-                start_ai(text)
-            finish()
-
-        def ocr_error(_msg):
-            st['ocr'] = True
-            if ai_on and needs_text:
-                st['ai'] = True               # 읽은 글자가 없으면 보낼 것도 없음
-            finish()
-
-        if has_ocr:
-            self._ocr_worker = run_ocr(pixmap, after_ocr, ocr_error)
 
     def focus_editor(self):
         self.editor.setFocus()
@@ -898,7 +715,7 @@ class TaskRow(QWidget):
 
         # 메모 에디터 (▼ 클릭 시 행 높이 불변, 행 아래 예약 공간 위에 오버레이로 펼침)
         self.note_editor = _InlineNoteEdit(scale=self._scale)
-        self.note_editor.task_id = self.task['id']       # 스크린샷 결과를 메모 칸이 다시 만들어진 뒤에도 저장하려고
+        self.note_editor.docRequested.connect(self._open_document)
         self.note_editor.closeRequested.connect(self._collapse_note)
         self._note_save_timer = QTimer(self)
         self._note_save_timer.setSingleShot(True)
@@ -1466,6 +1283,13 @@ class TaskRow(QWidget):
         text = self.note_editor.toPlainText()
         set_task_notes(self.task['id'], text)
         self._update_note_color()
+
+    def _open_document(self):
+        self._flush_note()
+        self._flush_ref()
+        win = self.window()
+        if hasattr(win, '_open_task_document'):
+            win._open_task_document(self.task['id'])
 
     def _flush_ref(self):
         ref = self.note_editor.ref_edit.text().strip()

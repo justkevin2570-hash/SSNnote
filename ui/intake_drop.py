@@ -4,7 +4,7 @@
 """
 import os
 
-from PyQt5.QtCore import QEvent, QObject, QRect, QRectF, Qt, QTimer
+from PyQt5.QtCore import QEvent, QObject, QThread, QRect, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QPainter, QPen
 from PyQt5.QtWidgets import QMessageBox, QWidget
 
@@ -59,11 +59,38 @@ class _Overlay(QWidget):
         p.end()
 
 
+_ALIVE = set()                                           # 창이 먼저 닫혀도 읽는 일이 끝날 때까지 붙잡아 둠
+
+
+class _Reader(QThread):
+    """붙임 파일들을 차례로 읽는다 → got {경로: 줄 목록 또는 못 읽은 까닭}."""
+
+    def __init__(self, files):
+        super().__init__()
+        self._files, self.got = files, {}
+
+    def run(self):
+        import time
+        import attach_read
+        until = time.monotonic() + 30                    # 모두 합쳐 30초까지만
+        for i, f in enumerate(self._files):
+            if i >= 20 or time.monotonic() > until:
+                self.got[f] = '파일이 많아서 읽지 않았어요'
+                continue
+            try:
+                self.got[f] = attach_read.read(f)
+            except attach_read.CantRead as e:
+                self.got[f] = str(e)
+            except Exception:
+                self.got[f] = '파일 내용을 읽을 수 없어요'
+
+
 class IntakeDrop(QObject):
     def __init__(self, win):
         super().__init__(win)
         self._win = win
         self.dialog = None
+        self._reader = None
         self.overlay = _Overlay(win)
         win.setAcceptDrops(True)
         win.installEventFilter(self)
@@ -99,11 +126,15 @@ class IntakeDrop(QObject):
         if official:
             n = sum(not p.lower().endswith('.odt') and not os.path.isdir(p) for p in paths)
             o.head = '여기에 놓으면\n공문을 정리해요'
-            o.sub = (f'붙임 {n}개와 함께\n' if n else '') + '제목 · 본문 · 관련번호 · 기관 이름만 읽어요'
+            o.sub = (f'붙임 {n}개와 함께\n' if n else '') + '제목 · 기한 · 낼 곳을 찾아 드려요'
         else:
             o.head = '공문(.odt)도 함께 놓아 주세요'
             o.sub = '붙임만 넣으려면 업무 줄 위에 놓으세요'
         o.accent = getattr(self._win, '_accent', None) or '#B49B35'
+        self._place_overlay()
+
+    def _place_overlay(self):
+        o = self.overlay
         top = self._win.title_bar.height()
         o.setGeometry(1, top, self._win.width() - 2, max(px(60), self._win.height() - top - 1))
         o.show()
@@ -119,6 +150,8 @@ class IntakeDrop(QObject):
                     return
             except RuntimeError:
                 pass
+        if self._reader is not None:
+            return                                       # 붙임을 읽는 중
         try:
             path, doc, files = doc_intake.split_files(paths)
             result = doc_intake.analyze(doc, files)
@@ -129,8 +162,35 @@ class IntakeDrop(QObject):
             print(f'[intake] 읽기 실패: {type(e).__name__}')
             QMessageBox.information(self._win, '공문 정리', '이 공문은 읽지 못했어요.')
             return
+        if not files:
+            self._show(doc, result, path, files, {})
+            return
+        # 붙임은 뒤에서 읽는다 (큰 파일이 있어도 창이 멈추지 않게)
+        o = self.overlay
+        o.head, o.sub = '붙임을 읽고 있어요', '이 PC 안에서만 읽어요'
+        self._place_overlay()
+        r = self._reader = _Reader(files)
+        _ALIVE.add(r)
+        r.finished.connect(lambda: _ALIVE.discard(r))
+
+        def done():
+            self._reader = None
+            self.overlay.hide()
+            self._show(doc, result, path, files, r.got)
+        r.finished.connect(done)
+        r.start()
+
+    def _show(self, doc, result, path, files, got):
+        import intake_items
         from .intake_dialog import IntakeDialog
-        self.dialog = IntakeDialog(result, path, files, self._win)
+        try:
+            plan = intake_items.build(doc, result, path, got)
+            got.clear()                                  # 붙임의 글은 여기서 버린다
+        except Exception as e:
+            print(f'[intake] 정리 실패: {type(e).__name__}')
+            plan = intake_items.build(doc, result, path)
+            plan.unread = [(os.path.basename(f), '내용을 정리하지 못했어요') for f in files]
+        self.dialog = IntakeDialog(result, path, files, self._win, plan)
         self.dialog.show()
         self.dialog.raise_()
         self.dialog.activateWindow()

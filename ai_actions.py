@@ -391,7 +391,7 @@ class TaskDelete:
         hid = db.add_task_history(t['window_id'], t['name'], t.get('deadline', ''),
                                   strikethrough=t.get('strikethrough', 0), priority=t.get('priority', 0),
                                   recurrence=t.get('recurrence', ''), notes=t.get('notes', ''),
-                                  related_no=t.get('related_no', ''))
+                                  related_no=t.get('related_no', ''), draft=t.get('draft', ''))
         db.delete_task(t['id'])
         app.refresh_tasks()
         return {'task': dict(t), 'history_id': hid}

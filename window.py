@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, QDate, QTime, QEvent, QTimer, QDateTime, QPoint, QSettings, QUrl, QSize, QObject
 from PyQt5.QtGui import QFont, QColor, QTextBlockFormat, QTextCursor, QFontMetrics
-from db import (update_window, delete_window, get_tasks, add_task, delete_task, update_task,
+from db import (get_task_draft, set_task_draft, update_window, delete_window, get_tasks, add_task, delete_task, update_task,
                 add_task_history, delete_task_history,
                 get_documents, add_document, update_document, delete_document,
                 get_window_memo, set_window_memo, get_all_windows, get_window_font, set_window_font,
@@ -743,7 +743,8 @@ class MemoWindow(QMainWindow):
                          priority=task.get('priority', 0),
                          recurrence=task.get('recurrence', ''),
                          notes=task.get('notes', ''),
-                         related_no=task.get('related_no', ''))
+                         related_no=task.get('related_no', ''),
+                         draft=get_task_draft(task['id']))
         delete_task(task['id'])
         self._expanded_note_ids.discard(task['id'])
         if self._selected_task_id == task['id']:
@@ -757,7 +758,10 @@ class MemoWindow(QMainWindow):
                 row = item.widget()
                 if row.task.get('id') == task_id:
                     row.setStyleSheet(f'background: {rgba(self._accent, 0.32)}; border-radius: 6px;')
-                    QTimer.singleShot(1500, lambda r=row: r._apply_row_style())
+                    t = QTimer(row)                    # 그 사이 목록을 새로 그려 줄이 없어지면 타이머도 함께 사라진다
+                    t.setSingleShot(True)
+                    t.timeout.connect(row._apply_row_style)
+                    t.start(1500)
                     break
 
     def _schedule_midnight_refresh(self):
@@ -1055,15 +1059,25 @@ class MemoWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
-    def _open_document_editor(self):
+    def _open_document_editor(self, _checked=False, ed=None):
         try:
-            ed = self._ensure_doc_editor()
+            ed = ed or self._ensure_doc_editor()
             self._watch_child_window(ed)
             if ed.isMinimized():
                 ed.showNormal()
             ed.show()
             ed.raise_()
             ed.activateWindow()
+        except Exception as e:
+            from PyQt5.QtWidgets import QMessageBox
+            QMessageBox.critical(self, '오류', f'공문 작성 창 열기 실패:\n{e}')
+
+    def _open_task_document(self, task_id):
+        """업무 메모의 [공문 작성]: 이 업무의 공문을 연다."""
+        try:
+            ed = self._ensure_doc_editor()
+            ed.open_for_task(task_id)                 # 「취소」를 눌렀으면 쓰던 공문을 그대로 앞으로
+            self._open_document_editor(ed=ed)
         except Exception as e:
             from PyQt5.QtWidgets import QMessageBox
             QMessageBox.critical(self, '오류', f'공문 작성 창 열기 실패:\n{e}')
@@ -1725,10 +1739,12 @@ class MemoWindow(QMainWindow):
         from ui.history_dialog import HistoryDialog
 
         def restore(r):
-            add_task(self.window_id, r['name'], r['deadline'],
-                     strikethrough=r.get('strikethrough', 0), priority=r.get('priority', 0),
-                     recurrence=r.get('recurrence', ''), notes=r.get('notes', ''),
-                     related_no=r.get('related_no', ''))
+            tid = add_task(self.window_id, r['name'], r['deadline'],
+                           strikethrough=r.get('strikethrough', 0), priority=r.get('priority', 0),
+                           recurrence=r.get('recurrence', ''), notes=r.get('notes', ''),
+                           related_no=r.get('related_no', ''))
+            if r.get('draft'):
+                set_task_draft(tid, r['draft'])    # 쓰던 회신 공문도 함께
             delete_task_history(r['id'])
             self._refresh_tasks()
         HistoryDialog(self, self.window_id, restore, tab=tab).exec_()

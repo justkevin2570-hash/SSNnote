@@ -1,0 +1,516 @@
+"""intake_items.py — 읽은 공문과 붙임에서 「낼 것」 목록을 만들고, 하나하나에 근거가 된 원문 조각을 붙인다 (UI · DB 없음).
+
+    r = doc_intake.analyze(doc, files)
+    plan = build(doc, r, path, {붙임경로: 줄목록 또는 '못 읽은 까닭'})
+    plan.items → [Item(name, when, checked, sure, why, ev, ...)]
+붙임의 글은 여기서 「낼 것」 줄만 남고 버려진다.
+"""
+import calendar
+import difflib
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+import doc_intake as I
+
+
+@dataclass
+class Evidence:
+    """원문 조각. table이 있으면 표(제목 줄 · 해당 줄), 없으면 lines [(글, 근거 줄인지)]."""
+    src: str                                   # '공문 본문', '붙임1. 계획.hwp · 표'
+    path: str = ''
+    lines: list = field(default_factory=list)
+    table: list = field(default_factory=list)
+    marks: list = field(default_factory=list)  # 노랗게 칠할 글자
+
+
+@dataclass
+class Item:
+    name: str
+    when: str = ''
+    checked: bool = True
+    sure: bool = True
+    why: str = ''
+    ev: Evidence = None
+    doc: bool = True                           # 회신 공문 초안을 만들지
+    pick: bool = False                         # 이 가운데 하나는 골라야 넣을 수 있음
+    event: bool = False
+    recurrence: str = ''
+    main: bool = False
+
+
+@dataclass
+class Plan:
+    items: list
+    ask: str = ''                              # 골라야 할 때 물어볼 말
+    notes: list = field(default_factory=list)  # 날짜가 없어 업무로 넣지 않는 것 [(글, Evidence)]
+    unread: list = field(default_factory=list)  # 못 읽은 붙임 [(파일 이름, 까닭)]
+    no_sure: bool = False
+    no_why: str = ''
+    no_ev: Evidence = None
+    dest_state: str = 'ask'                    # 'sure' · 'sender'(보낸 곳을 넣음) · 'ask'
+    dest_why: str = ''
+    dest_ev: Evidence = None
+    materials: list = field(default_factory=list)
+
+
+# ── 원문 조각 ──────────────────────────────────────────────────
+def mask(t):
+    t = re.sub(r'\(?0\d{1,2}\)?\s*[-.)]?\s*\d{3,4}\s*-\s*\d{4}', '(전화번호)', t)
+    t = re.sub(r'[\w.+-]+@[\w-]+\.[\w.]+', '(전자우편)', t)
+    return re.sub(r'(주무관|장학사|장학관|연구사)\s*[:：]?\s*[가-힣]{3}(?=[\s,)(/☎]|$)', r'\1 ○○○', t)
+
+
+def _trim(t, marks, n=130):
+    if len(t) <= n:
+        return t
+    at = min((t.find(m) for m in marks if m and m in t), default=0)
+    s = max(0, min(at - n // 3, len(t) - n))
+    return ('…' if s else '') + t[s:s + n] + ('…' if s + n < len(t) else '')
+
+
+def _block(L, i):
+    """표 줄 i가 속한 표의 첫 줄 번호."""
+    while i > 0 and '\t' in L[i - 1]:
+        i -= 1
+    return i
+
+
+def evidence(L, i, marks, src, path='', header=None, cols=None, around=True):
+    marks = [m for m in dict.fromkeys(x.strip() for x in marks) if m]
+    if '\t' in L[i]:
+        row = L[i].split('\t')
+        if header is None:
+            top = _block(L, i)
+            cand = L[top].split('\t')
+            header = top if top != i and len(row) > 2 and len(cand) > 2 and not re.search(r'20\d\d\s*[.년]\s*\d', L[top]) else -1
+        rows = ([L[header].split('\t')] if header >= 0 else []) + [row]
+        width = max(map(len, rows))
+        rows = [r + [''] * (width - len(r)) for r in rows]
+        keep = cols if cols is not None else [c for c in range(width) if rows[-1][c].strip()]
+        if len(keep) > 4:                      # 칸이 많으면 근거 칸과 앞쪽 칸만
+            hot = [c for c in keep if any(m in rows[-1][c] for m in marks)]
+            keep = sorted((hot + [c for c in keep if c not in hot])[:4])
+        return Evidence(src, path, marks=marks, table=[[_trim(mask(r[c]), marks) for c in keep] for r in rows])
+    out = []
+    if around:
+        k = next((k for k in range(i - 1, -1, -1) if L[k].strip()), None)
+        if k is not None and '\t' not in L[k] and not re.match(r'\s*끝\s*\.?$', L[k]):
+            out.append((_trim(mask(L[k].strip()), [], 70), False))
+    out.append((_trim(mask(L[i].strip()), marks), True))
+    if around:
+        k = next((k for k in range(i + 1, len(L)) if L[k].strip()), None)
+        if k is not None and '\t' not in L[k] and not re.match(r'\s*끝\s*\.?$', L[k]):
+            out.append((_trim(mask(L[k].strip()), [], 70), False))
+    return Evidence(src, path, lines=out, marks=marks)
+
+
+def _date_marks(line, when, issued=None):
+    """줄에서 이 날짜를 적은 글자 (앞의 이름표까지)."""
+    out = []
+    for w in I.read_dates(line, issued):
+        if w.day.isoformat() == when[:10]:
+            s = w.first
+            m = re.search(r'(?:^\s*(?:\d{1,2}[.)]|[가-하][.)]|[(（][\d가-하][)）]|[①-⑳○❍●•·*▪□■◦※–\-])\s*|[\t,;]\s*|\.\s{1,}|^\s*)([^\t,;]{0,40}?)$', line[:s])
+            a = s - len(m.group(1)) if m else s
+            tail = re.match(r'\s*까지', line[w.end:])
+            out.append(line[a:w.end + (tail.end() if tail else 0)])
+    return out
+
+
+# ── 흐릿한 날짜 (2월 말 · 3월 초 · 6월) ─────────────────────────
+_VAGUE = re.compile(r"(?:(20\d\d|['’]\d\d)\s*(?:학년도|년|\.)?\s*)?(?<!\d)(1[0-2]|0?[1-9])\s*월\s*(초순|초|상순|중순|중|하순|말일|말경|말)?(?!\s*\d{1,2}\s*일)")
+_LATER = re.compile(r'추후|별도|미정|추진\s*상황에\s*따라')
+
+
+def last_weekday(d):
+    while d.weekday() > 4:
+        d -= timedelta(1)
+    return d
+
+
+def read_vague(text, base=None):
+    """'2027년 1월 말 ~ 2월 말' → (시작, 끝, '2월 말') 또는 None. 끝은 그때의 마지막 평일."""
+    base = base or date.today()
+    y, prev, got = base.year, None, []
+    for m in _VAGUE.finditer(text):
+        mo, w = int(m.group(2)), m.group(3) or ''
+        if m.group(1):
+            y = int(m.group(1)[-2:]) + 2000
+        elif prev and mo < prev:
+            y += 1
+        elif not prev and mo < base.month - 2:
+            y = base.year + 1
+        prev, end = mo, calendar.monthrange(y, mo)[1]
+        a, b = {'초': (1, 10), '상': (1, 10), '하': (21, end), '말': (21, end)}.get(w[:1], (1, end))
+        if w == '중순':
+            a, b = 11, 20
+        got.append((date(y, mo, a), date(y, mo, b), f'{mo}월' + (f' {w}' if w else ''), bool(m.group(1))))
+    if not got:
+        return None
+    return got[0][0], last_weekday(got[-1][1]), got[-1][2]
+
+
+# ── 붙임에서 낼 것 찾기 ────────────────────────────────────────
+_TIME_COL = re.compile(r'^(?:(?:추진|제출|보고|신청|회신|세부|운영|마감)?\s*(?:시\s*기|일\s*정|기\s*한|기\s*간|일\s*시|일\s*자|날\s*짜|마\s*감\s*일?))$')
+_DUE_COL = re.compile(r'^(?:제출|보고|신청|회신|마감)\s*(?:시\s*기|일\s*정|기\s*한|기\s*간|일\s*시|일\s*자|일)$|^기\s*한$')
+_WHO_COL = re.compile(r'^(?:추진\s*|수행\s*|담당\s*)?(?:주\s*체|담\s*당|기\s*관|대\s*상|소\s*관|담당자)$')
+_OUT = re.compile(r'제\s*출(?!처|\s*받)|회\s*신|보\s*고(?!회|\s*받)|정\s*산|송\s*부')
+_ASKED = re.compile(r'신\s*청(?!\s*(?:접수|자|학교|수요|서\s*(?:접수|심사)))')
+_SCHOOL = re.compile(r'(?<!초등)(?<!초)(?<!중)학교|단위학교|고등학교|교내|전체\s*기관|각\s*급|^고$')
+_NOT_US = re.compile(r'교육지원청|초등학교|중학교|유치원|대학')
+_AFTER = re.compile(r'결과|정산|실적|만족도|이수|최종|완료')
+_TIMES = re.compile(r'(?:제?\s*[1-9]\s*차|[1-4]\s*/?\s*분기|상반기|하반기|[12]\s*학기|중간|최종|(?:3|4|5|6|7|8|9|10|11|12|1|2)월분)')
+
+
+@dataclass
+class _Cand:
+    name: str
+    when: str
+    ev: Evidence
+    checked: bool = True
+    sure: bool = True
+    why: str = ''
+    due_label: bool = False                    # 「제출기한」처럼 이 공문 자체의 기한
+    span: tuple = None                         # 흐릿한 날짜의 (시작, 끝)
+
+
+def _short(t, n=60):
+    t = re.sub(r'^\s*(?:\d{1,2}[.)]|[가-하][.)]|[①-⑳○❍●•·*▪□■◦※–\-]|[ㅇo](?=\s))\s*', '', t).strip(' .')
+    if len(t) <= n:
+        return t
+    part = next((p.strip() for p in re.split(r'[,;/·]|\s-\s', t) if _OUT.search(p) and 4 < len(p.strip()) <= n), None)
+    return part or t[:n]
+
+
+def _scan(L, src, path, issued):
+    """붙임 한 개 → ([_Cand], [(날짜 없는 할 일, Evidence)])."""
+    cands, notes, done, i = [], [], set(), 0
+    while i < len(L):
+        if '\t' not in L[i]:
+            i += 1
+            continue
+        end = i
+        while end < len(L) and '\t' in L[end]:
+            end += 1
+        head = next((k for k in range(i, min(i + 3, end)) if len(L[k].split('\t')) > 1
+                     and any(_TIME_COL.match(c.strip()) for c in L[k].split('\t'))
+                     and sum(bool(c.strip()) for c in L[k].split('\t')) > 1 and not re.search(r'\d{4}|\d\s*월', L[k])), None)
+        if head is not None:
+            H = [c.strip() for c in L[head].split('\t')]
+            tc = next(c for c, h in enumerate(H) if _TIME_COL.match(h))
+            wc = next((c for c, h in enumerate(H) if _WHO_COL.match(h)), None)
+            who = ''
+            for k in range(head + 1, end):
+                R = [c.strip() for c in L[k].split('\t')]
+                R += [''] * (len(H) - len(R))
+                if wc is not None:
+                    who = R[wc] or who         # 합쳐진 칸은 윗줄의 주체를 잇는다
+                when_s = R[tc]
+                texts = [(c, R[c]) for c in range(len(R)) if c not in (tc, wc) and len(R[c]) > 1 and re.search('[가-힣]', R[c])
+                         and not re.match(r'비\s*고$', H[c] if c < len(H) else '')]
+                due_col = bool(_DUE_COL.match(H[tc]))
+                ours = _SCHOOL.search(who) if wc is not None else None
+                if wc is not None and who and not ours:
+                    done.add(k)                # 교육청이 할 일
+                    continue
+                hit = next(((c, t) for c, t in texts if _OUT.search(t)), None) \
+                    or (next(((c, t) for c, t in texts if _ASKED.search(t)), None) if ours or due_col else None) \
+                    or (texts[0] if due_col and texts else None)
+                if not hit or not when_s:
+                    continue
+                done.add(k)
+                c0, text = hit
+                cols = sorted({c for c in (wc, c0, tc) if c is not None})
+                verb = _OUT.search(text) or _ASKED.search(text)
+                marks = [who if ours else '', when_s] + ([_tail(text)] if verb else [text])
+                ev = evidence(L, k, marks, src + ' · 표', path, header=head, cols=cols)
+                if wc is not None and who and not R[wc]:
+                    ev.table[-1][cols.index(wc)] = mask(who)
+                exact = I.read_dates(when_s, issued)
+                clear = bool(ours or due_col) and not (_NOT_US.search(text) and not re.search('고등학교', text))
+                if exact and not (exact[-1].open_end):
+                    w = exact[-1]
+                    if issued and w.day < issued:
+                        continue
+                    cands.append(_Cand(_short(text), w.iso, ev, clear, clear and not w.bad_weekday,
+                                       '적힌 요일이 달력과 달라요' if w.bad_weekday else '' if clear else '우리 학교가 낼 것인지 봐 주세요'))
+                    continue
+                v = read_vague(when_s, issued)
+                if v:
+                    if issued and v[1] < issued:
+                        continue
+                    cands.append(_Cand(_short(text), v[1].isoformat(), ev, clear, False, f'「{v[2]}」의 마지막 평일', span=v[:2]))
+                elif _LATER.search(when_s) or not re.search(r'\d', when_s):
+                    if clear and _OUT.search(text):
+                        notes.append((f'{_short(text)} · 「{when_s[:40]}」', ev))
+        i = end
+    # 표가 아닌 글: '제출기한: 2027. 5. 14.(금)까지'
+    found, _ = I.find_dates('\n'.join(L), issued)
+    for f in found:
+        if f.line in done or f.event or f.score < 4 or (issued and f.when[:10] < issued.isoformat()):
+            continue
+        line = L[f.line]
+        other = bool(_NOT_US.search(line)) and not re.search('고등학교|각급', line)
+        label = f.label if len(f.label) <= 60 else ''
+        cands.append(_Cand(label, f.when, evidence(L, f.line, _date_marks(line, f.when, issued), src, path), not other,
+                           not other and not f.warn, f.warn or ('다른 기관의 기한 같아요' if other else ''),
+                           due_label=bool(I._SUBMIT.search(label + '\t') or I._PERIOD.search(label)) and not _AFTER.search(line)))
+    for k, line in enumerate(L):               # '결과 보고서 제출: 2027년 12월 말까지'
+        if k in done or '\t' in line or len(line) > 160:
+            continue
+        m = re.search(r'(' + I._DO + r'[^:：]{0,12})[:：]\s*(.*)$', line)
+        if not m or not _OUT.search(line) or I.read_dates(m.group(2), issued) or (_NOT_US.search(line)):
+            continue
+        v = read_vague(m.group(2), issued)
+        if v and not (issued and v[1] < issued) and len(m.group(2)) < 40:
+            cands.append(_Cand(_short(line[:m.end(1)]), v[1].isoformat(), evidence(L, k, [line.strip()[-len(m.group(2)):]], src, path),
+                               True, False, f'「{v[2]}」의 마지막 평일', span=v[:2]))
+    return cands, notes
+
+
+def _tail(text):
+    """'○○ 채용 및 채용 결과 보고' → '채용 결과 보고' (칠할 글자)."""
+    m = re.search(r'(?:및|,|·)\s*([^,·]*(?:제출|보고|회신|신청|정산|송부)\S*)\s*$', text)
+    return m.group(1) if m else text
+
+
+# ── 모으기 ─────────────────────────────────────────────────────
+def _similar(a, b):
+    f = lambda s: re.sub(r'[^가-힣A-Za-z0-9]', '', re.sub(r'20\d\d\s*(?:학년도|년도?|\.)?', '', s))
+    a, b = f(a), f(b)
+    return bool(a and b) and (a in b or b in a or difflib.SequenceMatcher(None, a, b).ratio() > .7)
+
+
+def topic(name):
+    return re.sub(r'\s*(?:신청|제출|보고|회신|안내|계획)+\s*$', '', name).strip() or name
+
+
+_NO_PAPER = re.compile(r'자료\s*집계|구글|네이버|설문|온라인|누리집|홈페이지|시스템|URL|QR|링크|전자\s*우편|이메일|메일')
+
+
+def build(doc, r, path='', attached=None) -> Plan:
+    L, issued = r.body.split('\n'), doc.issued
+    base = os.path.basename(path)
+    paper = not (_NO_PAPER.search(r.method) and '공문' not in r.method)
+
+    def bev(line, when=''):
+        if not 0 <= line < len(L):
+            return None
+        return evidence(L, line, _date_marks(L[line], when, issued) if when else [], '공문 본문', path)
+
+    cands, notes, unread = [], [], []
+    for p, got in (attached or {}).items():
+        name = os.path.basename(p)
+        if isinstance(got, str):
+            unread.append((name, got))
+            continue
+        c, n = _scan(got, name, p, issued)
+        if p.lower().endswith('.pdf'):         # PDF는 글자 차례가 섞일 수 있어 늘 확인을 부탁한다
+            for x in c:
+                x.sure = False
+                x.why = x.why or 'PDF에서 읽었어요. 맞는지 봐 주세요'
+        cands += c
+        notes += n
+
+    main_name = r.tasks[0].name
+    items, ask = [], ''
+    due = [f for f in r.options if not f.event]
+    if r.sure and r.deadline:
+        items.append(Item(main_name, r.deadline.when, ev=bev(r.deadline.line, r.deadline.when), doc=paper, main=True))
+        for t in r.tasks[1:]:
+            f = next((o for o in r.options if o.when == t.when), None)
+            items.append(Item(t.name, t.when, t.checked, t.checked, ev=bev(t.line, t.when), event=bool(f and f.event),
+                              why='' if t.checked else '행사 날짜 같아요' if f and f.event else '낼 것인지 봐 주세요',
+                              doc=paper and bool(re.search('제출|회신|보고', t.name + L[t.line] if t.line >= 0 else t.name)) and not (f and f.event)))
+    elif not r.sure and due:
+        rounds = len(due) > 1 and all(f.score >= 3 and not f.warn and _TIMES.search(_round_text(L, f.line)) for f in due)
+        many = len(due) > 1
+        for f in due:
+            m = _TIMES.search(_round_text(L, f.line)) if rounds else None
+            label = m.group(0).strip() if m else _who(L, f.line) if many and '\t' not in L[f.line] else ''
+            items.append(Item(f'{main_name} ({label[:24]})' if label else main_name, f.when, rounds, rounds, '' if rounds else f.warn,
+                              bev(f.line, f.when), paper, pick=not rounds, main=f is due[0]))
+        ask = '' if rounds else r.ask if not many or '시각' in r.ask else '우리 학교가 낼 날짜에 체크해 주세요. 여러 개여도 돼요.'
+
+    # 매월 내는 것
+    if not items:
+        for i, line in enumerate(L):
+            m = re.search(r'매\s*월\s*(말일?|(?:다음\s*달\s*)?(\d{1,2})\s*일)', line)
+            if m and re.search('제출|보고|회신', line):
+                items.append(Item(main_name, _next_monthly(int(m.group(2) or 31), issued), sure=False, why='매월 반복되는 업무로 넣어요', ev=evidence(L, i, [m.group(0)], '공문 본문', path),
+                                  doc=paper, recurrence='monthly', main=True))
+                break
+
+    # 붙임에서 찾은 것 합치기
+    base_due = items[0] if len(items) and items[0].checked and items[0].when else None
+    fresh = []
+    for c in cands:
+        same = next((x for x in items if x.when and x.when[:10] == c.when[:10] and not c.span), None)
+        if same:
+            if same.pick:                      # 본문에서 못 고른 날짜를 붙임이 확인해 줌
+                same.why = same.why or '붙임에도 같은 날짜예요'
+            continue
+        if base_due and c.span and c.span[0].isoformat() <= base_due.when[:10] <= c.span[1].isoformat() and not _AFTER.search(c.name):
+            continue                           # 본문의 기한을 흐릿하게 적은 줄
+        if base_due and (c.due_label or _similar(c.name, base_due.name)) and not _AFTER.search(c.name):
+            base_due.sure = False              # 같은 일인데 날짜가 다르다
+            d = date.fromisoformat(c.when[:10])
+            base_due.why = f'붙임에는 {d.month}월 {d.day}일로 적혀 있어요. 어느 쪽인지 봐 주세요'
+            fresh.append(Item(f'{main_name} (붙임에 적힌 날짜)', c.when, False, False, '본문과 날짜가 달라요', c.ev, False))
+            continue
+        old = next((x for x in fresh if x.when[:10] == c.when[:10] and (_similar(x.name, c.name) or c.due_label)), None)
+        if old:
+            continue
+        name = c.name
+        if c.due_label or len(re.sub(r'\s', '', name)) <= 3:
+            name = main_name
+        elif len(re.sub(r'\s', '', name)) <= 10 and not _similar(name, main_name):
+            name = re.sub(r'(\S+) \1(?=\s)', r'\1', f'{topic(main_name)} {name}')
+        fresh.append(Item(name[:80], c.when, c.checked, c.sure, c.why, c.ev, paper and bool(re.search('제출|보고|회신|신청|정산', name))))
+    fresh.sort(key=lambda x: (not x.checked, x.when))
+    if len(fresh) > 8:
+        notes.append((f'붙임에 날짜가 {len(fresh) - 8}개 더 있어요. 붙임을 열어 봐 주세요', None))
+        fresh = fresh[:8]
+    names = {}
+    for x in fresh:                            # 이름이 같은 줄은 날짜로 가른다
+        names.setdefault(x.name, []).append(x)
+    for xs in names.values():
+        if len(xs) > 1:
+            for x in xs:
+                m = _TIMES.search(' '.join(t for t, hot in x.ev.lines if hot) or ' '.join(x.ev.table[-1] if x.ev.table else []))
+                x.name = f"{x.name} ({m.group(0).strip() if m else str(int(x.when[5:7])) + '월'})"
+    if fresh and not any(x.main for x in items):
+        fresh[0].main = True
+    items += fresh
+    events = [Item(f'{main_name} ({_short(f.label, 24)})', f.when, False, True, '행사 날짜 같아요', bev(f.line, f.when), False, event=True)
+              for f in r.options if f.event and not any(x.when[:10] == f.when[:10] for x in items)]
+    if not any(not x.event for x in items):
+        if r.sure:                             # 기한이 없는 안내 공문
+            items.insert(0, Item(main_name, '', True, True, '내야 할 기한이 없는 공문이에요', None, False, main=True))
+        else:
+            ask = '기한이 날짜로 적혀 있지 않아요. 날짜를 정해 주세요.' if '날짜로' in r.ask else '낼 것이 있는 공문 같은데 기한이 안 보여요. 날짜를 정해 주세요.'
+            items.insert(0, Item(main_name, '', False, False, '', _hint(L, path), paper, pick=True, main=True))
+    items += events
+
+    plan = Plan(items, ask, notes, unread, materials=materials(r.body, r.attach_names))
+    # 관련번호: 시행 줄의 번호 · 날짜 + 파일 이름(또는 맨 위 기관 이름)
+    if r.doc_no:
+        dept = r.doc_no.rsplit('-', 1)[0].strip().split(' ')[-1]
+        flat = re.sub(r'\s', '', base)
+        by_name = len(dept) > 1 and dept in flat
+        org = I.sender_of(r.doc_no, '')[0] if re.search(I._ORG, r.doc_no.rsplit('-', 1)[0]) else ''
+        by_org = bool(org and doc.org) and I.sender_of(r.doc_no, doc.org)[1]
+        plan.no_sure = bool(issued) and (by_name or by_org)
+        plan.no_why = ('파일 이름의 부서와 같아요' if by_name else '맨 위 기관 이름과 맞아요') if plan.no_sure \
+            else '시행일이 비어 있어요' if not issued else '번호가 한 군데에만 있어서, 조각과 같은지 봐 주세요'
+        q = doc.no_quote or r.doc_no
+        plan.no_ev = Evidence('공문 맨 아래 시행 줄 (접수번호 · 이름은 빼고)', path, [(q, True)], marks=[re.sub(r'^시\s*행(?:\s*일\s*자)?\s*[:：]?\s*', '', q)])
+    else:
+        plan.no_why = '시행 번호를 찾지 못했어요. 필요하면 적어 주세요'
+    # 제출할 곳
+    if r.dest_line >= 0:
+        plan.dest_state, plan.dest_why = ('sure' if r.dest_sure else 'ask'), r.dest_note
+        line = L[r.dest_line]
+        m = I._DEST_LABEL.search(line)
+        plan.dest_ev = evidence(L, r.dest_line, [line[m.start():m.end()] if m else next((w for w in _dest_words(line)), '')], '공문 본문', path, around=False)
+    elif r.dest:
+        plan.dest_state = 'sender' if r.dest_sure else 'ask'
+        plan.dest_why = '본문에 낼 곳이 없어 보낸 곳을 넣었어요' if r.dest_sure else r.dest_note
+    else:
+        plan.dest_why = '찾지 못했어요. 필요하면 적어 주세요'
+    return plan
+
+
+def _next_monthly(day, issued):
+    base = max(date.today(), issued or date.today())
+    y, m = base.year, base.month
+    for _ in range(2):
+        d = date(y, m, min(day, calendar.monthrange(y, m)[1]))
+        if d >= base:
+            return d.isoformat()
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return d.isoformat()
+
+
+def _round_text(L, i):
+    return re.sub(r'\([^)]*\)', '', L[i].replace('\t', ' '))
+
+
+def _who(L, i):
+    """'초등학교: 5. 1.까지' → '초등학교' (대상마다 기한이 다를 때 이름에 붙임)."""
+    m = re.search(r'(유치원|초등학교|초등|중학교|고등학교|특수학교|[가-힣]+교육지원청|[가-힣]{2,6}\s*학교)', L[i])
+    return m.group(1) if m else ''
+
+
+def _dest_words(line):
+    for m in I._DEST.finditer(line):
+        yield m.group(0)
+
+
+def _hint(L, path):
+    """기한은 없지만 「제출」이 적힌 줄."""
+    i = next((i for i, l in enumerate(L) if I._WANTS.search(l)), None)
+    return evidence(L, i, [I._WANTS.search(L[i]).group(0)], '공문 본문', path) if i is not None else None
+
+
+# ── 회신 공문 초안 (AI 없이) ───────────────────────────────────
+def _clean_material(t):
+    t = re.sub(r'^\s*(?:\d{1,2}[.)]|[가-하][.)]|[(（][\d가-하][)）]|[①-⑳○❍●•·*▪□■◦※–\-])\s*', '', t)
+    t = re.sub(r'\s*[\[(<（【][^\])>）】]*(?:붙\s*임|서식|별첨|양식)[^\])>）】]*[\])>）】]', '', t)
+    return re.sub(r'\s*(?:각\s*)?\d+\s*부\s*\.?\s*$', '', re.sub(r'\s+', ' ', t)).strip(' .,')
+
+
+def materials(body, attach_names=()):
+    """본문의 「제출 자료」에 적힌 것들. 없으면 서식처럼 보이는 붙임 이름."""
+    L = body.split('\n')
+    mark = lambda l: re.sub(r'\d+', '1', re.sub(r'[가-하](?=[.)])', '가', (re.match(r'\s*([(（]?(?:\d{1,2}|[가-하])[.)）]|[①-⑳]|[○❍●•·*▪□■◦※–\-])', l) or [''])[0].strip()))
+    out = []
+    for i, l in enumerate(L):
+        m = re.search(r'제\s*출\s*(?:할\s*)?(?:자\s*료|서\s*류|물|서\s*식)\s*(?:[:：\t]\s*(.*))?$', l)
+        if not m:
+            continue
+        if (m.group(1) or '').strip():
+            out = [p for p in re.split(r',|\s\d\)\s*|(?<=부)\s*[.및]\s*', m.group(1))]
+        else:
+            for k in L[i + 1:]:
+                if not k.strip() or mark(k) == mark(l) or re.match(r'\s*붙\s*임', k) or not mark(k):
+                    break
+                out.append(k)
+        break
+    out = [c for c in map(_clean_material, out) if 1 < len(c) <= 70 and not re.match(r'붙\s*임|별첨|서식\s*\d*$|공문|파일$', c) and not re.search('참조|참고', c)]
+    if not out:
+        out = [c for c in (re.sub(r'\s*[(（<]?(?:서식|양식|작성\s*서식)\s*\d*[)）>]?\s*$', '', _clean_material(n)).strip() for n in attach_names
+                           if re.search(r'서식|양식|신청서|보고서|제출', n) and not re.search('요령|예시|방법|매뉴얼', n)) if c]
+    return list(dict.fromkeys(out))[:9]
+
+
+def _josa(w):
+    k = ord(w[-1]) - 0xAC00 if w else -1
+    return ('을' if k % 28 else '를') if 0 <= k < 11172 else '을(를)'
+
+
+def make_draft(name, doc_no='', mats=()) -> dict:
+    """업무 하나의 회신 공문 {'title','ref','body','type'}."""
+    title = re.sub(r'\s*\(붙임에 적힌 날짜\)$', '', name).strip()
+    core = re.sub(r'\s*[(（][^)）]*[)）]\s*$', '', title)
+    m = re.search(r'\s*(신청|보고|회신|제출)$', core)
+    verb = m.group(1) if m else '제출'
+    what = core[:m.start()].strip() if m else core
+    if not m:
+        title = f'{core} 제출' + title[len(core):]
+    what = re.sub(r'\s*(?:신청서|보고서)?$', lambda x: x.group(0), what) or core
+    mats = list(mats) or [what if verb != '신청' else f'{what} 신청서']
+    rows = [f'붙임  {mats[0]} 1부.'] if len(mats) == 1 else [f'붙임  1. {mats[0]} 1부.'] + [f'      {i}. {x} 1부.' for i, x in enumerate(mats[1:], 2)]
+    body = f'1. 관련: {doc_no}\n2. {what}{_josa(what)} 붙임과 같이 {verb}하고자 합니다.\n\n' + '\n'.join(rows) + '  끝.'
+    return {'title': title, 'ref': doc_no, 'body': body, 'type': 'submit'}
+
+
+def draft_for(item, plan, doc_no) -> str:
+    """업무에 함께 저장할 초안 (JSON). 「제출 자료」는 이 공문이 처음 내라는 것에만 붙인다."""
+    if not item.doc:
+        return ''
+    first = item.main or item.pick or _TIMES.search(item.name)
+    return json.dumps(make_draft(item.name, doc_no, plan.materials if first else ()), ensure_ascii=False)

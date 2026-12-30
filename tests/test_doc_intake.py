@@ -225,7 +225,10 @@ def _drop(w, app, paths):
     d = QDropEvent(QPointF(100, 100), *a)
     app.sendEvent(w, d)
     assert d.dropAction() == Qt.CopyAction                       # 원본 파일은 옮기지 않는다
-    QTest.qWait(30)
+    for _ in range(200):                                         # 붙임은 뒤에서 읽는다
+        QTest.qWait(30)
+        if w._intake_drop.dialog is not None:
+            break
     return shown, w._intake_drop.dialog
 
 
@@ -236,16 +239,19 @@ def test_drop_review_and_add(win, tmp_path):
     pdf.write_bytes(b'%PDF')
     shown, dlg = _drop(w, app, [odt, str(pdf)])
     assert shown and w._intake_drop.overlay.isHidden() and dlg.isVisible()
-    assert dlg.btn_add.isEnabled() and dlg.btn_add.text() == '업무 2개 넣기'
+    assert dlg._plan.unread and dlg._plan.unread[0][0] == '붙임2. 작성 요령.pdf'      # 못 읽은 붙임은 알려 준다
+    assert dlg.btn_add.isEnabled() and dlg.btn_add.text().startswith('업무 2개')
     dlg.btn_add.click()
     ts = {t['name']: t for t in db.get_tasks(w.window_id)}
     t = ts['2027년 정보공시 자료 제출']
     assert t['deadline'] == '2027-01-08 10:00' and t['related_no'] == '학교교육과-1234(2026. 12. 29.)'
     assert '○○교육지원청 학교교육과' in t['notes'] and len(json.loads(t['attachments'])) == 2
+    assert '정보공시 자료를 붙임과 같이 제출하고자' in json.loads(t['draft'])['body']
     raw = open(db.DB_PATH, 'rb').read()
     assert not [s for s in SECRET if s.encode() in raw] and '다음과 같이'.encode() not in raw     # 개인정보 · 본문은 저장 안 함
     assert db.tasks_with_related_no(t['related_no'])
     app.processEvents()
+    w._intake_drop.dialog = None
     _, dlg = _drop(w, app, [odt])
     assert dlg.dup                                               # 같은 공문을 또 놓으면 알려 준다
     dlg.reject()
@@ -256,11 +262,15 @@ def test_unclear_must_be_chosen_first(win, tmp_path):
     lines = [l.replace('나. 제출기한: 2027. 1. 8.(금) 10:00까지', '나. 2차 신청: 2027. 1. 8.(금)까지') for l in DOC]
     _, dlg = _drop(w, app, [make_odt(tmp_path / 'a.odt', lines)])
     assert not dlg.btn_add.isEnabled() and dlg.lbl_wait.text()
-    b = next(b for b, when in dlg._choices.items() if when == '2027-01-08')
-    b.click()
-    assert dlg.btn_add.isEnabled() and dlg.chosen()[0][1] == '2027-01-08'
-    dlg.rb_none.click()
-    assert dlg.chosen()[0][1] == ''
+    row = next(r for r in dlg.rows if r.item.when == '2027-01-08')
+    row.cb.setChecked(True)
+    assert dlg.btn_add.isEnabled() and [r.item.when for r in dlg.chosen()] == ['2027-01-08']
+    row._toggle_editor()
+    row.btn_none.click()
+    assert dlg.chosen()[0].item.when == ''
+    n = len(dlg.rows)
+    dlg.btn_more.click()                                         # 날짜 직접 추가
+    assert len(dlg.rows) == n + 1 and len(dlg.chosen()) == 2
     dlg.reject()
 
 

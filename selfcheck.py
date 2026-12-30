@@ -132,6 +132,40 @@ def run(result_path: str) -> int:
         check('마감 임박 효과 (왼쪽 세로선)', motion_ok)
         check('대시보드', dialogs_ok)
         check('공문 작성 창의 받은 공문 칸', capture_panel_ok)
+        def intake_ok():
+            """공문 정리: 붙임 읽는 부품이 들어 있고, 읽어서 창까지 뜨는지."""
+            import datetime
+            import olefile, openpyxl, pypdf, xlrd  # noqa: E401,F401
+            import attach_read
+            import db
+            import doc_intake
+            import intake_items
+            import window
+            from ui.intake_dialog import IntakeDialog
+            d = tempfile.mkdtemp()
+            wb = openpyxl.Workbook()
+            wb.active.append(['내용', '제출기한'])
+            wb.active.append(['점검 결과 제출', datetime.date(2030, 5, 14)])
+            wb.save(os.path.join(d, 'a.xlsx'))
+            pw = pypdf.PdfWriter()
+            pw.add_blank_page(100, 100)
+            pw.write(os.path.join(d, 'b.pdf'))
+            try:
+                attach_read.read(os.path.join(d, 'b.pdf'))
+                raise AssertionError('빈 PDF를 알아채지 못함')
+            except attach_read.CantRead as e:
+                assert '글자가 없는' in str(e), str(e)
+            doc = doc_intake.Official('점검 안내', '1. 붙임과 같이 제출하여 주시기 바랍니다.  끝.', '점검과-1(2030. 5. 1.)', '○○청', datetime.date(2030, 5, 1))
+            r = doc_intake.analyze(doc)
+            p = intake_items.build(doc, r, 'a.odt', {'a.xlsx': attach_read.read(os.path.join(d, 'a.xlsx'))})
+            assert p.items[0].when == '2030-05-14', p.items
+            w = window.MemoWindow(db.get_first_window_id())
+            g = IntakeDialog(r, 'a.odt', [], w, p)
+            assert g.btn_add.isEnabled(), '공문 정리 창에서 넣을 수 없음'
+            g.reject()
+            w.close()
+
+        check('공문 정리 (붙임 읽기)', intake_ok)
         check('사용법 안내·버튼 순서·AI 연결 창', extras_ok)
 
         # 글자 인식 진단 (결과만 기록, 실패해도 점검은 통과): 실제 캡처처럼 화면에 그린 글자를 단계별로 읽어 본다

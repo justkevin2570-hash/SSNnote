@@ -788,7 +788,7 @@ class DayDetailPanel(QWidget):
         db.add_task_history(task['window_id'], task['name'], task.get('deadline', ''),
                             strikethrough=task.get('strikethrough', 0), priority=task.get('priority', 0),
                             recurrence=task.get('recurrence', ''), notes=task.get('notes', ''),
-                            related_no=task.get('related_no', ''))
+                            related_no=task.get('related_no', ''), draft=db.get_task_draft(task['id']))
         db.delete_task(task['id'])
         self.task_deleted.emit()
 

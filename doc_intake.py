@@ -3,7 +3,7 @@
   읽는 것  : 제목, 본문(「끝.」까지), 시행 번호(회신할 때 쓰는 관련번호), 맨 위 기관 이름
   버리는 것: 수신자, 발신명의, 결재 · 협조자 이름, 접수 번호, 주소, 전화, 전자우편, 문서 속성(작성자 등)
             → read_official()이 끝나는 순간 사라진다. 돌려주는 값 · 오류 글 · 기록 어디에도 넣지 않는다.
-  붙임 파일은 열지 않는다. 파일 이름만 본다.
+  붙임의 글은 attach_read.py가 읽고 intake_items.py가 「낼 것」 줄만 남긴 뒤 버린다.
 
     doc = read_official('공문.odt')            # Official(title, body, doc_no, org)
     r = analyze(doc, ['붙임1. 서식.hwpx'])      # Result(deadline, tasks, dest, ...)
@@ -35,6 +35,7 @@ class Official:
     org: str = ''                              # 맨 위 기관 이름
     issued: date = None                        # 시행일
     end_found: bool = True                     # 본문 끝(「끝.」 또는 시행 줄)을 찾았는지
+    no_quote: str = ''                         # 관련번호의 근거: 시행 줄에서 번호 · 날짜까지만 (접수번호 앞에서 끊음)
     draft: bool = False                        # 시행일이 비어 있음 = 받은 공문이 아니라 우리 학교 기안
 
 
@@ -201,12 +202,13 @@ def cut_official(lines, extra=()) -> Official:
                     or re.search(r'(?:다|요|함|음|시오|바람)\.?\s*$', rest[i])), default=-1)
         body, tail, found = rest[:last + 1], rest[last + 1:], False
 
-    doc_no, issued = '', None
+    doc_no, issued, quote = '', None, ''
     for part in ('\n'.join(tail), '\n'.join(extra)):
         m = _ISSUE.search(part.replace('\t', ' ')) or _ISSUE.search(re.sub(r'\s+', ' ', part))
         if m:
             name = re.sub(r'\s+', ' ', m.group('name')).strip(' :：')
             doc_no = f"{name}-{m.group('num')}"
+            quote = re.sub(r'\s+', ' ', m.group(0)).strip()
             if m.group(3):
                 try:
                     issued = date(int(m.group(3)), int(m.group(4)), int(m.group(5)))
@@ -227,7 +229,7 @@ def cut_official(lines, extra=()) -> Official:
     while body and not body[0].strip():
         body = body[1:]
     return Official(title=re.sub(r'\s+', ' ', title), body='\n'.join(body).rstrip(), doc_no=doc_no, org=org,
-                    issued=issued, end_found=found,
+                    issued=issued, end_found=found, no_quote=quote,
                     draft=issued is None and any(re.match(r'\s*시\s*행\s.*-', l) for l in tail))
 
 

@@ -1,3 +1,4 @@
+import json
 import re
 import sys
 import os
@@ -1475,6 +1476,9 @@ class DocumentEditorWindow(QMainWindow):
         self.design = apply_design(current_design())   # 포스트잇(기본) · 하늘하늘 (⋯ → 디자인)
         if _CAPTION_HIDDEN:                             # Windows 제목표시줄 숨기기 (머리줄이 대신함)
             self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint)
+        self._task_id = None           # 업무 메모의 [공문 작성]으로 연 공문이면 그 업무
+        self._task_saved_id = None     # 그 공문을 [저장한 공문]에 넣었으면 그 줄
+        self._task_base = None         # 마지막으로 업무에 남긴 내용
         self.init_ui()
         keep_light(self)  # 공문 작성 창은 아직 라이트 전용 (다크 테마에서도 원래 모습 유지)
         if _CAPTION_HIDDEN:
@@ -1811,6 +1815,12 @@ class DocumentEditorWindow(QMainWindow):
         self._format_timer.setInterval(400)
         self._format_timer.timeout.connect(self._refresh_format_check)
         self.editor.textChanged.connect(self._schedule_format_check)
+        self._task_timer = QTimer(self)               # 업무의 공문은 쓰는 대로 업무에 남긴다
+        self._task_timer.setSingleShot(True)
+        self._task_timer.setInterval(900)
+        self._task_timer.timeout.connect(self._flush_task_doc)
+        for sig in (self.editor.textChanged, self.title_input.textChanged, self.ref_input.textChanged):
+            sig.connect(lambda *_: self._task_timer.start())
         # 진행 막대 (하늘하늘): 알림이 뜨면 잠깐 자리를 내주고 다시 나온다
         self.step_box = QWidget()
         sb = QHBoxLayout(self.step_box)
@@ -2487,10 +2497,80 @@ class DocumentEditorWindow(QMainWindow):
         else:
             self._try_generate_draft()
 
+    # ── 업무의 공문 (업무 메모 → [공문 작성]) ──
+    def _task_state(self):
+        return (self.title_input.text().strip(), self.ref_input.text().strip(), self.editor.toPlainText().rstrip(),
+                self._doc_type_manual or '')
+
+    def _flush_task_doc(self, force=False):
+        """업무의 공문이면 지금 내용을 그 업무에 남긴다 (「저장한 공문」에는 넣지 않음)."""
+        if self._task_id is None or (not force and self.ai_thread and self.ai_thread.isRunning()):
+            return
+        now = self._task_state() + (self._task_saved_id,)
+        if now == self._task_base:
+            return
+        import db
+        title, ref, body, kind, saved = now
+        db.set_task_draft(self._task_id, json.dumps(
+            {'title': title, 'ref': ref, 'body': body, 'type': kind, 'saved_id': saved}, ensure_ascii=False))
+        self._task_base = now
+
+    def open_for_task(self, task_id) -> bool:
+        """이 업무의 공문을 연다. 처음이면 업무 이름 · 관련번호로 만든다. 쓰던 다른 공문이 있으면 먼저 묻는다."""
+        import db
+        import doc_attach
+        task = db.get_task(task_id)
+        if task is None:
+            return False
+        if self._task_id == task_id:
+            return True
+        if not self._leave_document():
+            return False
+        try:
+            d = json.loads(task.get('draft') or '')
+        except ValueError:
+            d = None
+        if not isinstance(d, dict):
+            name, ref = task['name'], task.get('related_no') or ''
+            if re.search(r'(?:신청|보고|회신|제출)\s*(?:[(（][^)）]*[)）])?\s*$', name):
+                import intake_items
+                d = intake_items.make_draft(name, ref)
+            else:
+                d = {'title': name, 'ref': ref, 'body': _get_template(name, _detect_doc_type(name), ref, 1), 'type': ''}
+        self._clear_document()
+        body = d.get('body') or ''
+        self.title_input.setText(d.get('title') or task['name'])
+        self.ref_input.setText(d.get('ref') or task.get('related_no') or '')
+        if d.get('type') in _DOC_TYPE_LABELS:
+            self._doc_type_manual = d['type']
+            self._update_doc_type_chip()
+        self._bulk_edit = True                        # 붙임 개수 단추만 맞추고 본문은 그대로
+        try:
+            self.spin_attach.setValue(min(doc_attach.count(body), 9))
+        finally:
+            self._bulk_edit = False
+        self._enter_edit(generate=False)
+        self._replace_body(body)
+        self._last_draft = self.editor.toPlainText()
+        self._task_id, self._task_saved_id = task_id, d.get('saved_id')
+        self._task_base = self._task_state() + (self._task_saved_id,)
+        self.statusBar().showMessage('이 업무의 공문이에요. 닫아도 업무에 그대로 남고, [저장 후 나가기]를 눌러야 [저장한 공문]에 들어가요.')
+        return True
+
     def _new_document(self):
         """[‹ 새 공문]: 쓰던 공문을 비우고 시작 화면으로 (저장하지 않은 본문이 있으면 묻는다)."""
+        if self._leave_document():
+            self._clear_document()
+            self._enter_start()
+
+    def _leave_document(self) -> bool:
+        """다른 공문으로 넘어가도 되는지. 업무의 공문은 업무에 남기고, 그 밖의 쓰던 본문은 묻는다."""
         if self.ai_thread and self.ai_thread.isRunning():
             self._cancel_ai()
+        if self._task_id is not None:
+            self._flush_task_doc(force=True)
+            self._task_id = self._task_saved_id = self._task_base = None
+            return True
         body = self.editor.toPlainText().strip()
         if body and body != (getattr(self, '_last_draft', '') or '').strip() and not self._saved_now():
             box = QMessageBox(QMessageBox.Question, '새 공문',
@@ -2502,9 +2582,12 @@ class DocumentEditorWindow(QMainWindow):
             box.exec_()
             if box.clickedButton() is b_save:
                 if not self.save_document():
-                    return
+                    return False
             elif box.clickedButton() is not b_new:
-                return
+                return False
+        return True
+
+    def _clear_document(self):
         self.title_input.clear()
         self.ref_input.clear()
         self.editor.clear()
@@ -2512,7 +2595,6 @@ class DocumentEditorWindow(QMainWindow):
         self._doc_type_manual = None
         self.spin_attach.setValue(1)
         self.panel.clear()
-        self._enter_start()
 
     def _saved_now(self) -> bool:
         """지금 내용이 저장한 공문과 똑같은지."""
@@ -3255,7 +3337,7 @@ class DocumentEditorWindow(QMainWindow):
                 self._cancel_polish()          # 다듬기 중이면 본문은 건드리지 않고 멈추기만
             elif self.ai_thread and self.ai_thread.isRunning():
                 self._cancel_ai()          # AI가 쓰는 중이면 먼저 멈추기만
-            elif self.has_text():
+            elif self.has_text() and self._task_id is None:
                 self.showMinimized()       # 쓰던 공문은 지우지 않고 작업 표시줄로 내려 둠 (다시 열면 그대로)
                 self._focus_memo_window()
             else:
@@ -3494,6 +3576,11 @@ class DocumentEditorWindow(QMainWindow):
         doc_number = self.ref_input.text().strip()
 
         existing = get_official_documents()
+        if self._task_id is not None and any(d['id'] == self._task_saved_id for d in existing):
+            from db import update_official_document   # 같은 업무의 공문은 새로 쌓지 않고 고쳐 저장
+            update_official_document(self._task_saved_id, title, doc_number, content)
+            self.statusBar().showMessage('저장한 공문을 고쳤어요.')
+            return True
         for doc in existing:
             if (doc.get('title', '') == title and
                     doc.get('doc_number', '') == doc_number and
@@ -3503,7 +3590,10 @@ class DocumentEditorWindow(QMainWindow):
                 return
 
         # 저장한 공문은 다음 자동 초안 때 '내 공문' 예시로 쓰인다 (doc_style)
-        save_official_document(title, doc_number, content, self._current_doc_type())
+        saved = save_official_document(title, doc_number, content, self._current_doc_type())
+        if self._task_id is not None:
+            self._task_saved_id = saved
+            self._flush_task_doc()
         self._update_progress()
         self.statusBar().showMessage('저장되었습니다.')
         self._later(1000, lambda: self.statusBar().showMessage(''))
@@ -3660,10 +3750,14 @@ class DocumentEditorWindow(QMainWindow):
             self._fit_bar_keys()
 
     def closeEvent(self, event):
-        for name in ('_state_timer', '_format_timer'):
+        for name in ('_state_timer', '_format_timer', '_task_timer'):
             t = getattr(self, name, None)
             if t is not None:
                 t.stop()
+        if self._task_id is not None:
+            if self.ai_thread and self.ai_thread.isRunning():
+                self._cancel_ai()
+            self._flush_task_doc(force=True)
         self._save_window_state()
         self.panel.shutdown()
         if DocumentEditorWindow._instance is self:

@@ -177,6 +177,11 @@ def init_db():
         if 'attachments' not in cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'")
 
+        # draft 컬럼 마이그레이션 (업무마다 이어 쓰는 회신 공문 — JSON. 저장한 공문과 따로)
+        for table in ('tasks', 'task_history'):
+            if 'draft' not in [r[1] for r in conn.execute(f'PRAGMA table_info({table})').fetchall()]:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN draft TEXT NOT NULL DEFAULT ''")
+
         # app_settings 테이블 (학교 프로필, 개인정보 보호 모드 등 앱 설정 — key/value)
         conn.execute(
             "CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')"
@@ -404,12 +409,12 @@ def update_task(task_id, name, deadline, strikethrough=0, priority=0, recurrence
         )
 
 
-def add_task_history(window_id, name, deadline, strikethrough=0, priority=0, recurrence='', notes='', related_no=''):
+def add_task_history(window_id, name, deadline, strikethrough=0, priority=0, recurrence='', notes='', related_no='', draft=''):
     """지난 기록에 남기기. 남긴 줄의 id를 돌려준다 (AI가 지운 업무를 되돌릴 때 씀)."""
     with _connect() as conn:
         cur = conn.execute(
-            'INSERT INTO task_history (window_id, name, deadline, strikethrough, priority, recurrence, notes, related_no) VALUES (?,?,?,?,?,?,?,?)',
-            (window_id, name, deadline, strikethrough, priority, recurrence, notes, related_no)
+            'INSERT INTO task_history (window_id, name, deadline, strikethrough, priority, recurrence, notes, related_no, draft) VALUES (?,?,?,?,?,?,?,?,?)',
+            (window_id, name, deadline, strikethrough, priority, recurrence, notes, related_no, draft)
         )
         return cur.lastrowid
 
@@ -425,10 +430,10 @@ def restore_task(task: dict):
     with _connect() as conn:
         cur = conn.execute(
             'INSERT INTO tasks (window_id, name, deadline, strikethrough, priority, recurrence, notes, related_no, '
-            'attachments) VALUES (?,?,?,?,?,?,?,?,?)',
+            'attachments, draft) VALUES (?,?,?,?,?,?,?,?,?,?)',
             (task['window_id'], task['name'], task.get('deadline', ''), task.get('strikethrough', 0),
              task.get('priority', 0), task.get('recurrence', ''), task.get('notes', ''),
-             task.get('related_no', ''), task.get('attachments') or '[]'))
+             task.get('related_no', ''), task.get('attachments') or '[]', task.get('draft') or ''))
         return cur.lastrowid
 
 
@@ -462,6 +467,18 @@ def get_task_related_no(task_id: int) -> str:
 def set_task_related_no(task_id: int, related_no: str):
     with _connect() as conn:
         conn.execute('UPDATE tasks SET related_no=? WHERE id=?', (related_no, task_id))
+
+
+def get_task_draft(task_id: int) -> str:
+    """이 업무의 회신 공문 (JSON 글, 없으면 '')."""
+    with _connect() as conn:
+        row = conn.execute('SELECT draft FROM tasks WHERE id=?', (task_id,)).fetchone()
+        return row['draft'] if row else ''
+
+
+def set_task_draft(task_id: int, draft: str):
+    with _connect() as conn:
+        conn.execute('UPDATE tasks SET draft=? WHERE id=?', (draft, task_id))
 
 
 def tasks_with_related_no(related_no: str) -> list:
