@@ -28,7 +28,7 @@ from ui.dialogs import CustomRecurrenceDialog
 from ui.chrome import EdgeHandle, MergeButton, TitleBar
 from ui.task_row import TaskRow
 from ui.document_row import DocumentRow
-from ui.calendar_view import NativeCalendarDialog
+from ui.calendar_view import GEOMETRY_KEY, NativeCalendarDialog
 from ui import menu_style
 from ui import ai_chat_window
 from ui.theme import T, PALETTE, DEFAULT_NOTE_COLOR, tc, tct, note_color, qcolor, DARK, accent_for_note, set_current_accent, rgba
@@ -1099,19 +1099,19 @@ class MemoWindow(QMainWindow):
         if dlg is not None:
             if dlg.isMinimized():
                 dlg.showNormal()
-            dlg._load_tasks()
+            dlg._refresh_if_changed()
             dlg.raise_()
             dlg.activateWindow()
             return
         # 메모 창(항상 위)에 딸린 창이면 Windows가 달력도 항상 위에 둔다 → 주인 없는 보통 창으로 연다
         dlg = NativeCalendarDialog(self._open_windows, None)
         settings = QSettings('SSNnote', 'SSNnote')
-        geo = settings.value('calendar_dlg/geometry')
+        geo = settings.value(GEOMETRY_KEY)
         if geo:
             dlg.restoreGeometry(geo)
         self._calendar_dlg = dlg
         self._watch_child_window(dlg)
-        dlg.finished.connect(lambda *_: settings.setValue('calendar_dlg/geometry', dlg.saveGeometry()))
+        dlg.finished.connect(lambda *_: dlg.save_geometry())
         dlg.finished.connect(lambda *_: setattr(self, '_calendar_dlg', None))
         dlg.finished.connect(dlg.deleteLater)                # 껐다 켤 때마다 숨은 달력이 쌓이지 않게
         dlg.show()

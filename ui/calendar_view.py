@@ -1,11 +1,12 @@
 """ui/calendar_view.py — 월간 달력 / 날짜별 상세 / 업무 편집 대화상자."""
+import os
 from datetime import date
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QLineEdit, QApplication,
     QScrollArea, QFrame, QDateEdit, QMessageBox, QDialog, QGridLayout, QPlainTextEdit, QSizePolicy
 )
-from PyQt5.QtCore import Qt, QDate, QEvent, QPoint, QPointF, QRectF, QSettings, QSize, pyqtSignal
+from PyQt5.QtCore import Qt, QDate, QEvent, QPoint, QPointF, QRectF, QSettings, QSize, QTimer, pyqtSignal
 from PyQt5.QtGui import QFont, QFontMetrics, QMouseEvent
 from .common import load_jua, _load_pretendard, px, icon_png
 from . import calendar_themes as ct
@@ -189,6 +190,14 @@ def _primary_button(text):
     return b
 
 
+def _plain_tip(text):
+    """풍선말에서도 업무 이름의 <…>가 서식으로 읽혀 사라지지 않게."""
+    if not Qt.mightBeRichText(text):
+        return text
+    import html
+    return html.escape(text).replace('\n', '<br>')
+
+
 def chip_height(lines=1):
     fm = QFontMetrics(_tf(10, QFont.Medium))
     return fm.height() * (2 if lines == 2 else 1) + px(8)
@@ -229,7 +238,7 @@ class TaskButton(QPushButton):
         f.setStrikeOut(strikethrough)
         self.setFont(f)
         self.setFixedHeight(chip_height(self.lines))
-        self.setToolTip(f'{task_text}\n(지운 업무 · 지난 기록)' if past else task_text)
+        self.setToolTip(_plain_tip(f'{task_text}\n(지운 업무 · 지난 기록)' if past else task_text))
         self._hover = False
 
     def enterEvent(self, e):
@@ -518,8 +527,10 @@ class DetailTaskRow(QWidget):
             name_font.setStrikeOut(True)
         name = task['name']
         name_lbl = QLabel(name if len(name) <= 40 else name[:40] + '…')
+        name_lbl.setTextFormat(Qt.PlainText)             # 이름의 <…>를 서식으로 읽어 숨기지 않게
         name_lbl.setFont(name_font)
-        name_lbl.setToolTip(name)
+        self._full_name = name
+        name_lbl.setToolTip(_plain_tip(name))
         name_lbl.setStyleSheet(f"color: {CR.MUTED if done else CR.TEXT}; background: transparent; border: none;")
         name_lbl.setMinimumWidth(1)
         name_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
@@ -535,6 +546,7 @@ class DetailTaskRow(QWidget):
             sub.append(first if len(first) <= 30 else first[:30] + '…')
         if sub:
             notes_lbl = QLabel(' · '.join(sub))
+            notes_lbl.setTextFormat(Qt.PlainText)
             notes_lbl.setFont(_tf(9))
             notes_lbl.setStyleSheet(f"color: {CR.MUTED}; background: transparent; border: none;")
             text_col.addWidget(notes_lbl)
@@ -582,8 +594,7 @@ class DetailTaskRow(QWidget):
         super().resizeEvent(e)
         lbl = getattr(self, '_name_lbl', None)
         if lbl is not None:
-            full = lbl.toolTip()
-            lbl.setText(QFontMetrics(lbl.font()).elidedText(full, Qt.ElideRight, max(20, lbl.width())))
+            lbl.setText(QFontMetrics(lbl.font()).elidedText(self._full_name, Qt.ElideRight, max(20, lbl.width())))
 
     def paintEvent(self, e):
         from PyQt5.QtGui import QPainter
@@ -827,7 +838,8 @@ class TaskEditDialog(QDialog):
             self._name_edit.setText(self._task['name'])
         layout.addWidget(self._name_edit)
 
-        layout.addWidget(label('마감일'))
+        t = self._time_part().strip()
+        layout.addWidget(label(f'마감일  ·  {t}까지' if t else '마감일'))
         self._date_edit = QDateEdit()
         self._date_edit.setCalendarPopup(True)
         from .widgets import CustomCalendarWidget
@@ -873,13 +885,17 @@ class TaskEditDialog(QDialog):
 
         self.setFixedWidth(px(380))
 
+    def _time_part(self) -> str:
+        """고치는 업무에 정해 둔 마감 시간 (' 14:30'). 없으면 ''."""
+        return ((self._task or {}).get('deadline') or '')[10:]
+
     def _on_save(self):
         from db import update_task as _upd, set_task_notes, add_task as _add
         name = self._name_edit.text().strip()
         if not name:
             self._name_edit.setFocus()
             return
-        deadline = self._date_edit.date().toString('yyyy-MM-dd')
+        deadline = self._date_edit.date().toString('yyyy-MM-dd') + self._time_part()     # 정해 둔 시간은 그대로
         strike = int(self._task.get('strikethrough', 0)) if self._task else 0
         priority = int(self._task.get('priority', 0)) if self._task else 0
         notes = self._memo_edit.toPlainText()
@@ -981,6 +997,7 @@ class DayDetailDialog(QDialog):
 
 
 PANEL_FRAC = 0.264                          # 옆 패널 폭 ÷ 창 폭
+GEOMETRY_KEY = 'calendar_dlg/geometry'
 PIN_KEY = 'calendar_pin'                    # 'none' · 'top'(항상 위에) · 'desktop'(바탕화면에 붙이기)
 STARTUP_KEY = 'calendar_on_startup'         # '1'이면 서서니 노트를 켤 때 달력도 연다
 PIN_MODES = (('none', '고정 안 함', '보통 창처럼'),
@@ -1165,7 +1182,7 @@ class NativeCalendarDialog(QDialog):
         self._open_windows = open_windows
         self._current_date = date.today()
         self._selected = date.today().isoformat()
-        self._task_data = {}
+        self._task_data = None                           # 아직 안 읽음
         self._pin = load_pin()
         _TEXT_SCALE[0] = load_text_scale()
         _TASK_SCALE[0] = load_task_scale()
@@ -1176,6 +1193,10 @@ class NativeCalendarDialog(QDialog):
         self._build_ui()
         self._apply_pin(self._pin, save=False)
         self._load_tasks()
+        # 업무창 · 빠른 추가 · AI가 업무를 바꾸거나 날짜가 넘어가면 누르지 않아도 따라간다 (고정해 둔 달력)
+        self._watch_timer = QTimer(self)
+        self._watch_timer.timeout.connect(self._tick)
+        self._watch_timer.start(1500)
 
     # ── 화면 ─────────────────────────────────────────────────
     def _build_ui(self):
@@ -1399,7 +1420,8 @@ class NativeCalendarDialog(QDialog):
         if save:
             from db import set_setting
             set_setting(PIN_KEY, mode)
-        visible, geo = self.isVisible(), self.geometry()
+        visible, zoomed = self.isVisible(), self.isMaximized()
+        geo = self.normalGeometry() if zoomed else self.geometry()      # 최대화 중이면 원래 크기를 잃지 않게
         # Tool: 작업 표시줄 · Alt+Tab에 뜨지 않음 (업무창처럼 — 달력은 [달력] 단추 · Alt+숫자로 열고 닫음)
         flags = Qt.Window | Qt.Tool | Qt.WindowCloseButtonHint | Qt.WindowMinMaxButtonsHint
         if self._caption_hidden:
@@ -1416,8 +1438,9 @@ class NativeCalendarDialog(QDialog):
                 self.winId()
                 setup_native_frame(self)
             if visible:
+                self.setWindowState(self.windowState() & ~Qt.WindowMaximized)
                 self.setGeometry(geo)
-                self.show()
+                self.showMaximized() if zoomed else self.show()
         self._update_pin_button()
         if mode == 'desktop':
             self._send_to_bottom()
@@ -1485,15 +1508,68 @@ class NativeCalendarDialog(QDialog):
 
     # ── 데이터 ───────────────────────────────────────────────
     def _load_tasks(self):
-        from db import get_calendar_dates, get_calendar_items
-        self._task_data = {d: get_calendar_items(d) for d in get_calendar_dates()}
+        self._db_stamp = self._stamp()
+        self._show_data(self._read_tasks())
+
+    @staticmethod
+    def _read_tasks():
+        from db import get_calendar_data
+        return get_calendar_data()
+
+    @staticmethod
+    def _stamp():
+        """업무 파일이 마지막으로 바뀐 때 (안 바뀌었으면 읽지도 않는다)."""
+        import db
+        try:
+            return os.stat(db.DB_PATH).st_mtime_ns
+        except OSError:
+            return None
+
+    def _show_data(self, data):
+        self._task_data = data
+        self._shown_day = date.today()
         self._render_calendar()
         self._panel.load(self._selected, self._task_data.get(self._selected, []))
 
+    def _refresh_if_changed(self):
+        """업무나 오늘 날짜가 바뀌었을 때만 다시 그린다.
+        그대로인데 다시 그리면 뒤에 있던 달력을 처음 누를 때 칸이 새로 만들어지는 중이라 그 클릭이 사라졌다."""
+        today, old = date.today(), self._shown_day
+        if today != old:                                 # 자정이 지남: 오늘 · 이번 달을 보고 있었으면 같이 넘어간다
+            if self._selected == old.isoformat():
+                self._selected = today.isoformat()
+                if (self._current_date.year, self._current_date.month) == (old.year, old.month):
+                    self._current_date = today.replace(day=1)
+        stamp = self._stamp()
+        if today == old and stamp is not None and stamp == self._db_stamp:
+            return
+        data = self._read_tasks()
+        self._db_stamp = stamp
+        if today != old or data != self._task_data:
+            self._show_data(data)
+
+    def _tick(self):
+        if not self.isVisible() or self.isMinimized():
+            return
+        if QApplication.activeModalWidget() or QApplication.activePopupWidget() or QApplication.mouseButtons():
+            return                                       # 편집 창 · 메뉴 · 끌기 중에는 건드리지 않음
+        try:
+            self._refresh_if_changed()
+        except Exception as e:                           # 업무 파일이 잠깐 잠겨 있으면 다음 번에
+            print(f'[calendar] 새로고침 미룸: {e}')
+        self.save_geometry()
+
+    def save_geometry(self):
+        """창 자리 · 크기를 기억한다 (바뀌었을 때만). 달력을 열어 둔 채 앱 · Windows를 꺼도 남도록 닫을 때만 저장하지 않는다."""
+        geo = self.saveGeometry()
+        if geo != getattr(self, '_saved_geo', None):
+            self._saved_geo = geo
+            QSettings('SSNnote', 'SSNnote').setValue(GEOMETRY_KEY, geo)
+
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() == QEvent.ActivationChange and self.isActiveWindow():
-            self._load_tasks()
+        if event.type() == QEvent.ActivationChange and self.isActiveWindow() and self._task_data is not None:
+            self._refresh_if_changed()
 
     def _month_info(self, y, m):
         prefix = f'{y:04d}-{m:02d}'

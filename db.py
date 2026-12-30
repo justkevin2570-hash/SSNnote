@@ -334,6 +334,28 @@ def get_calendar_items(date_str: str):
     return items + [dict(r, _source='history') for r in rows]
 
 
+def get_calendar_data():
+    """달력에 보일 모든 업무를 한 번에: {날짜: get_calendar_items(날짜)와 같은 목록}."""
+    with _connect() as conn:
+        live = conn.execute(
+            """SELECT t.id, t.window_id, t.name, t.deadline, t.strikethrough,
+                      t.priority, t.recurrence, t.notes, t.related_no, w.color
+               FROM tasks t JOIN windows w ON t.window_id = w.id
+               WHERE t.deadline != '' ORDER BY t.priority DESC, t.deadline ASC, t.id ASC"""
+        ).fetchall()
+        past = conn.execute(
+            """SELECT h.id, h.window_id, h.name, h.deadline, h.strikethrough, h.priority, h.recurrence,
+                      h.notes, h.related_no, COALESCE(w.color, '') AS color
+               FROM task_history h LEFT JOIN windows w ON h.window_id = w.id
+               WHERE h.deadline != '' ORDER BY h.deadline ASC, h.id ASC"""
+        ).fetchall()
+    data = {}
+    for rows, source in ((live, 'tasks'), (past, 'history')):
+        for r in rows:
+            data.setdefault(r['deadline'][:10], []).append(dict(r, _source=source))
+    return data
+
+
 def get_calendar_dates():
     """업무(지금 + 지운 업무)가 하나라도 있는 날짜들 (YYYY-MM-DD)."""
     with _connect() as conn:

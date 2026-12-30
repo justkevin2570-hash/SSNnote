@@ -48,7 +48,8 @@ def test_deleted_task_stays_gray_in_calendar(env):
     w._refresh_tasks()
     w._delete_task(next(t for t in db.get_tasks(w.window_id) if t['id'] == gone))   # 업무 목록에서 지우기
     cal = NativeCalendarDialog([w], None)
-    cal.resize(900, 700)
+    from ui.common import px
+    cal.resize(px(900), px(700))
     cal.show()
     _APP.processEvents()
     cell = _cell(cal, ds)
