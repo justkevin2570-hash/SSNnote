@@ -401,3 +401,64 @@ def test_date_editor_today_and_wheel(win, tmp_path):  # noqa: F811
     QTest.qWait(20)
     assert row.item.when == row.ed_date.date().toString('yyyy-MM-dd') and d.btn_add.isEnabled()
     d.reject()
+
+
+TWO = [l.replace('나. 제출기한: 2027. 1. 8.(금) 10:00까지', '나. 1차 점검: 2027. 1. 12.(화)까지') for l in DOC if '권한 신청' not in l]
+TWO.insert(next(i for i, l in enumerate(TWO) if '1차 점검' in l) + 1, 'P:  다. 2차 점검: 2027. 1. 15.(금)까지')
+
+
+def test_two_dates_get_different_names_and_all_or_nothing(win, tmp_path, monkeypatch):  # noqa: F811
+    from PyQt5.QtWidgets import QMessageBox
+    w, app, db = win
+    root = tmp_path / '공문'
+    p = official(root, 71, lines=TWO)
+    d = _press(w, app)
+    rows = [r for r in d.pane.rows if not r.item.event]
+    assert [r.name.text()[-4:] for r in rows] == ['(1차)', '(2차)']
+    for r in rows:
+        r.cb.setChecked(True)
+    real, said, n = db.add_task, [], []
+
+    def fails_second(*a, **k):
+        n.append(1)
+        if len(n) == 2:
+            raise RuntimeError
+        return real(*a, **k)
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *a: said.append(a[2]))
+    monkeypatch.setattr(db, 'add_task', fails_second)
+    _click(d)
+    assert said and not db.get_tasks(w.window_id) and os.path.exists(p)      # 하나도 넣지 않고 파일도 제자리
+    _click(d)
+    assert len(db.get_tasks(w.window_id)) == 2
+
+
+def test_twin_becomes_done(win, tmp_path):  # noqa: F811
+    import shutil
+    w, app, db = win
+    root = tmp_path / '공문'
+    a = official(root, 81)
+    shutil.copy(a, str(a).replace('-81_', '-82_'))
+    official(root, 83)
+    d = _press(w, app)
+    _click(d)
+    twin = next(p for p in d.panes if p.entry.prefix.endswith('82'))
+    other = next(p for p in d.panes if p.entry.prefix.endswith('83'))
+    assert twin.dup and twin.row.info.text() == '이미 처리함' and not other.dup
+    d.show_pane(twin)
+    assert d.btn_add.text() == '파일만 정리하기'
+    d.reject()
+
+
+def test_escape_ends_editing_first(win, tmp_path):  # noqa: F811
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+    w, app, db = win
+    official(tmp_path / '공문', 91, lines=GUIDE)
+    d = _press(w, app)
+    name = d.pane.rows[0].name
+    name.setFocus()
+    name.setPlainText('고친 이름')
+    QTest.keyClick(name, Qt.Key_Escape)
+    assert d.isVisible() and name.text() == '고친 이름' and d.focusWidget() is not name
+    QTest.keyClick(d.focusWidget(), Qt.Key_Escape)
+    assert not d.isVisible()

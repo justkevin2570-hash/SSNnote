@@ -12,8 +12,8 @@ from datetime import date
 
 from PyQt5.QtCore import QDate, QEasingCurve, QLocale, QPoint, QPropertyAnimation, Qt, QTime, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter
-from PyQt5.QtWidgets import (QApplication, QCheckBox, QDateEdit, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                             QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QTextBrowser, QTimeEdit, QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QDateEdit, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                             QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QTextBrowser, QTimeEdit, QVBoxLayout, QWidget)
 
 from .calendar_view import _DARK, _plain_tip, _ui_font
 from .common import fit_to_screen, icon_png, px
@@ -431,6 +431,7 @@ class ItemRow(QWidget):
         self.lbl.setText('날짜를 정해 주세요' if unset else fmt_when(it.when))
         self.lbl.setStyleSheet(f'color: {P.ASK if unset else P.TEXT};')
         self.left.setText(left_text(it.when) if it.when else '')
+        self.left.setStyleSheet(f"color: {P.ASK if it.when and it.when[:10] < date.today().isoformat() else P.MUTED};")     # 지난 기한은 눈에 띄게
         self.left.setVisible(bool(it.when))
         on = self.cb.isChecked()
         ask = not (self.touched or it.sure or it.event or it.pick)
@@ -518,10 +519,7 @@ class IntakePane(QWidget):
 
         cards = []
         if self.dup:
-            c = _Card('이미 처리한 공문이에요', ask=True)
-            c.note(f'관련번호가 같은 업무가 있어요: {dup[0]}' + (f' 외 {len(dup) - 1}개' if len(dup) > 1 else '') if dup
-                   else '「처리된 공문」에 번호가 같은 공문이 있어요')
-            cards.append(c)
+            cards.append(self._dup_card(dup))
         if self.entry.own:
             c = _Card('우리 학교에서 쓴 공문 같아요', ask=True)
             c.note('받은 공문이 아니어서 파일만 정리하면 돼요')
@@ -630,6 +628,22 @@ class IntakePane(QWidget):
         lv.addWidget(_label(('본문의 끝을 찾지 못해 확실한 곳까지만 읽었어요.  ' if not r.end_found else '')
                             + '이 PC 안에서만 읽어요. 결재자 이름 · 전화 · 주소는 버렸고, 본문과 붙임의 글은 저장하지 않아요.', 9.5, P.MUTED))
         lv.addStretch()
+
+    @staticmethod
+    def _dup_card(names):
+        c = _Card('이미 처리한 공문이에요', ask=True)
+        c.note(f'관련번호가 같은 업무가 있어요: {names[0]}' + (f' 외 {len(names) - 1}개' if len(names) > 1 else '') if names
+               else '「처리된 공문」에 번호가 같은 공문이 있어요')
+        return c
+
+    def check_dup(self):
+        """방금 넣은 공문과 관련번호가 같으면 이 공문은 「이미 처리함」으로."""
+        import db
+        names = [] if self.dup else db.tasks_with_related_no(self.ed_no.text().strip())
+        if names:
+            self.dup = self.hold = True
+            self._lv.insertWidget(0, self._dup_card(names))
+            self._lv.insertSpacing(1, px(10))
 
     def _add_row(self, item, box=None, editing=False, solo=False):
         import intake_items
@@ -744,23 +758,28 @@ class IntakePane(QWidget):
         at = lambda f: paths.get(f, f)
         no, dest = self.ed_no.text().strip(), self.ed_dest.text().strip()
         ids = []
-        for i, row in enumerate(self.chosen()):
-            it = row.item
-            name, it.name = row.name.text().strip(), row.full_name()
-            note = []
-            if dest and it.when and not it.event:
-                note.append(f'제출할 곳: {dest}')
-            if self._r.method and i == 0:
-                note.append(f'제출방법: {self._r.method}')
-            tid = db.add_task(self._window_id, name, it.when, recurrence=it.recurrence if it.when else '',
-                              notes='\n'.join(note), related_no=no)
-            ids.append(tid)
-            if row.submits and it.when:
-                db.set_task_submits(tid, json.dumps([dict(x.as_dict(), path=at(x.path) if x.path else '') for x in row.submits],
-                                                    ensure_ascii=False))
-            draft = intake_items.draft_for(it, self._plan, no)
-            if draft:
-                db.set_task_draft(tid, draft)
+        try:
+            for i, row in enumerate(self.chosen()):
+                it = row.item
+                name, it.name = row.name.text().strip(), row.full_name()
+                note = []
+                if dest and it.when and not it.event:
+                    note.append(f'제출할 곳: {dest}')
+                if self._r.method and i == 0:
+                    note.append(f'제출방법: {self._r.method}')
+                tid = db.add_task(self._window_id, name, it.when, recurrence=it.recurrence if it.when else '',
+                                  notes='\n'.join(note), related_no=no)
+                ids.append(tid)
+                if row.submits and it.when:
+                    db.set_task_submits(tid, json.dumps([dict(x.as_dict(), path=at(x.path) if x.path else '') for x in row.submits],
+                                                        ensure_ascii=False))
+                draft = intake_items.draft_for(it, self._plan, no)
+                if draft:
+                    db.set_task_draft(tid, draft)
+        except Exception:
+            for tid in ids:                              # 모두 넣거나 하나도 넣지 않는다 (다시 눌렀을 때 두 번 들어가지 않게)
+                db.delete_task(tid)
+            raise
         return ids
 
 
@@ -972,6 +991,7 @@ class IntakeDialog(QDialog):
         self._set_no_year(self.cb_no_year.isChecked())
         self.show_pane(self.panes[0])
         self._place()
+        self._rest_focus()
 
     def _build(self):
         import db
@@ -1144,9 +1164,22 @@ class IntakeDialog(QDialog):
             self._memo._refresh_tasks()
             for tid in ids:
                 self._memo._highlight_task(tid)
+            for x in self.panes:
+                if x is not p and isinstance(x, IntakePane):
+                    x.check_dup()
         from .intake_folder import refresh_buttons
         refresh_buttons()
         self._next(p, ('업무로 넣었어요: ' if ids else '파일만 정리했어요: ') + p.row.title.text())
+
+    def _rest_focus(self):
+        """글자 칸이 아니라 버튼에 둔다 (Esc 한 번에 닫히고, 스페이스바로 이어서 넣을 수 있게)."""
+        (self.btn_add if self.btn_add.isEnabled() else self.stack).setFocus()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape and isinstance(self.focusWidget(), (QLineEdit, QPlainTextEdit, QAbstractSpinBox)):
+            self._rest_focus()                           # 글자를 고치던 중이면 고치기만 끝낸다. 한 번 더 누르면 닫힘
+            return
+        super().keyPressEvent(e)
 
     def _failed(self, why):
         QMessageBox.warning(self, '공문 처리', f'이 공문은 처리하지 못했어요. 파일은 그대로 있어요.\n\n{why}')
@@ -1169,6 +1202,7 @@ class IntakeDialog(QDialog):
         self.stack.removeWidget(p)
         p.hide()
         p.deleteLater()
+        self._rest_focus()
         if said:
             self._tell(said)
 

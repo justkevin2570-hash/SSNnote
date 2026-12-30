@@ -346,6 +346,7 @@ def build(doc, r, path='', attached=None) -> Plan:
             label = m.group(0).strip() if m else _who(L, f.line) if many and '\t' not in L[f.line] else ''
             items.append(Item(f'{main_name} ({label[:24]})' if label else main_name, f.when, rounds, rounds, '' if rounds else f.warn,
                               bev(f.line, f.when), paper, pick=not rounds, main=f is due[0]))
+        _tell_apart(items, [_TIMES.search(_round_text(L, f.line)) for f in due])
         ask = '' if rounds else r.ask if not many or '시각' in r.ask else '우리 학교가 낼 날짜에 체크해 주세요. 여러 개여도 돼요.'
 
     # 매월 내는 것
@@ -437,6 +438,21 @@ def build(doc, r, path='', attached=None) -> Plan:
     else:
         plan.dest_why = '찾지 못했어요. 필요하면 적어 주세요'
     return plan
+
+
+def _tell_apart(items, rounds):
+    """이름이 같은 줄은 「1차」 같은 말로, 없으면 날짜로 가른다. rounds: 줄마다 찾은 차수 또는 None."""
+    same = {}
+    for x, m in zip(items, rounds):
+        same.setdefault(x.name, []).append((x, m))
+    for xs in same.values():
+        if len(xs) < 2:
+            continue
+        labels = [m.group(0).strip() if m else '' for _, m in xs]
+        if not all(labels) or len(set(labels)) < len(labels):
+            labels = [f'{int(x.when[5:7])}월 {int(x.when[8:10])}일' for x, _ in xs]
+        for (x, _), t in zip(xs, labels):
+            x.name = f'{x.name} ({t})'
 
 
 def _next_monthly(day, issued):
