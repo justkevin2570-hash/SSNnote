@@ -368,3 +368,36 @@ def test_task_name_without_year(win, tmp_path):  # noqa: F811
     d.cb_no_year.click()
     assert d.pane.rows[0].name.text().startswith('2027년')
     d.reject()
+
+
+def test_single_doubtful_date_can_be_accepted(win, tmp_path):  # noqa: F811
+    """날짜가 하나뿐이고 확실하지 않아도 체크해서 넣을 수 있다."""
+    w, app, db = win
+    root = tmp_path / '공문'
+    official(root, 61, lines=[l.replace('나. 제출기한: 2027. 1. 8.(금) 10:00까지', '나. 제출기한: 2026. 12. 21.(월)까지') for l in DOC if '권한 신청' not in l])
+    d = _press(w, app)
+    row, = [r for r in d.pane.rows if not r.item.event]
+    assert row.solo and row.item.when and not d.btn_add.isEnabled() and not row.cb.isHidden()
+    assert '체크' in d.lbl_wait.text()
+    row.cb.click()
+    d.btn_add.click()
+    assert [t['deadline'] for t in db.get_tasks(w.window_id)] == ['2026-12-21']
+
+
+def test_date_editor_today_and_wheel(win, tmp_path):  # noqa: F811
+    from PyQt5.QtCore import QPoint, QPointF, Qt
+    from PyQt5.QtGui import QWheelEvent
+    from PyQt5.QtTest import QTest
+    w, app, db = win
+    root = tmp_path / '공문'
+    official(root, 62, lines=[l for l in DOC if '제출기한' not in l and '권한 신청' not in l])
+    d = _press(w, app)
+    row = d.pane.rows[0]
+    assert row.item.when == '' and not d.btn_add.isEnabled()
+    e = QWheelEvent(QPointF(5, 5), QPointF(row.ed_date.mapToGlobal(QPoint(5, 5))), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    app.sendEvent(row.ed_date, e)
+    assert row.item.when == ''                                         # 휠로는 바뀌지 않는다
+    row.ed_date.calendarWidget().clicked.emit(row.ed_date.date())       # 처음 보이던 오늘을 그대로 고름
+    QTest.qWait(20)
+    assert row.item.when == row.ed_date.date().toString('yyyy-MM-dd') and d.btn_add.isEnabled()
+    d.reject()

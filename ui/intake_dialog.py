@@ -264,6 +264,18 @@ class _Proof(QWidget):
             self.snip.setVisible(self.snip.isHidden())
 
 
+class _DateEdit(QDateEdit):
+    """휠로 화면을 내리다가 날짜가 바뀌지 않는다."""
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class _TimeEdit(QTimeEdit):
+    def wheelEvent(self, e):
+        e.ignore()
+
+
 def _line():
     f = QFrame()
     f.setFixedHeight(1)
@@ -287,7 +299,7 @@ class ItemRow(QWidget):
         g.setSpacing(px(11))
         self.cb = _check()
         self.cb.setChecked(item.checked)
-        self.cb.setVisible(not solo)
+        self.cb.setVisible(not solo or bool(item.when) and not item.checked)     # 하나뿐이어도 확실하지 않은 날짜면 맞는지 체크하게
         g.addWidget(self.cb, 0, Qt.AlignTop)
         self._v = v = QVBoxLayout()
         v.setSpacing(px(4))
@@ -373,7 +385,7 @@ class ItemRow(QWidget):
         h.setSpacing(px(8))
         when = self.item.when
         d = QDate.fromString(when[:10], 'yyyy-MM-dd') if when else QDate.currentDate()
-        self.ed_date = QDateEdit(d)
+        self.ed_date = _DateEdit(d)
         self.ed_date.setCalendarPopup(True)
         from .widgets import CustomCalendarWidget
         self.ed_date.setCalendarWidget(CustomCalendarWidget())
@@ -381,7 +393,7 @@ class ItemRow(QWidget):
         self.ed_date.setDisplayFormat('yyyy. M. d. (ddd)')
         self.cb_time = _check('시각')
         self.cb_time.setChecked(len(when) > 10)
-        self.ed_time = QTimeEdit(QTime.fromString(when[11:16], 'HH:mm') if len(when) > 10 else QTime(17, 0))
+        self.ed_time = _TimeEdit(QTime.fromString(when[11:16], 'HH:mm') if len(when) > 10 else QTime(17, 0))
         self.ed_time.setDisplayFormat('HH:mm')
         self.ed_time.setEnabled(self.cb_time.isChecked())
         qss = f"border: 1px solid {P.FAINT}; border-radius: {px(7)}px; padding: {px(4)}px {px(8)}px; background: {P.BG}; color: {P.TEXT};"
@@ -398,6 +410,7 @@ class ItemRow(QWidget):
         h.addStretch()
         self._v.insertWidget(self._at, self.box)
         self.ed_date.dateChanged.connect(self._picked)
+        self.ed_date.calendarWidget().clicked.connect(lambda *_: QTimer.singleShot(0, self._picked))   # 보이던 날짜(오늘)를 그대로 골라도
         self.ed_time.timeChanged.connect(self._picked)
         self.cb_time.toggled.connect(lambda on: (self.ed_time.setEnabled(on), self._picked()))
         self.btn_none.clicked.connect(lambda: self.set_when(''))
@@ -567,6 +580,8 @@ class IntakePane(QWidget):
         self._items_box.setContentsMargins(0, px(8) if p.ask else 0, 0, 0)
         sec.box.addLayout(self._items_box)
         for it in main:
+            if it.why == p.ask:
+                it.why = ''                              # 위에서 물은 말을 되풀이하지 않는다
             self._add_row(it, solo=solo)
         if solo:
             head.insertWidget(0, self.rows[0].name)
@@ -668,7 +683,8 @@ class IntakePane(QWidget):
         known = not picks or any(r.item.pick or r.touched for r in got if not r.item.event)
         half = any(r.cb.isChecked() and not r.ready() for r in self.rows)      # 체크했는데 날짜나 이름이 비어 있음
         if not known or half:
-            return '날짜를 골라 주세요' if not known or all(r.name.text().strip() for r in self.rows) else '업무 이름을 적어 주세요'
+            one = len(picks) == 1 and picks[0].solo and picks[0].item.when and not picks[0].cb.isChecked()
+            return '날짜가 맞으면 체크해 주세요' if one else '날짜를 골라 주세요' if not known or all(r.name.text().strip() for r in self.rows) else '업무 이름을 적어 주세요'
         return '제출할 곳을 골라 주세요' if got and not self._dest_known else ''
 
     def doubts(self):
