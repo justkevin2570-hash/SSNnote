@@ -650,7 +650,7 @@ class TaskRow(QWidget):
         # ── 붙임파일 버튼 (클립 아이콘) ─────────────────────────
         self.btn_attach = QPushButton()
         self.btn_attach.setCursor(Qt.PointingHandCursor)
-        self.btn_attach.setToolTip('붙임파일 목록 (펼치기/접기)')
+        self.btn_attach.setToolTip('붙임파일 · 관련번호 · 메모 (펼치기/접기)')
         self.btn_attach.setFlat(True)
         self.btn_attach.setFixedSize(round(19 * scale), round(19 * scale))
         self.btn_attach.setFont(pr_font(round(11 * scale)))
@@ -665,7 +665,7 @@ class TaskRow(QWidget):
             self.btn_attach.setIconSize(QSize(round(15 * scale), round(15 * scale)))
         else:
             self.btn_attach.setText('📎')
-        self.btn_attach.clicked.connect(self._toggle_attach)
+        self.btn_attach.clicked.connect(self._toggle_note)     # ▼와 똑같이 전체를 펼치고 접는다
         self.btn_attach.hide()
 
         # ── 붙임파일 목록 상태 ──────────────────────────────

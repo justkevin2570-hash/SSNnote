@@ -239,7 +239,11 @@ def test_files_to_submit(win, tmp_path, monkeypatch):  # noqa: F811
     got = json.loads(t['submits'])
     assert F.DONE in got[0]['path'] and os.path.isfile(got[0]['path']) and got[1]['path'] == ''
     r = next(x for x in w.task_list_widget.findChildren(TaskRow) if x.task['id'] == t['id'])
-    r._toggle_attach()
+    r.btn_attach.click()                                              # 붙임 아이콘도 ▼처럼 전체를 펼친다
+    assert r._expanded and r._attach_expanded and not r.note_editor.isHidden()
+    r.btn_attach.click()
+    assert not r._expanded and not r._attach_expanded
+    r.btn_attach.click()
     assert len(r._submits) == 2 and r._received() == [] and r._attach_area_height() > 0
     opened = []
     monkeypatch.setattr(r, '_open_attachment', opened.append)
