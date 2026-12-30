@@ -1002,6 +1002,11 @@ class MemoWindow(QMainWindow):
         if e.key() in (Qt.Key_Return, Qt.Key_Enter) and self._selected_task_id is not None:
             self._toggle_selected_note()
             return
+        if e.key() == Qt.Key_Escape and self._selected_task_id is not None:
+            row = next((r for r in self.task_list_widget.findChildren(TaskRow) if r.task.get('id') == self._selected_task_id), None)
+            if row is None or not row.close_detail():
+                self._clear_selection()
+            return
         super().keyPressEvent(e)
 
     def _refresh_documents(self):

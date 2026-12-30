@@ -232,3 +232,29 @@ def test_doc_editor_esc_minimizes_when_written(tmp_path, monkeypatch):
     QTest.keyClick(ed, Qt.Key_Escape)
     assert calls == ['min', 'close']
     DocumentEditorWindow._instance = None
+
+
+def test_esc_on_title_closes_opened_task(win):
+    """업무 제목을 클릭한 뒤 Esc: 펼친 세부내용을 닫고(메모는 저장), 한 번 더 누르면 선택 풀기."""
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+    from ui.task_row import TaskRow
+    import db
+    w = win[0] if isinstance(win, tuple) else win
+    tid = db.add_task(w.window_id, '세부내용 닫기', '2030-01-05')
+    w._refresh_tasks()
+    find = lambda: next(r for r in w.task_list_widget.findChildren(TaskRow) if r.task['id'] == tid)
+    r = find()
+    r._expand_note()
+    r.note_editor.setPlainText('쓰던 메모')
+    QTest.mouseClick(r.name_edit.viewport(), Qt.LeftButton)
+    r = find()
+    assert w._selected_task_id == tid and r._expanded
+    QTest.keyClick(r, Qt.Key_Escape)
+    assert not r._expanded and w._selected_task_id == tid and db.get_task_notes(tid) == '쓰던 메모'
+    QTest.keyClick(r, Qt.Key_Escape)
+    assert w._selected_task_id is None
+    r._expand_note()                                    # 초점이 창에 있어도 같다
+    w._select_task(tid)
+    QTest.keyClick(w, Qt.Key_Escape)
+    assert not find()._expanded

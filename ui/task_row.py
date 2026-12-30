@@ -960,7 +960,7 @@ class TaskRow(QWidget):
             self._start_rename()
             return
         if e.key() == Qt.Key_Escape:
-            if self._on_clear:
+            if not self.close_detail() and self._on_clear:     # 펼쳐져 있으면 닫기, 접혀 있으면 선택 풀기
                 self._on_clear()
             return
         if e.key() in (Qt.Key_Up, Qt.Key_Down):
@@ -1241,6 +1241,16 @@ class TaskRow(QWidget):
         super().moveEvent(e)
         if self._expanded and self.note_editor.isVisible():
             self._show_note_editor()
+
+    def close_detail(self) -> bool:
+        """펼친 세부내용(메모 · 파일)을 닫는다. 닫을 것이 없었으면 False."""
+        if self._expanded:
+            self._collapse_note()
+        elif self._attach_expanded:
+            self._toggle_attach()
+        else:
+            return False
+        return True
 
     def _expand_note(self):
         self._expanded = True
