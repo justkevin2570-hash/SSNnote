@@ -35,6 +35,7 @@ class Official:
     org: str = ''                              # 맨 위 기관 이름
     issued: date = None                        # 시행일
     end_found: bool = True                     # 본문 끝(「끝.」 또는 시행 줄)을 찾았는지
+    draft: bool = False                        # 시행일이 비어 있음 = 받은 공문이 아니라 우리 학교 기안
 
 
 _SKIP = {'annotation', 'annotation-end', 'tracked-changes', 'note', 'sequence-decls', 'forms', 'title', 'desc'}
@@ -82,19 +83,25 @@ def _lines(el, out):
         if n in ('p', 'h'):
             boxes = []
             text = _para_text(ch, boxes).replace('\xa0', ' ').replace('\u3000', '  ')
+            text = re.sub(r'[\ue000-\uf8ff\U000f0000-\U0010ffff]', '·', text)       # 한컴 전용 글머리표
             out.extend(re.sub(r'[\u200b\ufeff\r]', '', l).rstrip() for l in text.split('\n'))
             for b in boxes:
                 _lines(b, out)
         elif n == 'table-row':
             cells = []
-            for c in ch:
-                if _local(c) == 'table-cell':
+            for c in ch:                       # 빈 칸 · 합쳐진 칸도 자리를 지켜야 이름 칸과 줄이 맞는다
+                if _local(c) in ('table-cell', 'covered-table-cell'):
                     part = []
-                    _lines(c, part)
-                    cells.append([l for l in part if l.strip()])
-            cells = [c for c in cells if c]
-            if len(cells) > 1 and all(len(c) == 1 for c in cells):
-                out.append('\t'.join(c[0].strip() for c in cells))
+                    if _local(c) == 'table-cell':
+                        _lines(c, part)
+                    try:
+                        n_rep = min(int(_attr(c, 'number-columns-repeated') or 1), 50)
+                    except ValueError:
+                        n_rep = 1
+                    cells += [[l for l in part if l.strip()]] * n_rep
+            rows = [' '.join(re.sub(r'\s+', ' ', l).strip() for l in c) for c in cells]
+            if sum(map(bool, rows)) > 1 and max(map(len, rows)) <= 200:
+                out.append('\t'.join(rows).rstrip('\t'))
             else:                              # 본문 전체가 표 한 칸에 들어 있는 서식 등
                 for c in cells:
                     out.extend(c)
@@ -220,7 +227,8 @@ def cut_official(lines, extra=()) -> Official:
     while body and not body[0].strip():
         body = body[1:]
     return Official(title=re.sub(r'\s+', ' ', title), body='\n'.join(body).rstrip(), doc_no=doc_no, org=org,
-                    issued=issued, end_found=found)
+                    issued=issued, end_found=found,
+                    draft=issued is None and any(re.match(r'\s*시\s*행\s.*-', l) for l in tail))
 
 
 def read_official(path) -> Official:
@@ -401,6 +409,21 @@ def _label(pre):
     return re.sub(r'\s+', ' ', s).strip(' -·~(（')
 
 
+def _column_name(L, i, pos):
+    """표 안의 날짜: 같은 칸 위쪽에 있는 이름 (「제출기한」 등)."""
+    if '\t' not in L[i]:
+        return ''
+    col = L[i][:pos].count('\t')
+    for k in range(i - 1, -1, -1):
+        cells = L[k].split('\t')
+        if len(cells) < 2:
+            break
+        c = cells[col].strip() if col < len(cells) else ''
+        if c and len(c) <= 16 and not re.search(r'\d{2}', c) and (_SUBMIT.search(c + '\t') or _PERIOD.search(c) or _EVENT.search(' ' + c)):
+            return c
+    return ''
+
+
 def find_dates(body, issued=None):
     """본문에서 기한 · 행사 날짜 후보와, 날짜로 적히지 않은 마감(open)을 찾는다."""
     found, unclear, L = [], [], body.split('\n')
@@ -418,7 +441,8 @@ def find_dates(body, issued=None):
             post = s[w.end:w.end + 40]
             prev_end = w.end
             until = bool(re.match(r'[\s,]*[)）]?\s*(?:요일\s*)?까지|한\s', post))
-            name = pre.rsplit('.  ', 1)[-1]
+            col = _column_name(L, i, w.first)
+            name = col + '\t' if col else pre.rsplit('.  ', 1)[-1]
             sub, per, lab = _SUBMIT.search(name), _PERIOD.search(name), _DO_LABEL.search(name)
             score = (4 if sub else 3 if per else 2 if lab else 0) + (2 if until else 0)
             if (until or score) and (re.search(_DO, post) or (until and not score - 2 and re.search(_DO, name))):
@@ -426,7 +450,7 @@ def find_dates(body, issued=None):
             event = bool(_EVENT.search(name)) and not (sub or per or lab)
             if event:
                 score -= 3
-            quote = line.strip().replace('\t', '  ')
+            quote = re.sub(r'\t+', '  ', line.strip())
             if w.open_end and not until:
                 if score >= 2:
                     unclear.append(quote)
@@ -471,6 +495,7 @@ class Result:
     attach_note: str = ''
     attach_ok: bool = True
     end_found: bool = True
+    draft: bool = False
 
 
 _TAIL = re.compile(r'\s*(?:협조\s*)?(?:안내|알림|통보|요청|송부|의뢰|공고|공지|홍보)(?:\s*(?:및|·)\s*\S+)?\s*$')
@@ -489,6 +514,9 @@ def task_name(title) -> str:
 
 _WANTS = re.compile(r'(?:제출|회신|보고|송부|신청|입력|등록|응답)(?:을|를)?\s*(?:하|해|하여|바라|바랍|부탁|요망|요청)[^\n]{0,20}'
                     r'|(?:제출|회신|신청|접수)\s*(?:기한|기간|마감)')
+
+
+_GIVES = re.compile(r'(?:제출|회신|보고)(?:합니다|하고자|하오니|드립니다)')       # 이쪽에서 내는 공문
 
 
 def _choose(found, unclear, wants=False):
@@ -531,6 +559,7 @@ _ORG = (r'(?:[가-힣○]*(?:교육지원청|교육청|지원청|시청|구청|�
 _DEPT = r'(?:[가-힣○]{2,}(?:과|팀|담당관|추진단|지원단))'
 _NOT_DEPT = {'결과', '효과', '성과', '초과', '통과', '평가결과', '조사결과', '점검결과', '운영결과', '추진결과', '처리결과', '심사결과'}
 _NOT_ORG = {'해당기관', '신청', '요청', '초청', '각급학교'}
+_GENERIC = {'교육지원청', '지원청', '교육청', '도교육청', '시교육청'}           # 이름 없이 부르는 말
 _SELF = re.compile(r'^(?:우리|본|당)\s*(?:교육지원청|교육청|청|기관|원|센터|부서|과)$')
 _DEST = re.compile(r'(?:(?P<a>[가-힣○]+)\s+)?(?P<b>[가-힣○]+?)\s*(?:[(（][^)）]{0,24}[)）]\s*)?(?:앞으로|으로|로|에|앞)'
                    r'(?=\s[^.\n]{0,28}?(?:제출|회신|신청|보고|송부|통보|접수))')
@@ -576,6 +605,10 @@ def find_dest(body, doc_no, header):
             is_dept = re.fullmatch(_DEPT, last) and last not in _NOT_DEPT and not last.endswith('결과')
             if is_org:
                 a = last
+                if a in _GENERIC and not (sender and a.endswith('교육청') and re.match(r'\S*교육청(?:\s|$)', sender)):
+                    return a, False, '본문에 어느 기관인지 이름 없이 적혀 있어요', [o for o in dict.fromkeys((a, sender)) if o], i
+                if a in _GENERIC:
+                    return sender, True, '본문과 보낸 곳이 서로 맞아요', [], i
                 if sender.replace(' ', '').startswith(a.replace(' ', '')) or a in sender:
                     return sender, True, '본문과 보낸 곳이 서로 맞아요', [], i
                 return a, True, '본문에 적혀 있어요', [], i
@@ -594,8 +627,16 @@ def attachment_names(body):
     if not m:
         return []
     text = re.sub(r'\s*끝\s*\.?\s*$', '', body[m.end():])
-    text = re.sub(r'\s+', ' ', text.replace('\t', ' '))
-    parts = re.split(r'(?:^|(?<=\s))\d{1,2}[.)]\s+(?=\D)', text) if re.match(r'\s*1[.)]\s', text) else [text]
+    text = text.replace('\t', ' ')
+    parts, n = [text], 1                       # 1. 2. 3. 차례로 자른다 ('1. 2027. 계획서'의 연도에 속지 않게)
+    while True:
+        m = re.search((r'^\s*' if n == 1 else r'(?:\n\s*|부\s*\.?\s+)') + str(n) + r'[.)]\s*', parts[-1])
+        if not m:
+            break
+        cut = m.start() + (1 if parts[-1][m.start()] == '부' else 0)
+        parts[-1:] = [parts[-1][:cut], parts[-1][m.end():]]
+        n += 1
+    parts = [re.sub(r'\s+', ' ', p) for p in parts]
     out = []
     for p in parts:
         p = re.sub(r'\s*(?:각\s*)?\d+\s*부\s*\.?\s*$', '', p.strip()).strip(' .')
@@ -632,9 +673,9 @@ def check_attachments(names, files):
 # ── 6. 모으기 ──────────────────────────────────────────────────
 def analyze(doc: Official, files=()) -> Result:
     found, unclear = find_dates(doc.body, doc.issued)
-    best, sure, ask, options = _choose(found, unclear, bool(_WANTS.search(doc.body) or re.search(r'제출|회신', doc.title)))
+    best, sure, ask, options = _choose(found, unclear, bool(_WANTS.search(doc.body) or (re.search(r'제출|회신', doc.title) and not _GIVES.search(doc.body))))
     dest, dsure, dnote, dopts, dline = find_dest(doc.body, doc.doc_no, doc.org)
-    m = re.search(r'(?:제\s*출|회\s*신|신\s*청|접\s*수|참\s*여)\s*방\s*법\s*[:：\t]\s*([^\n]{2,90})', doc.body)
+    m = re.search(r'(?:제\s*출|회\s*신|신\s*청|접\s*수|참\s*여)\s*방\s*법\s*[:：\t]\s*([^\n\t·]{2,90})', doc.body)
     name = task_name(doc.title)
     tasks = [Task(name, best.when if best else '', bool(best) or not sure, best.line if best else -1)]
     used = {best.when[:10]} if best and sure else set()       # 아직 못 골랐으면 후보도 할 일 줄로 (고른 날짜와 겹치면 화면이 숨김)
@@ -651,4 +692,4 @@ def analyze(doc: Official, files=()) -> Result:
     return Result(title=doc.title, doc_no=doc.doc_no, body=doc.body, deadline=best, sure=sure, ask=ask, options=options,
                   dest=dest, dest_note=dnote, dest_sure=dsure, dest_options=dopts, dest_line=dline,
                   method=re.sub(r'\s+', ' ', m.group(1)).strip() if m else '', tasks=tasks,
-                  attach_names=names, attach_note=anote, attach_ok=aok, end_found=doc.end_found)
+                  attach_names=names, attach_note=anote, attach_ok=aok, end_found=doc.end_found, draft=doc.draft)

@@ -278,3 +278,45 @@ def test_row_leaves_official_to_window(win, tmp_path):
         m = QMimeData()
         m.setUrls([QUrl.fromLocalFile(str(f))])
         assert row._drag_has_files(QDragEnterEvent(QPoint(5, 5), Qt.CopyAction, m, Qt.LeftButton, Qt.NoModifier)) is mine
+
+
+# ── 실제 에듀파인 파일에서 나온 모양 (내용은 지어낸 것) ──────────
+def _cell(*ps):
+    return '<table:table-cell>' + ''.join(_p(p) for p in ps) + '</table:table-cell>'
+
+
+def test_deadline_column_in_merged_table(tmp_path):
+    cov = '<table:covered-table-cell/>'
+    rows = [_cell('순서') + _cell('처리 학교') + _cell('제출처') + _cell('제출기한') + _cell('비고'),
+            _cell('1') + _cell('소속', '학교') + _cell() + _cell('2027. 1. 5.(화)') + _cell('\U000f0802공문 제출', '\U000f0802서식1'),
+            _cell('2') + _cell('받는', '학교') + cov + _cell('2027. 1. 7.(목)') + cov]
+    table = '<table:table>' + ''.join(f'<table:table-row>{r}</table:table-row>' for r in rows) + '</table:table>'
+    f = make_odt(tmp_path / 'a.odt', ['R:제목|겸임교사 신청 안내', 'P:1. 다음과 같이 신청하여 주시기 바랍니다.', 'P:@@', 'P:붙임  서식 1부.  끝.',
+                                      'P:시행 인사과-12 ( 2026. 12. 29. )'])
+    with zipfile.ZipFile(f) as z:
+        xml = z.read('content.xml').decode().replace(_p('@@'), table)
+    with zipfile.ZipFile(f, 'w') as z:
+        z.writestr('content.xml', xml)
+    d = I.read_official(f)
+    r = I.analyze(d)
+    assert [(o.when, o.label) for o in r.options] == [('2027-01-05', '제출기한'), ('2027-01-07', '제출기한')]
+    assert not r.sure and '\U000f0802' not in d.body                 # 학교마다 기한이 달라서 물어본다
+
+
+def test_own_draft_is_recognised(tmp_path):
+    lines = ['P:○○학교', 'R:제목|교원명부 수정 제출', 'P:1. 교원명부를 붙임과 같이 제출합니다.', 'P:붙임  명부 1부.  끝.', 'R:시행|○○학교-15|(|)|접수|(|)']
+    r = I.analyze(I.read_official(make_odt(tmp_path / 'a.odt', lines)))
+    assert r.draft and r.doc_no == '○○학교-15' and r.sure and r.deadline is None
+    assert not I.analyze(I.read_official(make_odt(tmp_path / 'b.odt'))).draft
+
+
+def test_attachment_names_starting_with_year():
+    body = '붙임  1.  2027. 운영 지침  1부.\n          2.  2027. 명단 <서식1> 1부\n   3. 2027. 3. 1.자 동의서 1부.  끝.'
+    assert I.attachment_names(body) == ['2027. 운영 지침', '2027. 명단 <서식1>', '2027. 3. 1.자 동의서']
+    assert I.attachment_names('붙임  2027. 3. 1.자 명부 1부.  끝.') == ['2027. 3. 1.자 명부']
+
+
+def test_nameless_office_is_asked():
+    d = I.find_dest('지역 교육지원청으로 공문 제출', '인사과-1(2026. 1. 2.)', '△△교육청')
+    assert d[0] == '교육지원청' and not d[1] and '△△교육청 인사과' in d[3]
+    assert I.find_dest('기한 내 도교육청에 제출', '인사과-1(2026. 1. 2.)', '△△교육청')[:2] == ('△△교육청 인사과', True)

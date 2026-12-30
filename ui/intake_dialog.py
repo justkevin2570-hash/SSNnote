@@ -6,6 +6,7 @@
 import html
 import json
 import os
+import re
 from datetime import date
 
 from PyQt5.QtCore import QDate, QLocale, Qt, QTime
@@ -100,7 +101,7 @@ class IntakeDialog(QDialog):
         self._r, self._path, self._files, self._memo = result, path, files, memo
         self._due = result.deadline.when if (result.deadline and result.sure) else ''
         self._due_known = result.sure                    # 제출기한이 정해졌는지 (없음도 정해진 것)
-        self._dest_known = not result.dest_options
+        self._dest_known = not (result.dest_options and (result.deadline or not result.sure))
         self._rows = []
         self.setStyleSheet(
             f"QDialog {{ background: {P.SURFACE}; }} QLabel, QRadioButton, QCheckBox {{ background: transparent; color: {P.TEXT}; }}"
@@ -148,6 +149,11 @@ class IntakeDialog(QDialog):
             c.note(f'관련번호가 같은 업무가 있어요: {dup[0]}' + (f' 외 {len(dup) - 1}개' if len(dup) > 1 else ''))
             lv.addWidget(c)
         self.dup = bool(dup)
+
+        if r.draft:
+            c = _Card('받은 공문이 아닌 것 같아요')
+            c.note('시행일이 비어 있어서, 우리 학교에서 쓴 기안으로 보여요. 업무로 넣는 것은 그대로 할 수 있어요.')
+            lv.addWidget(c)
 
         c = _Card('공문 제목')
         self.ed_title = _edit(r.title)
@@ -426,7 +432,7 @@ class IntakeDialog(QDialog):
         self._body_key = key
         out = []
         for i, l in enumerate(r.body.split('\n')):
-            s = html.escape(l.replace('\t', '   ·   ').rstrip())
+            s = html.escape(re.sub(r'\s*\t[\s\t]*', '   ·   ', l.strip('\t')).rstrip())
             lead = len(s) - len(s.lstrip(' '))
             s = '&nbsp;' * lead + s.lstrip(' ').replace('  ', '&nbsp; ')
             if i in marks and s:
@@ -436,7 +442,7 @@ class IntakeDialog(QDialog):
 
     # ── 끝내기 ───────────────────────────────────────────────
     def _copy_body(self):
-        QApplication.clipboard().setText(self._r.body.replace('\t', '  '))
+        QApplication.clipboard().setText(re.sub(r'\t+', '  ', self._r.body))
 
     def _on_add(self):
         if not self.btn_add.isEnabled():
