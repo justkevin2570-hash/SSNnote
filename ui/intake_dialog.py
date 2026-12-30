@@ -145,7 +145,7 @@ def _button(text, main=False):
     b.setFont(_ui_font(11.5, QFont.DemiBold))
     bg, fg, over = (P.PRIMARY, P.PRIMARY_TEXT, P.PRIMARY_HOVER) if main else (P.SOFT, P.ACCENT, P.HOVER)
     b.setStyleSheet(f"QPushButton {{ background: {bg}; color: {fg}; border: {px(2)}px solid {bg}; border-radius: {px(9)}px; padding: {px(9)}px {px(22)}px; }}"
-                    f"QPushButton:hover {{ background: {over}; border-color: {over}; }} QPushButton:focus {{ border-color: {P.TEXT}; }}"
+                    f"QPushButton:hover {{ background: {over}; border-color: {over}; }} QPushButton:focus {{ border-color: {over if main else P.ACCENT}; outline: none; }}"
                     f"QPushButton:disabled {{ background: {P.OFF}; border-color: {P.OFF}; color: {P.MUTED}; }}")
     return b
 
