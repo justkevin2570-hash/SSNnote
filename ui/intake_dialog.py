@@ -221,9 +221,10 @@ def _pair(left, ev):
 class ItemRow(QWidget):
     """낼 것 하나: 체크 · 이름 · 날짜 · 상태 · [공문 1건] · 원문 조각."""
 
-    def __init__(self, item, changed, editing=False):
+    def __init__(self, item, changed, editing=False, submits=()):
         super().__init__()
         self.item, self._changed = item, changed
+        self.submits = list(submits)
         self.touched = False                             # 날짜를 직접 고쳤는지
         left = QWidget()
         g = QHBoxLayout(left)
@@ -270,6 +271,17 @@ class ItemRow(QWidget):
         chips.addWidget(self.chip)
         chips.addStretch()
         v.addLayout(chips)
+        self.files = QWidget()                           # 낼 파일: 받은 서식은 눌러서 바로 연다
+        fv = QVBoxLayout(self.files)
+        fv.setContentsMargins(0, px(3), 0, 0)
+        fv.setSpacing(px(3))
+        if self.submits:
+            fv.addWidget(_label(f'낼 파일 {len(self.submits)}개', 9, P.MUTED, QFont.DemiBold))
+        elif not item.event:
+            fv.addWidget(_label('낼 파일: 정해진 서식을 찾지 못했어요', 9))
+        for x in self.submits:
+            fv.addWidget(self._file_row(x))
+        v.addWidget(self.files)
         o = QVBoxLayout(self)
         o.setContentsMargins(0, 0, 0, 0)
         o.addWidget(_pair(left, item.ev))
@@ -279,6 +291,23 @@ class ItemRow(QWidget):
         if editing or (item.pick and not item.when):
             self._toggle_editor()
         self._refresh(quiet=True)
+
+    @staticmethod
+    def _file_row(x):
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(px(8))
+        h.addWidget(_label('·  ' + x.name + (f' ({x.where})' if x.where else ''), 9.5, P.TEXT), 1)
+        if x.path:
+            b = _link('서식 열기')
+            b.setToolTip(_plain_tip(os.path.basename(x.path) + (f' 안의 「{x.where}」' if x.where else '')))
+            b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(x.path)))
+        else:
+            b = _label('직접 준비', 9, wrap=False)
+            b.setToolTip('받은 붙임에 서식이 없어요. 학교에서 만든 파일을 내면 돼요')
+        h.addWidget(b, 0, Qt.AlignTop)
+        return w
 
     def _toggle_editor(self):
         if self.box is None:
@@ -349,6 +378,7 @@ class ItemRow(QWidget):
             self.badge.set('sure' if it.sure or (it.pick and on) else 'ask')
         self.chip.setText('공문 1건' if self.chip.isChecked() else '공문 없음')
         self.chip.setVisible(on)
+        self.files.setVisible(on and bool(it.when or it.pick))
         if not quiet:
             self._changed()
 
@@ -522,7 +552,8 @@ class IntakePane(QWidget):
             line.setFixedHeight(1)
             line.setStyleSheet(f'background: {P.LINE};')
             box.addWidget(line)
-        row = ItemRow(item, self._sync, editing)
+        import intake_items
+        row = ItemRow(item, self._sync, editing, intake_items.submits_for(item, self._plan))
         self.rows.append(row)
         box.addWidget(row)
         return row
@@ -630,8 +661,12 @@ class IntakePane(QWidget):
             tid = db.add_task(self._window_id, it.name, it.when, recurrence=it.recurrence if it.when else '',
                               notes='\n'.join(note), related_no=no)
             ids.append(tid)
-            files = [self._path] + (self._files if i == 0 else [it.ev.path] if it.ev and it.ev.path not in ('', self._path) else [])
+            files = [self._path] + (self._files if i == 0 else list(dict.fromkeys(
+                f for f in [it.ev.path if it.ev else ''] + [x.path for x in row.submits] if f not in ('', self._path))))
             db.set_task_attachments(tid, json.dumps([at(f) for f in files], ensure_ascii=False))
+            if row.submits and it.when:
+                db.set_task_submits(tid, json.dumps([dict(x.as_dict(), path=at(x.path) if x.path else '') for x in row.submits],
+                                                    ensure_ascii=False))
             draft = intake_items.draft_for(it, self._plan, no)
             if draft:
                 db.set_task_draft(tid, draft)

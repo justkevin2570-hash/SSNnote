@@ -177,6 +177,10 @@ def init_db():
         if 'attachments' not in cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'")
 
+        # submits 컬럼 마이그레이션 (제출할 파일 — [{name, path, where}] JSON)
+        if 'submits' not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN submits TEXT NOT NULL DEFAULT '[]'")
+
         # draft 컬럼 마이그레이션 (업무마다 이어 쓰는 회신 공문 — JSON. 저장한 공문과 따로)
         for table in ('tasks', 'task_history'):
             if 'draft' not in [r[1] for r in conn.execute(f'PRAGMA table_info({table})').fetchall()]:
@@ -430,10 +434,11 @@ def restore_task(task: dict):
     with _connect() as conn:
         cur = conn.execute(
             'INSERT INTO tasks (window_id, name, deadline, strikethrough, priority, recurrence, notes, related_no, '
-            'attachments, draft) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            'attachments, draft, submits) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
             (task['window_id'], task['name'], task.get('deadline', ''), task.get('strikethrough', 0),
              task.get('priority', 0), task.get('recurrence', ''), task.get('notes', ''),
-             task.get('related_no', ''), task.get('attachments') or '[]', task.get('draft') or ''))
+             task.get('related_no', ''), task.get('attachments') or '[]', task.get('draft') or '',
+             task.get('submits') or '[]'))
         return cur.lastrowid
 
 
@@ -499,6 +504,18 @@ def get_task_attachments(task_id: int) -> str:
 def set_task_attachments(task_id: int, attachments_json: str):
     with _connect() as conn:
         conn.execute('UPDATE tasks SET attachments=? WHERE id=?', (attachments_json, task_id))
+
+
+def get_task_submits(task_id: int) -> str:
+    """제출할 파일 목록 JSON."""
+    with _connect() as conn:
+        row = conn.execute('SELECT submits FROM tasks WHERE id=?', (task_id,)).fetchone()
+        return row['submits'] if row else '[]'
+
+
+def set_task_submits(task_id: int, submits_json: str):
+    with _connect() as conn:
+        conn.execute('UPDATE tasks SET submits=? WHERE id=?', (submits_json, task_id))
 
 
 def search_tasks_all(query):

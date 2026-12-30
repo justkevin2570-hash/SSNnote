@@ -15,7 +15,7 @@ from PyQt5.QtGui import QFont, QFontMetrics, QFontMetricsF, QColor, QPainter, QT
 from db import (update_task,
                 set_task_priority, set_task_recurrence, get_task_notes, set_task_notes,
                 get_task_related_no, set_task_related_no,
-                get_task_attachments, set_task_attachments)
+                get_task_attachments, set_task_attachments, get_task_submits, set_task_submits)
 from .common import _base_path, _svg_icon, MAT, mat_font, MI, mi_font, pr_font, note_font, note_scale, set_note_bold, themed_pixmap, px
 from .dates import calc_dday
 from .widgets import AddDateButton, CustomCalendarWidget, DdayLabel, RotatedMenuButton
@@ -286,6 +286,7 @@ class _NoteButton(QPushButton):
 
 class _ElideButton(QPushButton):
     """폭을 넘는 텍스트를 오른쪽 '…'로 잘라내는 버튼 (붙임 파일명 표시용)."""
+    elide = Qt.ElideRight
 
     def __init__(self, text=''):
         super().__init__(text)
@@ -315,7 +316,7 @@ class _ElideButton(QPushButton):
         p.setFont(self.font())
         p.setPen(QColor(self._accent) if self._hovered else QColor(tc('#333333')))
         fm = self.fontMetrics()
-        elided = fm.elidedText(self.text(), Qt.ElideRight, max(0, self.width() - 4))
+        elided = fm.elidedText(self.text(), self.elide, max(0, self.width() - 4))
         p.drawText(self.rect().adjusted(2, 0, -2, 0), Qt.AlignLeft | Qt.AlignVCenter, elided)
         p.end()
 
@@ -668,7 +669,8 @@ class TaskRow(QWidget):
 
         # ── 붙임파일 목록 상태 ──────────────────────────────
         self._attachments = self._load_attachments()
-        self._attach_expanded = self._attach_expanded_init and bool(self._attachments)
+        self._submits = self._load_submits()             # 제출할 파일 (받은 서식 · 직접 준비할 것)
+        self._attach_expanded = self._attach_expanded_init and self._has_files()
         self._attach_container = None
         self._drag_hover = False
         self.setAcceptDrops(True)
@@ -738,6 +740,7 @@ class TaskRow(QWidget):
             self.btn_note.set_expanded(True)
             self.note_editor.setPlainText(get_task_notes(self.task['id']))
             self.note_editor.ref_edit.setText(get_task_related_no(self.task['id']))
+            self.note_editor.ref_edit.setCursorPosition(0)       # 좁은 창에서도 부서 이름부터 보이게
         self._urg = {}
         self.apply_urgency()
 
@@ -1241,7 +1244,7 @@ class TaskRow(QWidget):
     def _expand_note(self):
         self._expanded = True
         # ▼ 토글은 메모와 붙임 목록을 함께 펼침 (행 높이부터 늘린 후 오버레이 배치)
-        if self._attachments and not self._attach_expanded:
+        if self._has_files() and not self._attach_expanded:
             self._attach_expanded = True
             self._rebuild_attach_list()
             self._sync_row_height()
@@ -1249,6 +1252,7 @@ class TaskRow(QWidget):
                 self._on_attach_toggle(self.task['id'], True)
         self.note_editor.setPlainText(get_task_notes(self.task['id']))
         self.note_editor.ref_edit.setText(get_task_related_no(self.task['id']))
+        self.note_editor.ref_edit.setCursorPosition(0)       # 좁은 창에서도 부서 이름부터 보이게
         self._show_note_editor()
         self._update_note_editor_height()  # 저장된 긴 메모 펼치자마자 반영
         self.btn_note.set_expanded(True)
@@ -1307,6 +1311,31 @@ class TaskRow(QWidget):
         except Exception:
             return []
 
+    def _load_submits(self) -> list:
+        try:
+            lst = json.loads(self.task.get('submits') or get_task_submits(self.task['id']) or '[]')
+            return [{'name': str(x['name']), 'path': str(x.get('path') or ''), 'where': str(x.get('where') or '')}
+                    for x in lst if isinstance(x, dict) and x.get('name')]
+        except Exception:
+            return []
+
+    def _has_files(self) -> bool:
+        return bool(self._attachments or self._submits)
+
+    def _received(self) -> list:
+        """붙임 가운데 「낼 파일」에 이미 보이는 서식을 뺀 것."""
+        mine = {os.path.normcase(x['path']) for x in self._submits if x['path'] and not x['where']}
+        return [p for p in self._attachments if os.path.normcase(p) not in mine]
+
+    def _submits_changed(self):
+        try:
+            set_task_submits(self.task['id'], json.dumps(self._submits, ensure_ascii=False))
+        except Exception:
+            pass
+        self.task['submits'] = json.dumps(self._submits, ensure_ascii=False)
+        self._rebuild_attach_list()
+        self._sync_row_height()
+
     def _save_attachments(self):
         try:
             set_task_attachments(self.task['id'], json.dumps(self._attachments, ensure_ascii=False))
@@ -1314,7 +1343,7 @@ class TaskRow(QWidget):
             pass
 
     def _refresh_attach_btn(self):
-        n = len(self._attachments)
+        n = len(self._received()) + len(self._submits)
         if n == 0:
             self.btn_attach.hide()
         else:
@@ -1337,7 +1366,7 @@ class TaskRow(QWidget):
             self.btn_attach.show()
 
     def _attach_area_height(self) -> int:
-        if not getattr(self, '_attach_expanded', False) or not self._attachments:
+        if not getattr(self, '_attach_expanded', False) or not self._has_files():
             return 0
         # 컨테이너 minimumSizeHint는 위젯 추가 직후 캐시 미갱신으로 최소값을
         # 반환함 → 자식 위젯 sizeHint를 직접 합산하는 방식이 정확 (잘림 방지)
@@ -1362,7 +1391,7 @@ class TaskRow(QWidget):
 
     def _rebuild_attach_list(self):
         """붙임 목록 컨테이너를 현재 목록에 맞게 재구성."""
-        if not self._attachments:
+        if not self._has_files():
             self._attach_expanded = False
         if self._attach_container is None:
             self._attach_container = QWidget()
@@ -1380,46 +1409,109 @@ class TaskRow(QWidget):
         if not self._attach_expanded:
             self._refresh_attach_btn()
             return
-        header = QLabel(f'붙임파일 {len(self._attachments)}개')
-        header.setFont(pr_font(round(10 * self._scale)))
-        header.setStyleSheet(f'color: {tct("#666")}; background: transparent;')
-        header.setFixedHeight(round(16 * self._scale))
-        self._attach_layout.addWidget(header)
-        for p in self._attachments:
+        got = self._received()
+        if self._submits:
+            self._attach_layout.addWidget(self._attach_header(f'낼 파일 {len(self._submits)}개', strong=True))
+            for x in self._submits:
+                self._attach_layout.addWidget(self._make_submit_row(x))
+        if got:
+            self._attach_layout.addWidget(self._attach_header(f'받은 파일 {len(got)}개' if self._submits else f'붙임파일 {len(got)}개'))
+        for p in got:
             self._attach_layout.addWidget(self._make_attach_row(p))
         self._refresh_attach_btn()
 
+    def _attach_header(self, text, strong=False):
+        header = QLabel(text)
+        f = pr_font(round(10 * self._scale))
+        f.setBold(strong)
+        header.setFont(f)
+        header.setStyleSheet(f'color: {tct("#333") if strong else tct("#666")}; background: transparent;')
+        header.setFixedHeight(header.fontMetrics().height() + px(3))      # 글자 높이에서 정한다 (배율이 달라도 안 잘리게)
+        return header
+
+    def _make_submit_row(self, x):
+        """낼 파일 한 줄: 누르면 그 파일이 열린다. 받은 서식이 없으면 내 PC의 파일을 이어 둔다."""
+        name = x['name'] + (f" ({x['where']})" if x['where'] else '')
+        row = self._file_row(name, lambda: self._open_attachment(x['path']) if x['path'] else self._link_submit(x),
+                             lambda: (self._submits.remove(x), self._submits_changed()),
+                             (os.path.basename(x['path']) + (f" 안의 「{x['where']}」" if x['where'] else '') + '\n누르면 열려요') if x['path']
+                             else '받은 붙임에 서식이 없어요. 누르면 내 PC의 파일을 골라 둘 수 있어요')
+        row.findChild(_ElideButton).elide = Qt.ElideMiddle      # 끝의 「신청서」 · 「편성표」가 보이게
+        row.setContextMenuPolicy(Qt.CustomContextMenu)
+        row.customContextMenuRequested.connect(lambda pos: self._submit_menu(x, row.mapToGlobal(pos)))
+        s = self._scale
+        b = QPushButton('폴더' if x['path'] else '파일 고르기')
+        b.setCursor(Qt.PointingHandCursor)
+        b.setFont(pr_font(round(10 * s)))
+        b.setFixedSize(b.fontMetrics().horizontalAdvance(b.text()) + px(12), b.fontMetrics().height() + px(4))
+        b.setToolTip('이 파일이 있는 폴더 열기 (에듀파인에 올릴 때)' if x['path'] else '낼 파일을 골라 이 업무에 넣어 두기')
+        b.setStyleSheet(f'QPushButton {{ border: 1px solid {tc("rgba(0,0,0,0.22)")}; border-radius: 4px; background: transparent; color: {tct("#444")}; padding: 0; }}'
+                        f'QPushButton:hover {{ background: {tc("rgba(0,0,0,0.07)")}; }}')
+        b.clicked.connect(lambda: self._show_in_folder(x['path']) if x['path'] else self._link_submit(x))
+        row.layout().insertWidget(1, b)
+        return row
+
+    def _submit_menu(self, x, pos):
+        from . import menu_style
+        m = menu_style.make_menu(self.window())
+        if x['path']:
+            menu_style.add_action(m, '파일 열기', lambda: self._open_attachment(x['path']), icon='ph.file')
+            menu_style.add_action(m, '폴더에서 보기', lambda: self._show_in_folder(x['path']), icon='ph.folder-open')
+        menu_style.add_action(m, '다른 파일로 바꾸기' if x['path'] else '파일 고르기', lambda: self._link_submit(x), icon='ph.link')
+        self._submit_menu_ref = m
+        m.popup(pos)
+
+    def _link_submit(self, x):
+        from PyQt5.QtWidgets import QFileDialog
+        start = x['path'] or next(iter(self._attachments), '')
+        f, _ = QFileDialog.getOpenFileName(self.window(), f"낼 파일 고르기 — {x['name']}", os.path.dirname(start))
+        if f:
+            x['path'], x['where'] = os.path.normpath(f), ''
+            self._submits_changed()
+
+    def _show_in_folder(self, path):
+        if not os.path.exists(path):
+            return self._open_attachment(path)           # 없다고 알려 준다
+        if sys.platform == 'win32':
+            subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
+        else:
+            subprocess.Popen(['xdg-open', os.path.dirname(path)])
+
     def _make_attach_row(self, path):
+        return self._file_row(os.path.basename(path), lambda: self._open_attachment(path), lambda: self._remove_attachment(path), path)
+
+    def _file_row(self, text, on_open, on_remove, tip):
         s = self._scale
         row = QWidget()
-        row.setFixedHeight(round(26 * s))
+        row_h = QFontMetrics(pr_font(round(11 * s))).height() + px(8)
+        row.setFixedHeight(row_h)
         row.setStyleSheet(f'QWidget {{ background: {tc("rgba(255,255,255,0.4)")}; border-radius: 4px; }}')
         h = QHBoxLayout(row)
         h.setContentsMargins(4, 1, 2, 1)
         h.setSpacing(2)
-        fname = os.path.basename(path)
-        btn = _ElideButton(fname)
-        btn.setFixedHeight(round(24 * s))
+        btn = _ElideButton(text)
+        btn.setFixedHeight(row_h - 2)
         btn.setFont(pr_font(round(11 * s)))
-        btn.setToolTip(path)
+        btn.setToolTip(tip)
         btn.setStyleSheet(
             'QPushButton { border: none; background: transparent; }'
         )
-        btn.clicked.connect(lambda: self._open_attachment(path))
+        btn.clicked.connect(lambda: on_open())
         h.addWidget(btn, 1)
         x = QPushButton('✕')
-        x.setFixedSize(round(18 * s), round(18 * s))
+        x.setFont(pr_font(round(9 * s)))
+        x.setFixedSize(row_h - px(6), row_h - px(6))
         x.setCursor(Qt.PointingHandCursor)
         x.setStyleSheet(
-            f'QPushButton {{ border: none; background: transparent; color: {tct("#999")}; font-size: 11px; }}'
+            f'QPushButton {{ border: none; background: transparent; color: {tct("#999")}; }}'
             f'QPushButton:hover {{ color: {T.DANGER}; }}'
         )
-        x.clicked.connect(lambda: self._remove_attachment(path))
+        x.clicked.connect(lambda: on_remove())
         h.addWidget(x)
         return row
 
     def _toggle_attach(self):
-        if not self._attachments:
+        if not self._has_files():
             return
         self._attach_expanded = not self._attach_expanded
         self._rebuild_attach_list()
@@ -1451,7 +1543,7 @@ class TaskRow(QWidget):
         self._refresh_attach_btn()
         self._rebuild_attach_list()
         self._sync_row_height()
-        if not self._attachments and self._on_attach_toggle:
+        if not self._has_files() and self._on_attach_toggle:
             self._on_attach_toggle(self.task['id'], False)
 
     def _open_attachment(self, path):

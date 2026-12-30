@@ -218,3 +218,16 @@ def test_draft_follows_delete_and_restore(win):
     assert h['draft'] == '{"body": "초안"}' and not db.get_official_documents()
     db.restore_task(dict(h))
     assert db.get_tasks(w.window_id)[-1]['draft'] == h['draft']
+
+
+def test_forms_inside_a_plan_go_to_matching_task():
+    """계획 문서 뒤에 붙은 서식: 차례는 무시하고, 신청에는 신청서 · 결과 보고에는 보고서."""
+    got = ['차례', '[서식 1] 운영 신청서 ······ 5', '1. 신청 후 [서식 1]을 제출합니다.', '주체\t내용\t시기', '학교\t운영 결과 보고\t2027년 7월 말',
+           '[서식 1]', '', '동아리 운영 신청서', '<서식 2> 동아리 운영 결과 보고서', '[서식 3] 작성 예시']
+    p = plan('2027년 동아리 운영 신청 안내', '제출기한: 2027. 5. 7.(금)까지 제출하여 주시기 바랍니다.', {'/a/○○고-1_붙임1. 운영 계획.hwp': got})
+    assert [(f.name, f.where) for f in p.forms] == [('동아리 운영 신청서', '서식 1'), ('동아리 운영 결과 보고서', '서식 2')]
+    first = next(i for i in p.items if i.main)
+    later = next(i for i in p.items if '결과' in i.name)
+    assert [f.name for f in M.submits_for(first, p)] == ['동아리 운영 신청서']
+    assert [f.name for f in M.submits_for(later, p)] == ['동아리 운영 결과 보고서']
+    assert '결과 보고서 1부' in json.loads(M.draft_for(later, p, ''))['body']

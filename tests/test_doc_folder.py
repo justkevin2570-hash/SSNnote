@@ -205,19 +205,52 @@ def test_folder_setup_and_menu(win, tmp_path, monkeypatch):  # noqa: F811
     w.btn_intake.show_menu()
     assert [a.text() for a in w.btn_intake._menu.actions()] == ['공문 폴더 열기', '공문 폴더 바꾸기']
     w.btn_intake._menu.close()
-    monkeypatch.setattr(U, 'default_folder', lambda: str(tmp_path / '바탕' / '공문'))
-    d = U.FolderDialog(w)
-    assert d.rb_new.isChecked() and '만들기' in d.rb_new.text() and d.rb_other.text() == '다른 폴더 고르기'
-    d.btn_ok.click()
-    assert F.folder() == str(tmp_path / '바탕' / '공문') and os.path.isdir(tmp_path / '바탕' / '공문' / F.DONE)
-    d = U.FolderDialog(w)
-    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a: '')
-    d.rb_other.click()
-    assert d.rb_new.isChecked()                                       # 고르기를 취소하면 처음 것으로
-    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a: str(tmp_path / '공문' / F.DONE))
-    d.rb_other.click()
-    d.btn_ok.click()
+    pick = lambda path: monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a: path)
+    d = U.FolderDialog(w)                                             # 버튼 하나만, 누르면 폴더 고르기
+    assert d.btn.text().strip() == '공문을 모을 폴더를 정해 주세요'
+    pick('')
+    d.btn.click()
+    assert d.result() == 0 and F.folder() == str(tmp_path / '공문')
+    new = tmp_path / '새 폴더'
+    new.mkdir()
+    pick(str(new))
+    d.btn.click()
+    assert d.result() == 1 and F.folder() == str(new) and (new / F.DONE).is_dir()
+    pick(str(tmp_path / '공문' / F.DONE))
+    w.btn_intake.change_folder()                                      # 메뉴의 「바꾸기」는 바로 고르기
     assert F.folder() == str(tmp_path / '공문')                        # 「처리된 공문」을 고르면 그 위 폴더
+
+
+def test_files_to_submit(win, tmp_path, monkeypatch):  # noqa: F811
+    from PyQt5.QtWidgets import QFileDialog, QPushButton
+    from ui.task_row import TaskRow
+    w, app, db = win
+    root = tmp_path / '공문'
+    lines = DOC[:8] + ['P:  다. 제출 자료', 'P:    1) 정보공시 신청서[붙임2]', 'P:    2) 학교 교육과정 편성표', 'P:붙임  1. 운영 계획 1부.',
+                       'P:      2. 정보공시 신청서(서식) 1부.  끝.'] + DOC[10:]
+    official(root, 21, lines=lines)
+    put(root, f'{S}-21_붙임1. 운영 계획.hwp')
+    form = put(root, f'{S}-21_붙임2. 정보공시 신청서.xlsx')
+    d = _press(w, app)
+    row = next(r for r in d.pane.rows if r.item.main)
+    assert [(x.name, x.path) for x in row.submits] == [('정보공시 신청서', form), ('학교 교육과정 편성표', '')]
+    d.btn_add.click()
+    t = next(t for t in db.get_tasks(w.window_id) if t['deadline'].startswith('2027-01-08'))
+    got = json.loads(t['submits'])
+    assert F.DONE in got[0]['path'] and os.path.isfile(got[0]['path']) and got[1]['path'] == ''
+    r = next(x for x in w.task_list_widget.findChildren(TaskRow) if x.task['id'] == t['id'])
+    r._toggle_attach()
+    assert len(r._submits) == 2 and len(r._received()) == 2 and r._attach_area_height() > 0
+    opened = []
+    monkeypatch.setattr(r, '_open_attachment', opened.append)
+    r._make_submit_row(r._submits[0]).findChildren(QPushButton)[0].click()
+    assert opened == [got[0]['path']]
+    mine = put(tmp_path, '편성표.xlsx')
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a: (mine, ''))
+    r._link_submit(r._submits[1])                                     # 직접 준비한 파일을 이어 둔다
+    assert json.loads(db.get_task_submits(t['id']))[1]['path'] == mine
+    new = db.restore_task(db.get_tasks(w.window_id)[0] | {'submits': json.dumps(got)})
+    assert json.loads(db.get_task_submits(new)) == got
 
 
 def test_button_makes_room_for_long_names(win):  # noqa: F811

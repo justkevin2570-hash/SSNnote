@@ -54,6 +54,19 @@ class Plan:
     dest_why: str = ''
     dest_ev: Evidence = None
     materials: list = field(default_factory=list)
+    forms: list = field(default_factory=list)  # 받은 붙임에 있는 서식들 [Submit]
+    main_submits: list = field(default_factory=list)  # 본문의 「제출 자료」 [Submit]
+
+
+@dataclass
+class Submit:
+    """제출할 때 붙일 파일 하나. path가 비어 있으면 받은 서식이 없어 직접 준비할 것."""
+    name: str
+    path: str = ''
+    where: str = ''                            # 다른 문서 안에 든 서식이면 '서식 1'
+
+    def as_dict(self):
+        return {'name': self.name, 'path': self.path, 'where': self.where}
 
 
 # ── 원문 조각 ──────────────────────────────────────────────────
@@ -396,6 +409,8 @@ def build(doc, r, path='', attached=None) -> Plan:
     items += events
 
     plan = Plan(items, ask, notes, unread, materials=materials(r.body, r.attach_names))
+    plan.forms = find_forms(attached or {}, r.attach_names)
+    plan.main_submits = [_match_form(n, r.body, r.attach_names, plan.forms, list(attached or {})) for n in plan.materials]
     # 관련번호: 시행 줄의 번호 · 날짜 + 파일 이름(또는 맨 위 기관 이름)
     if r.doc_no:
         dept = r.doc_no.rsplit('-', 1)[0].strip().split(' ')[-1]
@@ -487,6 +502,129 @@ def materials(body, attach_names=()):
     return list(dict.fromkeys(out))[:9]
 
 
+# ── 제출할 파일 찾기 ───────────────────────────────────────────
+_FORM = re.compile(r'서식|양식|신청서|보고서|정산서|계획서|추천서|확인서|동의서|서약서|명단|명렬|조사표|점검표|현황표|작성용|제출용')
+_NOT_FORM = re.compile(r'요령|예시|방법|매뉴얼|안내서|길라잡이|가이드')
+_FORM_HEAD = re.compile(r'^\s*[\[(<（【〈≪「]?\s*((?:제출\s*)?(?:서\s*식|양\s*식|별\s*지|붙\s*임)\s*(?:제\s*)?\d{0,2}(?:\s*-\s*\d+)?(?:\s*호)?)\s*[\])>）】〉≫」]?\s*[.:：]?\s*(.{0,60})$')
+
+
+def _flat(t):
+    return re.sub(r'[^가-힣A-Za-z0-9]', '', t).lower()
+
+
+_NO = re.compile(r'붙\s*임\s*_?(\d{1,2})(?!\d)[.)_]?|(?<![\d.])(?<!\. )([1-9]|1\d)[.)](?!\d)')
+
+
+def _no_and_name(path):
+    """'○○고등학교-7554_체육과_붙임2. 신청서.hwp' → (2, '신청서'). 번호가 없으면 0."""
+    t = os.path.splitext(os.path.basename(path))[0]
+    t = re.sub(r'^\s*[^-/]{1,39}-\s*[A-Za-z]?\d{1,7}(?!\d)', '', t) if re.match(r'\s*[^-/\d]{2,39}-', t) else t
+    m = _NO.search(t)
+    rest = (t[m.end():] if m else t).strip(' _()')
+    return int(m.group(1) or m.group(2)) if m else 0, rest if len(_flat(rest)) > 1 else t.strip(' _') or t
+
+
+def _stem(path):
+    return _no_and_name(path)[1]
+
+
+def _alike(a, b):
+    a, b = _flat(a), _flat(b)
+    if not a or not b:
+        return 0
+    return 1 if a in b or b in a and len(b) > 5 else difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _tail(name):
+    """'2027학년도 동아리 운영 신청서' → '신청서' (무엇을 내는 파일인지)."""
+    words = re.sub(r'\s*[(（\[].*$', '', name).split()
+    return _flat(words[-1])[-3:] if words else ''
+
+
+def _file_of(n, names, files):
+    """본문 「붙임 n.」이 어느 파일인지."""
+    by_no = [f for f in files if _no_and_name(f)[0] == n]
+    if len(by_no) == 1:
+        return by_no[0]
+    if 0 < n <= len(names):
+        best = max(files, key=lambda f: _alike(names[n - 1], _stem(f)), default='')
+        if best and _alike(names[n - 1], _stem(best)) > .7:
+            return best
+    return ''
+
+
+def find_forms(attached, names):
+    """받은 붙임 가운데 써서 낼 서식: 파일 전체가 서식인 것 + 계획서 등의 뒤에 붙은 「서식 1」."""
+    files, out = list(attached), []
+    title = {}
+    for i, n in enumerate(names, 1):
+        f = _file_of(i, names, files)
+        if f:
+            title.setdefault(f, n)
+    for f, got in attached.items():
+        name = title.get(f, '') or _stem(f)
+        both = name + ' ' + _stem(f)
+        if _FORM.search(both) and not _NOT_FORM.search(both) and not re.search(r'계획(?!서)\s*$', name):
+            out.append(Submit(_form_name(name), f))
+            continue
+        if isinstance(got, str):
+            continue
+        inside = {}                            # {'서식 1': Submit} — 차례에도 적혀 있으면 뒤에 나온 것이 진짜 서식
+        for i, line in enumerate(got):
+            m = _FORM_HEAD.match(line.replace('\t', ' ').strip())
+            if not m or not re.search(r'\d', m.group(1)) and not re.match(r'\s*[\[(<（【〈≪「]', line):
+                continue
+            what = m.group(2).strip()
+            if not what:                       # 제목이 다음 줄에 있음
+                what = next((k.replace('\t', ' ').strip() for k in got[i + 1:i + 4] if k.strip()), '')
+            what = _form_name(re.sub(r'\s*[.·…]{3,}\s*\d*$', '', what))     # 차례의 '······ 12'
+            where = re.sub(r'\s+', ' ', m.group(1)).strip()
+            if 2 < len(what) <= 50 and _FORM.search(what) and not _NOT_FORM.search(what) \
+                    and not re.search(r'(?:다|요|음|함)\.?$|참[조고]|제출', what):
+                inside[_flat(where)] = Submit(what, f, where)
+        out += inside.values()
+    return out[:20]
+
+
+def _form_name(t):
+    return re.sub(r'\s*[(（\[<]\s*(?:작성\s*)?(?:서식|양식)\s*\d*\s*[)）\]>]', '', _clean_material(t)).strip() or t
+
+
+def _match_form(name, body, names, forms, files):
+    """「제출 자료」의 이름 하나 → 받은 서식. 못 찾으면 path가 빈 Submit (직접 준비할 것)."""
+    m = re.search(r'\s+'.join(map(re.escape, name.split())) + r'\s*[\[(<（【]\s*붙\s*임\s*(\d{1,2})', body)
+    if m:
+        f = _file_of(int(m.group(1)), names, files)
+        if f:
+            hit = next((x for x in forms if x.path == f and (not x.where or _alike(name, x.name) > .7)), None)
+            return Submit(name, f, hit.where if hit else '')
+    same = [x for x in forms if _tail(name) and _tail(name) in _flat(x.name)]
+    best = max(same, key=lambda x: _alike(name, x.name), default=None)
+    if best and _alike(name, best.name) > .6:
+        return Submit(name, best.path, best.where)
+    return Submit(name)
+
+
+_STAGE = re.compile('결과|정산|중간|최종|변경|만족도')
+
+
+def submits_for(item, plan):
+    """이 업무로 낼 파일들 [Submit]. 첫 제출은 본문의 「제출 자료」, 나중 것은 이름이 맞는 서식."""
+    if item.event or not (item.when or item.pick):
+        return []
+    stage = set(_STAGE.findall(item.name))
+    if _is_first(item):
+        if plan.main_submits:
+            return list(plan.main_submits)
+        other = {w for i in plan.items if i is not item and not i.event and not _is_first(i) for w in _STAGE.findall(i.name)} - stage
+        return [f for f in plan.forms if not other & set(_STAGE.findall(f.name))]
+    return [f for f in plan.forms if stage & set(_STAGE.findall(f.name))]
+
+
+def _is_first(item):
+    return bool(item.main or item.pick or _TIMES.search(item.name))
+
+
 def _josa(w):
     k = ord(w[-1]) - 0xAC00 if w else -1
     return ('을' if k % 28 else '를') if 0 <= k < 11172 else '을(를)'
@@ -512,5 +650,5 @@ def draft_for(item, plan, doc_no) -> str:
     """업무에 함께 저장할 초안 (JSON). 「제출 자료」는 이 공문이 처음 내라는 것에만 붙인다."""
     if not item.doc:
         return ''
-    first = item.main or item.pick or _TIMES.search(item.name)
-    return json.dumps(make_draft(item.name, doc_no, plan.materials if first else ()), ensure_ascii=False)
+    mats = plan.materials if _is_first(item) else ()
+    return json.dumps(make_draft(item.name, doc_no, mats or [x.name for x in submits_for(item, plan)]), ensure_ascii=False)

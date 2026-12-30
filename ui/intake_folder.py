@@ -8,8 +8,8 @@ import os
 
 from PyQt5.QtCore import QFileSystemWatcher, QObject, QPoint, QRectF, QSize, QStandardPaths, Qt, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QPainterPath, QPen
-from PyQt5.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
-                             QRadioButton, QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (QAbstractButton, QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
+                             QVBoxLayout, QWidget)
 
 import doc_folder
 from . import menu_style
@@ -20,91 +20,53 @@ BADGE_BG = '#CF4A22'                                     # 흰 글자 대비 4.5
 
 
 # ── 폴더 정하기 ────────────────────────────────────────────────
-def default_folder() -> str:
-    desk = QStandardPaths.writableLocation(QStandardPaths.DesktopLocation) or os.path.expanduser('~')
-    return os.path.normpath(os.path.join(desk, '공문'))     # OneDrive로 옮겨진 바탕 화면도 맞게 나온다
+def _desktop() -> str:
+    return QStandardPaths.writableLocation(QStandardPaths.DesktopLocation) or os.path.expanduser('~')
+
+
+def pick_folder(win) -> str:
+    """폴더 고르는 창. 고르면 그 폴더로 정하고, 취소하면 ''."""
+    old = doc_folder.folder()
+    d = QFileDialog.getExistingDirectory(win, '공문을 모을 폴더를 정해 주세요', old if old and os.path.isdir(old) else _desktop())
+    if not d:
+        return ''
+    try:
+        path = doc_folder.set_folder(d)
+    except OSError:
+        QMessageBox.warning(win, '공문 폴더', '이 폴더에는 「처리된 공문」을 만들 수 없어요. 다른 폴더를 골라 주세요.')
+        return ''
+    refresh_buttons()
+    return path
 
 
 class FolderDialog(QDialog):
-    def __init__(self, parent=None, title='공문을 어디에 모을까요?'):
+    """[공문을 모을 폴더를 정해 주세요] 버튼 하나. 누르면 폴더를 고른다."""
+
+    def __init__(self, parent=None, note=''):
         super().__init__(parent, Qt.Dialog | Qt.WindowCloseButtonHint)
-        from .calendar_view import P, _ghost_button, _primary_button, _ui_font
+        from .calendar_view import P, _primary_button, _ui_font
         self.setWindowTitle('공문 폴더')
-        self.path = default_folder()
-        self._other = ''
-        self.setStyleSheet(
-            f"QDialog {{ background: {P.SURFACE}; }} QLabel {{ background: transparent; color: {P.TEXT}; }}"
-            f"QRadioButton {{ background: {P.BG}; color: {P.TEXT}; border: 1px solid {P.LINE}; border-radius: {px(9)}px;"
-            f" padding: {px(11)}px {px(13)}px; spacing: {px(9)}px; }}"
-            f"QRadioButton:hover {{ background: {P.HOVER}; }}"
-            f"QRadioButton:checked {{ border: 1px solid {P.TEXT}; }} QRadioButton:focus {{ outline: none; }}"
-            f"QRadioButton::indicator {{ width: {px(9)}px; height: {px(9)}px; border-radius: {(px(9) + 2 * px(2)) // 2}px; border: {px(2)}px solid {P.MUTED}; background: {P.BG}; }}"
-            f"QRadioButton::indicator:checked {{ width: {px(5)}px; height: {px(5)}px; border: {px(4)}px solid {P.TEXT}; border-radius: {(px(5) + 2 * px(4)) // 2}px; }}")
+        self.setStyleSheet(f"QDialog {{ background: {P.SURFACE}; }} QLabel {{ background: transparent; color: {P.TEXT}; }}")
         v = QVBoxLayout(self)
-        v.setContentsMargins(px(22), px(18), px(22), px(18))
-        v.setSpacing(px(9))
-        lb = QLabel(title)
-        lb.setFont(_ui_font(13, QFont.Bold))
-        lb.setWordWrap(True)
-        v.addWidget(lb)
-        lb = QLabel('에듀파인에서 내려받은 공문과 붙임을 이 폴더에 넣어 주세요.')
-        lb.setFont(_ui_font(10))
-        lb.setStyleSheet(f'color: {P.MUTED};')
-        lb.setWordWrap(True)
-        v.addWidget(lb)
-        v.addSpacing(px(4))
-        self.rb_new = QRadioButton('바탕 화면의 「공문」 폴더 쓰기' if os.path.isdir(self.path) else '바탕 화면에 「공문」 폴더 만들기')
-        self.rb_other = QRadioButton('다른 폴더 고르기')
-        self._group = QButtonGroup(self)
-        for b in (self.rb_new, self.rb_other):
-            b.setFont(_ui_font(10.5, QFont.DemiBold))
-            b.setCursor(Qt.PointingHandCursor)
-            self._group.addButton(b)
-            v.addWidget(b)
-        self.rb_new.setChecked(True)
-        self.rb_other.clicked.connect(self._pick)
-        v.addSpacing(px(8))
-        h = QHBoxLayout()
-        h.setSpacing(px(8))
-        h.addStretch()
-        b = _ghost_button('취소')
-        b.setAutoDefault(False)
-        b.clicked.connect(self.reject)
-        h.addWidget(b)
-        self.btn_ok = _primary_button('이 폴더로 정하기')
-        self.btn_ok.setDefault(True)
-        self.btn_ok.clicked.connect(self._ok)
-        h.addWidget(self.btn_ok)
-        v.addLayout(h)
-        self.setMinimumWidth(px(420))
+        v.setContentsMargins(px(24), px(22), px(24), px(22))
+        v.setSpacing(px(12))
+        if note:
+            lb = QLabel(note)
+            lb.setFont(_ui_font(10))
+            lb.setAlignment(Qt.AlignCenter)
+            v.addWidget(lb)
+        self.btn = _primary_button('  공문을 모을 폴더를 정해 주세요')
+        self.btn.setFont(_ui_font(11.5, QFont.DemiBold))
+        self.btn.setIcon(menu_style.line_icon('ph.folder-open', P.PRIMARY_TEXT))
+        self.btn.setIconSize(QSize(px(20), px(20)))
+        self.btn.setStyleSheet(self.btn.styleSheet().replace('padding: 6px 14px', f'padding: {px(13)}px {px(24)}px') + 'QPushButton:focus { outline: none; }')
+        self.btn.setFocusPolicy(Qt.TabFocus)
+        self.btn.clicked.connect(self._pick)
+        v.addWidget(self.btn)
 
     def _pick(self):
-        d = QFileDialog.getExistingDirectory(self, '공문 폴더 고르기', self._other or doc_folder.folder() or os.path.dirname(self.path))
-        if d:
-            self._other = os.path.normpath(d)
-            fm = QFontMetrics(self.rb_other.font())
-            self.rb_other.setText('다른 폴더:  ' + fm.elidedText(self._other, Qt.ElideMiddle, px(250)))
-            self.rb_other.setToolTip(self._other)
-        elif not self._other:
-            self.rb_new.setChecked(True)
-
-    def _ok(self):
-        path = self._other if self.rb_other.isChecked() else self.path
-        if not path:
-            return self._pick()
-        try:
-            doc_folder.set_folder(path)
-        except OSError:
-            QMessageBox.warning(self, '공문 폴더', '이 폴더에는 만들 수 없어요. 다른 폴더를 골라 주세요.')
-            return
-        self.accept()
-
-
-def ask_folder(win, title='공문을 어디에 모을까요?') -> str:
-    if FolderDialog(win, title).exec_() != QDialog.Accepted:
-        return ''
-    refresh_buttons()
-    return doc_folder.folder()
+        if pick_folder(self):
+            self.accept()
 
 
 def ensure_folder(win) -> str:
@@ -112,7 +74,8 @@ def ensure_folder(win) -> str:
     path = doc_folder.folder()
     if path and os.path.isdir(path):
         return path
-    return ask_folder(win, '공문 폴더를 찾을 수 없어요. 다시 정해 주세요.' if path else '공문을 어디에 모을까요?')
+    ok = FolderDialog(win, '정해 둔 공문 폴더를 찾을 수 없어요.' if path else '').exec_() == QDialog.Accepted
+    return doc_folder.folder() if ok else ''
 
 
 # ── 새 공문 세기 (업무창이 여럿이어도 한 번만) ──────────────────
@@ -321,7 +284,7 @@ class IntakeButton(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     def change_folder(self):
-        ask_folder(self._win)
+        pick_folder(self._win)
 
     def run(self):
         drop = self._win._intake_drop
