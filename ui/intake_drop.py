@@ -1,10 +1,10 @@
 """ui/intake_drop.py — 업무창에 공문 · 붙임 파일을 끌어다 놓기.
 
-공문(.odt)이나 폴더가 들어 있으면 창 어디에 놓아도 「공문 정리」, 그 밖의 파일은 지금처럼 업무 줄에 놓아 붙임으로.
+공문(.odt)이나 폴더가 들어 있으면 창 어디에 놓아도 「공문 처리」 (버튼을 누른 것과 같은 창), 그 밖의 파일은 지금처럼 업무 줄에 놓아 붙임으로.
 """
 import os
 
-from PyQt5.QtCore import QEvent, QObject, QThread, QRect, QRectF, Qt, QTimer
+from PyQt5.QtCore import QEvent, QObject, QThread, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen
 from PyQt5.QtWidgets import QMessageBox, QWidget
 
@@ -23,7 +23,7 @@ def has_official(mime) -> bool:
 
 
 class _Overlay(QWidget):
-    """「여기에 놓으면 공문을 정리해요」 — 끌고 있는 동안만 창 위에."""
+    """「여기에 놓으면 공문을 처리해요」 — 끌고 있는 동안만 창 위에."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -62,27 +62,44 @@ class _Overlay(QWidget):
 _ALIVE = set()                                           # 창이 먼저 닫혀도 읽는 일이 끝날 때까지 붙잡아 둠
 
 
-class _Reader(QThread):
-    """붙임 파일들을 차례로 읽는다 → got {경로: 줄 목록 또는 못 읽은 까닭}."""
+def _read_all(files) -> dict:
+    """한 공문의 붙임들을 차례로 읽는다 → {경로: 줄 목록 또는 못 읽은 까닭}."""
+    import time
+    import attach_read
+    got = {}
+    until = time.monotonic() + 30                        # 모두 합쳐 30초까지만
+    for i, f in enumerate(files):
+        if i >= 20 or time.monotonic() > until:
+            got[f] = '파일이 많아서 읽지 않았어요'
+            continue
+        try:
+            got[f] = attach_read.read(f)
+        except attach_read.CantRead as e:
+            got[f] = str(e)
+        except Exception:
+            got[f] = '파일 내용을 읽을 수 없어요'
+    return got
 
-    def __init__(self, files):
+
+class _Reader(QThread):
+    """공문들을 뒤에서 차례로 읽는다 (큰 파일이 있어도 창이 멈추지 않게) → entries."""
+    step = pyqtSignal(int)
+
+    def __init__(self, groups, done_dir):
         super().__init__()
-        self._files, self.got = files, {}
+        self._groups, self._done_dir, self.entries, self.stop = groups, done_dir, [], False
 
     def run(self):
-        import time
-        import attach_read
-        until = time.monotonic() + 30                    # 모두 합쳐 30초까지만
-        for i, f in enumerate(self._files):
-            if i >= 20 or time.monotonic() > until:
-                self.got[f] = '파일이 많아서 읽지 않았어요'
-                continue
+        import doc_folder
+        for i, g in enumerate(self._groups):
+            if self.stop:
+                return
+            self.step.emit(i + 1)
             try:
-                self.got[f] = attach_read.read(f)
-            except attach_read.CantRead as e:
-                self.got[f] = str(e)
-            except Exception:
-                self.got[f] = '파일 내용을 읽을 수 없어요'
+                self.entries += doc_folder.load(g, _read_all, self._done_dir)
+            except Exception as e:                       # 문서 내용이 새지 않게 오류 종류만
+                print(f'[intake] 읽기 실패: {type(e).__name__}')
+                self.entries.append(doc_folder.Entry(g.prefix, g.files[0], g.files[1:], error='이 공문은 읽지 못했어요.'))
 
 
 class IntakeDrop(QObject):
@@ -124,9 +141,11 @@ class IntakeDrop(QObject):
     def _show_overlay(self, paths, official):
         o = self.overlay
         if official:
-            n = sum(not p.lower().endswith('.odt') and not os.path.isdir(p) for p in paths)
-            o.head = '여기에 놓으면\n공문을 정리해요'
-            o.sub = (f'붙임 {n}개와 함께\n' if n else '') + '제목 · 기한 · 낼 곳을 찾아 드려요'
+            import doc_folder
+            groups, _ = doc_folder.group(paths)
+            n = sum(len(g.files) for g in groups)
+            o.head = '여기에 놓으면\n공문을 처리해요'
+            o.sub = f'공문 {len(groups)}건 · 파일 {n}개' if groups else '폴더에 공문(.odt)이 없어요'
         else:
             o.head = '공문(.odt)도 함께 놓아 주세요'
             o.sub = '붙임만 넣으려면 업무 줄 위에 놓으세요'
@@ -140,57 +159,76 @@ class IntakeDrop(QObject):
         o.show()
         o.raise_()
 
-    def open(self, paths):
-        import doc_intake
-        if self.dialog is not None:
-            try:
-                if self.dialog.isVisible():              # 정리하던 공문이 있으면 그것부터
-                    self.dialog.raise_()
-                    self.dialog.activateWindow()
-                    return
-            except RuntimeError:
-                pass
-        if self._reader is not None:
-            return                                       # 붙임을 읽는 중
+    def busy(self):
+        """처리하던 창이 있으면 그것부터 보여 준다."""
         try:
-            path, doc, files = doc_intake.split_files(paths)
-            result = doc_intake.analyze(doc, files)
-        except doc_intake.IntakeError as e:
-            QMessageBox.information(self._win, '공문 정리', str(e))
+            if self.dialog is not None and self.dialog.isVisible():
+                self.dialog.raise_()
+                self.dialog.activateWindow()
+                return True
+        except RuntimeError:                             # 이미 닫혀 지워진 창
+            self.dialog = None
+        return self._reader is not None
+
+    def open(self, paths):
+        """끌어다 놓은 파일들."""
+        import doc_folder
+        from .intake_folder import ensure_folder
+        if self.busy():
             return
-        except Exception as e:                           # 문서 내용이 새지 않게 오류 종류만
-            print(f'[intake] 읽기 실패: {type(e).__name__}')
-            QMessageBox.information(self._win, '공문 정리', '이 공문은 읽지 못했어요.')
+        groups, left = doc_folder.group(paths)
+        if not groups:
+            zipped = any(p.lower().endswith('.zip') for p in paths)
+            QMessageBox.information(self._win, '공문 처리', '압축 파일이에요. 압축을 푼 다음 공문(.odt)과 붙임을 놓아 주세요.' if zipped
+                                    else '공문 본문 파일(.odt)이 없어요. 공문과 붙임을 함께 놓아 주세요.')
             return
-        if not files:
-            self._show(doc, result, path, files, {})
-            return
-        # 붙임은 뒤에서 읽는다 (큰 파일이 있어도 창이 멈추지 않게)
+        root = ensure_folder(self._win)
+        if root:
+            self.start(groups, left, root)
+
+    def start(self, groups, left, root):
+        import doc_folder
         o = self.overlay
-        o.head, o.sub = '붙임을 읽고 있어요', '이 PC 안에서만 읽어요'
-        self._place_overlay()
-        r = self._reader = _Reader(files)
+        r = self._reader = _Reader(groups, os.path.join(root, doc_folder.DONE))
         _ALIVE.add(r)
-        r.finished.connect(lambda: _ALIVE.discard(r))
+
+        def step(i):
+            o.head = '공문을 읽고 있어요' + (f'\n{i} / {len(groups)}' if len(groups) > 1 else '')
+            o.sub = '이 PC 안에서만 읽어요'
+            self._place_overlay()
+            o.update()
 
         def done():
-            self._reader = None
-            self.overlay.hide()
-            self._show(doc, result, path, files, r.got)
+            _ALIVE.discard(r)
+            try:
+                self._reader = None
+                o.hide()
+                if not r.stop:
+                    self._show(r.entries, left, root)
+            except RuntimeError:                         # 읽는 동안 업무창이 닫힘
+                pass
+        step(1)
+        r.step.connect(step)
         r.finished.connect(done)
+        self._win.destroyed.connect(lambda: setattr(r, 'stop', True))
         r.start()
 
-    def _show(self, doc, result, path, files, got):
-        import intake_items
+    def _show(self, entries, left, root):
         from .intake_dialog import IntakeDialog
-        try:
-            plan = intake_items.build(doc, result, path, got)
-            got.clear()                                  # 붙임의 글은 여기서 버린다
-        except Exception as e:
-            print(f'[intake] 정리 실패: {type(e).__name__}')
-            plan = intake_items.build(doc, result, path)
-            plan.unread = [(os.path.basename(f), '내용을 정리하지 못했어요') for f in files]
-        self.dialog = IntakeDialog(result, path, files, self._win, plan)
-        self.dialog.show()
-        self.dialog.raise_()
-        self.dialog.activateWindow()
+        if len(entries) == 1 and entries[0].error and not left:
+            QMessageBox.information(self._win, '공문 처리', entries[0].error)
+            return
+        d = self.dialog = IntakeDialog(entries, self._win, root, left)
+        d.accepted.connect(lambda: self._finished(d.result_text, d.failed))
+        d.show()
+        d.raise_()
+        d.activateWindow()
+
+    def _finished(self, text, failed):
+        from .intake_folder import refresh_buttons, show_toast
+        refresh_buttons()
+        if text:
+            show_toast(self._win, text)
+        if failed:
+            QTimer.singleShot(0, lambda: QMessageBox.warning(
+                self._win, '공문 처리', '처리하지 못한 공문이 있어요. 파일은 그대로 있어요.\n\n' + '\n'.join(failed[:8])))

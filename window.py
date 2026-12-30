@@ -128,7 +128,7 @@ class MemoWindow(QMainWindow):
         self.setMinimumWidth(self._min_width())
         self._build_ui()
         from ui.intake_drop import IntakeDrop
-        self._intake_drop = IntakeDrop(self)      # 공문 · 붙임 파일을 끌어다 놓으면 「공문 정리」
+        self._intake_drop = IntakeDrop(self)      # 공문 · 붙임 파일을 끌어다 놓으면 「공문 처리」
         # 메모장(메모 전용 창)은 단축키 없이 마우스로만 쓴다 — 핀·접기는 제목 표시줄 버튼과 더블클릭으로 충분
         self._shortcuts = []
         if not self._force_memo_mode:
@@ -250,6 +250,9 @@ class MemoWindow(QMainWindow):
         self.input_name.returnPressed.connect(self._add_task)
         self.input_name.textChanged.connect(self._on_name_cleared)
         row1.addWidget(self.input_name, 1)
+        from ui.intake_folder import IntakeButton
+        self.btn_intake = IntakeButton(self)             # 공문 폴더에 모인 공문을 한꺼번에 업무로
+        row1.addWidget(self.btn_intake)
         content_layout.addWidget(self.task_input_row)
 
         # 2행: 마감일·시각·반복 — 업무 추가 칸을 누르거나 값이 있을 때만 보임 (_sync_input_details)
@@ -1199,6 +1202,7 @@ class MemoWindow(QMainWindow):
         return [
             Command('📋 오늘 한눈에 보기', self._open_dashboard, '', 'dashboard today 대시보드 마감'),
             Command('📸 공문 캡처', self._start_ai_capture, 'Ctrl+Shift+X', 'capture ocr 캡쳐 스크린샷 ai 공문 분석 요약'),
+            Command('📥 공문 처리', lambda: target.btn_intake.run(), '', 'folder 공문 폴더 정리 업무 등록 붙임'),
             Command('✏️ 새 업무 입력', new_task, 'Alt+N', 'task add 추가 할일'),
             Command('💬 AI 대화 열기/숨기기', lambda: target._toggle_ai_chat(), shortcut_text('ai'),
                     'ai chat 채팅 대화 질문 클로드'),
@@ -1431,6 +1435,7 @@ class MemoWindow(QMainWindow):
         from school_profile import privacy_enabled
         add(settings, '개인정보 보호 모드', self._toggle_privacy_mode, checked=privacy_enabled())
         add(settings, 'AI 연결', self._open_ai_settings, icon='ph.key')
+        add(settings, '공문 폴더 바꾸기', self.btn_intake.change_folder, icon='ph.folder-open')
         add(settings, '아래 줄 버튼 순서…', self._open_bottom_order, icon='ph.arrows-down-up')
         settings.addSeparator()
         add(settings, '창 배치 기본값으로…', self._reset_layouts, icon='ph.arrows-counter-clockwise')
@@ -1485,6 +1490,7 @@ class MemoWindow(QMainWindow):
         if not hasattr(self, 'input_name'):
             return
         ac = self._accent
+        self.btn_intake.restyle()
         self.input_name.setStyleSheet(self._chip('QLineEdit', tct('#222')).replace('padding: 2px 9px', 'padding: 3px 11px'))
         _date_base = """
             QDateEdit::drop-down { width: 0px; border: none; background: transparent; }
@@ -1516,6 +1522,7 @@ class MemoWindow(QMainWindow):
         """칸 크기를 글자 크기에서 정한다 (고정 숫자 대신) — 배율·글꼴·글자 크기 설정이 달라도 안 잘리게."""
         row_h = self.input_name.sizeHint().height() + 6
         self.input_name.setFixedHeight(row_h)
+        self.btn_intake.fit(row_h, self._scale)
         for w in (self.input_date, self.input_time, self.input_recurrence):
             w.setFixedHeight(row_h - 4)
         pad = 2 * 9 + 2 + 8          # 좌우 안쪽 여백(9px씩) + 테두리 + 여유
@@ -2156,6 +2163,8 @@ class MemoWindow(QMainWindow):
             self._reposition_handles()
         if not self.collapsed:
             self.expanded_height = self.height()
+        if hasattr(self, 'btn_intake'):
+            self.btn_intake._make_room()
         ai_chat_window.follow(self)
 
     def _apply_scale_to_inputs(self):
@@ -2325,6 +2334,8 @@ class MemoWindow(QMainWindow):
         super().changeEvent(e)
         # 다른 앱에 갔다가 돌아와 업무창이 활성화될 때: 열어 둔 AI 대화가 꺼져 있으면 다시 붙인다
         if e.type() == QEvent.ActivationChange and self.isActiveWindow():
+            if hasattr(self, 'btn_intake'):
+                self.btn_intake.refresh_soon()          # 활성화를 처리하는 도중에는 일하지 않는다
             try:
                 if self._ai_chat_usable():
                     ai_chat_window.host_shown(self)

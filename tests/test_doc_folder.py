@@ -1,0 +1,240 @@
+"""공문 폴더: 묶기 · 옮기기 · [공문 처리] 버튼. 내용은 모두 지어낸 것."""
+import json
+import os
+
+import pytest
+
+import doc_folder as F
+from tests.test_doc_intake import DOC, _drop, make_odt, win  # noqa: F401
+
+S = '○○고등학교'
+RECV = '접수 ○○고등학교-{} (2026. 12. 30.)'
+
+
+def put(d, name, data=b'x'):
+    p = d / name
+    p.write_bytes(data)
+    return str(p)
+
+
+def official(d, no, tail='_본문_자료 제출.odt', lines=None, received=None):
+    n = no if received is None else received
+    ls = [l.replace('학교교육과-1234', f'학교교육과-{no}').replace('접수 비밀고등학교-5678 (2026. 12. 30.)', RECV.format(n)) for l in (lines or DOC)]
+    return make_odt(d / f'{S}-{no}{tail}', ls)
+
+
+GUIDE = [l.replace('[제출] 2027년 정보공시 자료 제출 안내', '교원 연수 자료 안내') for l in DOC if '제출' not in l or '제목' in l]
+GUIDE = [l for l in GUIDE if '권한 신청' not in l]
+
+
+@pytest.mark.parametrize('name, pre', [
+    ('○○고등학교-7554_본문_안내.odt', '○○고등학교-7554'), ('○○고등학교-7554 (붙임1) 계획.hwp', '○○고등학교-7554'),
+    ('○○중학교 - 12.pdf', '○○중학교-12'), ('○○고등학교-N1_결과.odt', '○○고등학교-N1'),
+    ('2027-1학기 계획.hwp', ''), ('회의 메모.txt', ''), ('붙임 서식.odt', ''), ('○○고등학교_계획.hwp', '')])
+def test_prefix(name, pre):
+    assert F.prefix_of(name) == pre
+
+
+def test_scan_groups_and_leaves_the_rest(tmp_path):
+    for n in ('-7554_본문.odt', '-7554_붙임1.hwp', '-7561_본문.odt', '-7561_붙임.hwp.crdownload', '-80_붙임.hwp', '-755_본문.odt', '-90.zip'):
+        put(tmp_path, S + n)
+    for n in ('회의 메모.txt', '그냥.odt', '~$잠금.odt', 'desktop.ini'):
+        put(tmp_path, n)
+    (tmp_path / F.DONE).mkdir()
+    put(tmp_path / F.DONE, S + '-1_본문.odt')
+    good, left = F.scan(str(tmp_path))
+    assert {g.prefix: len(g.files) for g in good} == {S + '-7554': 2, S + '-755': 1}
+    assert {n for n, _ in left} == {S + '-7561', S + '-80', S + '-90', '그냥.odt'}
+    assert F.scan(str(tmp_path / '없는 폴더')) == ([], [])
+
+
+def test_group_dropped_files(tmp_path):
+    a, b, plain, other = (put(tmp_path, n) for n in (S + '-1_본문.odt', S + '-2_본문.odt', '서식.hwp', '다른 공문.odt'))
+    g, left = F.group([a, plain])
+    assert len(g) == 1 and set(g[0].files) == {a, plain} and not left
+    g, left = F.group([a, b, plain])                                 # 어느 공문의 붙임인지 모름
+    assert len(g) == 2 and [n for n, _ in left] == ['서식.hwp']
+    g, left = F.group([other, plain])
+    assert len(g) == 1 and g[0].prefix == '' and len(g[0].files) == 2
+    assert F.group([plain])[0] == []
+    assert len(F.group([str(tmp_path)])[0]) == 3                      # 폴더째
+
+
+def test_load_checks_number_and_own(tmp_path):
+    ok, bad = official(tmp_path, 10), official(tmp_path, 11, received=99)
+    form = make_odt(tmp_path / f'{S}-10_붙임 서식.odt', ['P:신청서'])
+    none = lambda fs: {}
+    e, = F.load(F.Group(S + '-10', [form, ok]), none)
+    assert e.path == ok and e.files == [form] and e.doc.receipt_ok is True and not e.own
+    e, = F.load(F.Group(S + '-11', [bad]), none)
+    assert e.doc.receipt_ok is False and '99' not in repr(e.doc)      # 접수번호 자체는 남기지 않는다
+    mine = make_odt(tmp_path / f'{S}-12_본문.odt', [l.replace('학교교육과-1234', f'{S}-12').split(' 접수 ')[0] for l in DOC])
+    e, = F.load(F.Group(S + '-12', [mine]), none)
+    assert e.own and e.doc.receipt_ok is None
+    e, = F.load(F.Group(S + '-13', [put(tmp_path, S + '-13.odt')]), none)
+    assert e.error
+
+
+def test_finish_moves_all_or_nothing(tmp_path, monkeypatch):
+    a, b = put(tmp_path, S + '-1_본문.odt'), put(tmp_path, S + '-1_붙임.hwp')
+    out = tmp_path / '다운로드'
+    out.mkdir()
+    c = put(out, '서식.hwp')
+    done = tmp_path / F.DONE
+    done.mkdir()
+    put(done, S + '-1_붙임.hwp', b'old')
+    m = F.finish([a, b, c], str(tmp_path), S + '-1')
+    assert not os.path.exists(a) and not os.path.exists(b) and os.path.exists(c)      # 밖의 파일은 복사
+    assert (done / f'{S}-1_붙임.hwp').read_bytes() == b'old'                             # 덮어쓰지 않음
+    assert os.path.basename(m.paths[b]) == f'{S}-1_붙임 (2).hwp' and os.path.basename(m.paths[c]) == f'{S}-1_서식.hwp'
+    m.undo()
+    assert os.path.exists(a) and os.path.exists(b) and len(os.listdir(done)) == 1
+    real = os.rename
+
+    def locked(x, y):
+        if x == b:
+            raise PermissionError
+        real(x, y)
+    monkeypatch.setattr(os, 'rename', locked)
+    with pytest.raises(F.CantMove, match='열려'):
+        F.finish([a, b], str(tmp_path), S + '-1')
+    assert os.path.exists(a) and os.path.exists(b) and len(os.listdir(done)) == 1
+
+
+def _wait(w, app):
+    from PyQt5.QtTest import QTest
+    for _ in range(200):
+        QTest.qWait(20)
+        d = w._intake_drop.dialog
+        if d is not None and w._intake_drop._reader is None:
+            return d
+    raise AssertionError('창이 안 뜸')
+
+
+def _press(w, app):
+    w._intake_drop.dialog = None
+    w.btn_intake.main.click()
+    return _wait(w, app)
+
+
+def test_button_processes_many(win, tmp_path):  # noqa: F811
+    from ui.intake_folder import refresh_buttons, _Toast
+    w, app, db = win
+    root = tmp_path / '공문'
+    official(root, 1)
+    put(root, f'{S}-1_붙임1. 서식.hwp')
+    official(root, 2, lines=[l.replace('나. 제출기한: 2027. 1. 8.(금) 10:00까지', '나. 2차 신청: 2027. 1. 8.(금)까지') for l in DOC])
+    official(root, 3, lines=GUIDE)
+    put(root, '회의 메모.txt')
+    refresh_buttons()
+    assert w.btn_intake.count == 3
+    d = _press(w, app)
+    assert len(d.panes) == 3 and not d.side.isHidden() and '2건 처리하기' in d.btn_add.text()
+    assert d.pane.kind == 0 and d.pane.waiting()                     # 골라야 할 것부터 보여 준다
+    assert next(p for p in d.panes if p.entry.prefix.endswith('-3')).chosen() == []
+    d.btn_add.click()
+    done = sorted(os.listdir(root / F.DONE))
+    assert len(done) == 3 and os.path.exists(root / '회의 메모.txt')
+    assert [n for n in os.listdir(root) if n.startswith(S)] == [f'{S}-2_본문_자료 제출.odt']
+    ts = db.get_tasks(w.window_id)
+    assert ts and all('-1(' in t['related_no'] for t in ts)
+    assert all(os.path.isfile(f) and F.DONE in f for t in ts for f in json.loads(t['attachments']))   # 붙임은 옮긴 자리로
+    assert w.btn_intake.count == 1 and '1건은 아직' in w.findChildren(_Toast)[-1].text()
+    d = _press(w, app)                                                # 남은 것은 「업무로 넣지 않기」로도 정리
+    assert not d.btn_add.isEnabled()
+    d.pane.cb_skip.setChecked(True)
+    assert d.btn_add.text() == '1건 처리하기 (업무 없음)'
+    d.btn_add.click()
+    assert w.btn_intake.count == 0 and len(os.listdir(root / F.DONE)) == 4
+
+
+def test_already_done_is_told(win, tmp_path):  # noqa: F811
+    w, app, db = win
+    root = tmp_path / '공문'
+    put(root / F.DONE, f'{S}-5_본문.odt')
+    official(root, 5)
+    d = _press(w, app)
+    assert d.pane.dup and not d.pane.chosen() and d.btn_add.isEnabled()
+    d.reject()
+    assert w.btn_intake.count == 1
+
+
+def test_locked_file_keeps_document(win, tmp_path, monkeypatch):  # noqa: F811
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QMessageBox
+    w, app, db = win
+    root = tmp_path / '공문'
+    p = official(root, 6)
+    said = []
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *a: said.append(a[2]))
+    monkeypatch.setattr(os, 'rename', lambda *a: (_ for _ in ()).throw(PermissionError()))
+    d = _press(w, app)
+    d.btn_add.click()
+    QTest.qWait(20)
+    assert os.path.exists(p) and not db.get_tasks(w.window_id) and '열려' in said[0]
+
+
+def test_drop_goes_to_same_place(win, tmp_path):  # noqa: F811
+    w, app, db = win
+    root, src = tmp_path / '공문', tmp_path / '다운로드'
+    src.mkdir()
+    a = official(src, 7)
+    b = official(src, 8, lines=[l.replace('나. 제출기한: 2027. 1. 8.(금) 10:00까지', '나. 2차 신청: 2027. 1. 8.(금)까지') for l in DOC])
+    _, d = _drop(w, app, [a, b])
+    assert os.listdir(root) == [F.DONE]                               # 취소하면 아무것도 복사하지 않게, 아직은 그대로
+    d.btn_add.click()
+    assert os.path.exists(a) and os.path.exists(b)                    # 원래 파일은 그대로
+    assert os.listdir(root / F.DONE) == [os.path.basename(a)] and os.path.exists(root / os.path.basename(b))
+    assert w.btn_intake.count == 1
+    w._intake_drop.dialog = None
+    _, d = _drop(w, app, [b])                                         # 남겨 둔 것을 다시 끌어다 놓아도 두 벌이 되지 않는다
+    d.pane.cb_skip.setChecked(True)
+    d.btn_add.click()
+    assert w.btn_intake.count == 0 and len(os.listdir(root / F.DONE)) == 2
+
+
+def test_folder_setup_and_menu(win, tmp_path, monkeypatch):  # noqa: F811
+    from PyQt5.QtGui import QDesktopServices
+    from PyQt5.QtWidgets import QFileDialog
+    from ui import intake_folder as U
+    w, app, db = win
+    opened = []
+    monkeypatch.setattr(QDesktopServices, 'openUrl', lambda u: opened.append(u.toLocalFile()))
+    w.btn_intake.main.click()                                         # 새 공문이 없으면 폴더를 연다
+    assert os.path.normpath(opened[0]) == str(tmp_path / '공문')
+    w.btn_intake.show_menu()
+    assert [a.text() for a in w.btn_intake._menu.actions()] == ['공문 폴더 열기', '공문 폴더 바꾸기']
+    w.btn_intake._menu.close()
+    monkeypatch.setattr(U, 'default_folder', lambda: str(tmp_path / '바탕' / '공문'))
+    d = U.FolderDialog(w)
+    assert d.rb_new.isChecked() and '만들기' in d.rb_new.text() and d.rb_other.text() == '다른 폴더 고르기'
+    d.btn_ok.click()
+    assert F.folder() == str(tmp_path / '바탕' / '공문') and os.path.isdir(tmp_path / '바탕' / '공문' / F.DONE)
+    d = U.FolderDialog(w)
+    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a: '')
+    d.rb_other.click()
+    assert d.rb_new.isChecked()                                       # 고르기를 취소하면 처음 것으로
+    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a: str(tmp_path / '공문' / F.DONE))
+    d.rb_other.click()
+    d.btn_ok.click()
+    assert F.folder() == str(tmp_path / '공문')                        # 「처리된 공문」을 고르면 그 위 폴더
+
+
+def test_button_makes_room_for_long_names(win):  # noqa: F811
+    w, app, db = win
+    w.resize(w.minimumWidth(), 400)
+    app.processEvents()
+    assert w.btn_intake.isVisible() and w.input_name.width() > w.btn_intake.width()
+    w.input_name.setText('2027학년도 학교 교육과정 운영 계획 제출 준비')
+    assert w.btn_intake.isHidden()
+    w.input_name.clear()
+    assert not w.btn_intake.isHidden()
+
+
+def test_background_check_never_raises(win, monkeypatch):  # noqa: F811
+    """타이머에서 예외가 나가면 앱이 꺼진다."""
+    from ui.intake_folder import watch
+    monkeypatch.setattr(F, 'folder', lambda: (_ for _ in ()).throw(RuntimeError('db')))
+    n = watch().count
+    watch().refresh()
+    assert watch().count == n

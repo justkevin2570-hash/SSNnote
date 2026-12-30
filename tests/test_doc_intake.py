@@ -99,22 +99,6 @@ def test_huge_xml_is_refused(tmp_path, monkeypatch):
         I.read_official(make_odt(tmp_path / 'a.odt'))
 
 
-def test_split_files(tmp_path):
-    a = make_odt(tmp_path / 'a.odt')
-    form = make_odt(tmp_path / '붙임 서식.odt', ['P:신청서'])
-    pdf = tmp_path / 'b.pdf'
-    pdf.write_bytes(b'')
-    path, doc, rest = I.split_files([str(pdf), form, a])
-    assert path == a and set(rest) == {str(pdf), form}
-    assert I.split_files([str(tmp_path)])[0] == a                                 # 폴더째
-    for paths, word in (([str(pdf)], '.odt'), ([], '없어요')):
-        with pytest.raises(I.IntakeError, match=word):
-            I.split_files(paths)
-    b = make_odt(tmp_path / 'c.odt')
-    with pytest.raises(I.IntakeError, match='하나씩'):
-        I.split_files([a, b])
-
-
 ISSUED = date(2026, 12, 29)
 SURE = [
     ('가. 제출기한: 2027. 1. 8.(금) 17:00', '2027-01-08 17:00'),
@@ -201,6 +185,9 @@ def win(tmp_path, monkeypatch):
     monkeypatch.setattr(db, 'DB_DIR', str(tmp_path / 'db'))
     monkeypatch.setattr(db, 'DB_PATH', str(tmp_path / 'db' / 't.db'))
     db.init_db()
+    import doc_folder
+    (tmp_path / '공문').mkdir()
+    doc_folder.set_folder(str(tmp_path / '공문'))
     from PyQt5.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
     import window
@@ -239,8 +226,8 @@ def test_drop_review_and_add(win, tmp_path):
     pdf.write_bytes(b'%PDF')
     shown, dlg = _drop(w, app, [odt, str(pdf)])
     assert shown and w._intake_drop.overlay.isHidden() and dlg.isVisible()
-    assert dlg._plan.unread and dlg._plan.unread[0][0] == '붙임2. 작성 요령.pdf'      # 못 읽은 붙임은 알려 준다
-    assert dlg.btn_add.isEnabled() and dlg.btn_add.text().startswith('업무 2개')
+    assert dlg.pane._plan.unread and dlg.pane._plan.unread[0][0] == '붙임2. 작성 요령.pdf'      # 못 읽은 붙임은 알려 준다
+    assert dlg.btn_add.isEnabled() and dlg.btn_add.text() == '1건 처리하기 (업무 2개)' and dlg.side.isHidden()
     dlg.btn_add.click()
     ts = {t['name']: t for t in db.get_tasks(w.window_id)}
     t = ts['2027년 정보공시 자료 제출']
@@ -253,7 +240,7 @@ def test_drop_review_and_add(win, tmp_path):
     app.processEvents()
     w._intake_drop.dialog = None
     _, dlg = _drop(w, app, [odt])
-    assert dlg.dup                                               # 같은 공문을 또 놓으면 알려 준다
+    assert dlg.pane.dup and not dlg.pane.chosen()                                               # 같은 공문을 또 놓으면 알려 준다
     dlg.reject()
 
 
@@ -262,15 +249,15 @@ def test_unclear_must_be_chosen_first(win, tmp_path):
     lines = [l.replace('나. 제출기한: 2027. 1. 8.(금) 10:00까지', '나. 2차 신청: 2027. 1. 8.(금)까지') for l in DOC]
     _, dlg = _drop(w, app, [make_odt(tmp_path / 'a.odt', lines)])
     assert not dlg.btn_add.isEnabled() and dlg.lbl_wait.text()
-    row = next(r for r in dlg.rows if r.item.when == '2027-01-08')
+    row = next(r for r in dlg.pane.rows if r.item.when == '2027-01-08')
     row.cb.setChecked(True)
-    assert dlg.btn_add.isEnabled() and [r.item.when for r in dlg.chosen()] == ['2027-01-08']
+    assert dlg.btn_add.isEnabled() and [r.item.when for r in dlg.pane.chosen()] == ['2027-01-08']
     row._toggle_editor()
     row.btn_none.click()
-    assert dlg.chosen()[0].item.when == ''
-    n = len(dlg.rows)
-    dlg.btn_more.click()                                         # 날짜 직접 추가
-    assert len(dlg.rows) == n + 1 and len(dlg.chosen()) == 2
+    assert dlg.pane.chosen()[0].item.when == ''
+    n = len(dlg.pane.rows)
+    dlg.pane.btn_more.click()                                         # 날짜 직접 추가
+    assert len(dlg.pane.rows) == n + 1 and len(dlg.pane.chosen()) == 2
     dlg.reject()
 
 
@@ -339,3 +326,8 @@ def test_nameless_office_is_asked():
     ('인정번호 알림', '인정번호 알림')])
 def test_task_name_keeps_the_action(title, name):
     assert I.task_name(title) == name
+
+
+def test_end_mark_is_not_part_of_destination():
+    r = I.analyze(I.cut_official(['제목 자료 제출', '가. 제출기한: 2027. 1. 8.(금)', '나. 제출처: 체육예술과  끝.', '시행 체육예술과-1 (2026. 12. 28.)']))
+    assert r.dest.endswith('체육예술과')

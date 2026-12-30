@@ -1,7 +1,7 @@
 """doc_intake.py — 받은 공문(.odt)에서 필요한 것만 읽어 업무로 정리한다 (UI · DB · 인터넷 없음).
 
   읽는 것  : 제목, 본문(「끝.」까지), 시행 번호(회신할 때 쓰는 관련번호), 맨 위 기관 이름
-  버리는 것: 수신자, 발신명의, 결재 · 협조자 이름, 접수 번호, 주소, 전화, 전자우편, 문서 속성(작성자 등)
+  버리는 것: 수신자, 발신명의, 결재 · 협조자 이름, 접수 번호(파일 이름과 같은지만 봄), 주소, 전화, 전자우편, 문서 속성(작성자 등)
             → read_official()이 끝나는 순간 사라진다. 돌려주는 값 · 오류 글 · 기록 어디에도 넣지 않는다.
   붙임의 글은 attach_read.py가 읽고 intake_items.py가 「낼 것」 줄만 남긴 뒤 버린다.
 
@@ -12,7 +12,7 @@ import difflib
 import os
 import re
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 MAX_XML = 20 * 1024 * 1024                     # 풀었을 때 이보다 크면 공문이 아니다 (압축 폭탄 막기)
@@ -37,6 +37,7 @@ class Official:
     end_found: bool = True                     # 본문 끝(「끝.」 또는 시행 줄)을 찾았는지
     no_quote: str = ''                         # 관련번호의 근거: 시행 줄에서 번호 · 날짜까지만 (접수번호 앞에서 끊음)
     draft: bool = False                        # 시행일이 비어 있음 = 받은 공문이 아니라 우리 학교 기안
+    receipt_ok: object = None                  # 접수번호가 파일 이름 앞과 같은지 (True · False · 접수번호가 없으면 None). 번호 자체는 버린다
 
 
 _SKIP = {'annotation', 'annotation-end', 'tracked-changes', 'note', 'sequence-decls', 'forms', 'title', 'desc'}
@@ -233,38 +234,17 @@ def cut_official(lines, extra=()) -> Official:
                     draft=issued is None and any(re.match(r'\s*시\s*행\s.*-', l) for l in tail))
 
 
+def _receipt_ok(lines, path):
+    """접수 줄의 「학교-번호」가 파일 이름 맨 앞과 같은지."""
+    from doc_folder import prefix_of
+    want = prefix_of(path)
+    m = re.search(r'접\s*수\s+([^\n\d(]{2,40}?)\s*-\s*([A-Za-z]?\d+)', '\n'.join(lines).replace('\t', ' '))
+    return re.sub(r'\s', '', m.group(1)) + '-' + m.group(2) == want if want and m else None
+
+
 def read_official(path) -> Official:
-    return cut_official(*_odt_lines(path))
-
-
-def split_files(paths):
-    """놓은 파일들 → (공문 경로, Official, 붙임 경로들). 공문은 .odt 가운데 「제목」 줄이 있는 것."""
-    files = []
-    for p in paths:
-        if os.path.isdir(p):                   # 폴더째 놓으면 그 안의 파일 (한 겹만)
-            files += [os.path.join(p, n) for n in sorted(os.listdir(p)) if os.path.isfile(os.path.join(p, n))]
-        elif os.path.isfile(p):
-            files.append(p)
-    files = [os.path.normpath(f) for f in files if not os.path.basename(f).startswith(('~$', '.', 'Thumbs.db', 'desktop.ini'))]
-    if not files:
-        raise IntakeError('읽을 파일이 없어요.')
-    odts = [f for f in files if f.lower().endswith('.odt')]
-    if not odts:
-        if any(f.lower().endswith('.zip') for f in files):
-            raise IntakeError('압축 파일이에요. 압축을 푼 다음 공문(.odt)과 붙임을 놓아 주세요.')
-        raise IntakeError('공문 본문 파일(.odt)이 없어요. 공문과 붙임을 함께 놓아 주세요.')
-    good, reason = [], None
-    for f in odts:
-        try:
-            good.append((f, read_official(f)))
-        except IntakeError as e:
-            reason = reason or e
-    if not good:
-        raise reason
-    if len(good) > 1:
-        raise IntakeError(f'공문이 {len(good)}개예요. 한 번에 하나씩 놓아 주세요.')
-    path, doc = good[0]
-    return path, doc, [f for f in files if f != path]
+    lines, extra = _odt_lines(path)
+    return replace(cut_official(lines, extra), receipt_ok=_receipt_ok(list(lines) + list(extra), path))
 
 
 # ── 2. 날짜 읽기 ───────────────────────────────────────────────
@@ -592,6 +572,7 @@ def sender_of(doc_no, header):
 
 def find_dest(body, doc_no, header):
     """→ (제출할 곳, 확인됨, 설명, 보기들, 근거 줄)."""
+    body = re.sub(r'(?<=[\s.)])끝\s*\.?\s*$', '', body).rstrip()        # 마지막 줄의 「끝.」이 곳 이름에 붙지 않게
     sender, ok, note, opts = sender_of(doc_no, header)
     for i, line in enumerate(body.split('\n')):
         m = _DEST_LABEL.search(line)

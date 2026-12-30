@@ -133,7 +133,7 @@ def run(result_path: str) -> int:
         check('대시보드', dialogs_ok)
         check('공문 작성 창의 받은 공문 칸', capture_panel_ok)
         def intake_ok():
-            """공문 정리: 붙임 읽는 부품이 들어 있고, 읽어서 창까지 뜨는지."""
+            """공문 처리: 붙임 읽는 부품이 들어 있고, 읽어서 창까지 뜨는지."""
             import datetime
             import olefile, openpyxl, pypdf, xlrd  # noqa: E401,F401
             import attach_read
@@ -160,12 +160,15 @@ def run(result_path: str) -> int:
             p = intake_items.build(doc, r, 'a.odt', {'a.xlsx': attach_read.read(os.path.join(d, 'a.xlsx'))})
             assert p.items[0].when == '2030-05-14', p.items
             w = window.MemoWindow(db.get_first_window_id())
-            g = IntakeDialog(r, 'a.odt', [], w, p)
-            assert g.btn_add.isEnabled(), '공문 정리 창에서 넣을 수 없음'
+            import doc_folder
+            import ui.intake_folder  # noqa: F401
+            assert doc_folder.prefix_of('○○고등학교-7554_본문.odt') == '○○고등학교-7554'
+            g = IntakeDialog([doc_folder.Entry('', 'a.odt', [], doc, r, p)], w)
+            assert g.btn_add.isEnabled(), '공문 처리 창에서 넣을 수 없음'
             g.reject()
             w.close()
 
-        check('공문 정리 (붙임 읽기)', intake_ok)
+        check('공문 처리 (붙임 읽기)', intake_ok)
         check('사용법 안내·버튼 순서·AI 연결 창', extras_ok)
 
         # 글자 인식 진단 (결과만 기록, 실패해도 점검은 통과): 실제 캡처처럼 화면에 그린 글자를 단계별로 읽어 본다
