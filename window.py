@@ -127,6 +127,8 @@ class MemoWindow(QMainWindow):
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setMinimumWidth(self._min_width())
         self._build_ui()
+        from ui.intake_drop import IntakeDrop
+        self._intake_drop = IntakeDrop(self)      # 공문 · 붙임 파일을 끌어다 놓으면 「공문 정리」
         # 메모장(메모 전용 창)은 단축키 없이 마우스로만 쓴다 — 핀·접기는 제목 표시줄 버튼과 더블클릭으로 충분
         self._shortcuts = []
         if not self._force_memo_mode:

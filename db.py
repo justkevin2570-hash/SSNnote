@@ -464,6 +464,15 @@ def set_task_related_no(task_id: int, related_no: str):
         conn.execute('UPDATE tasks SET related_no=? WHERE id=?', (related_no, task_id))
 
 
+def tasks_with_related_no(related_no: str) -> list:
+    """이 관련번호로 이미 넣은 업무 이름들 (같은 공문을 두 번 넣지 않게)."""
+    if not related_no:
+        return []
+    with _connect() as conn:
+        rows = conn.execute('SELECT name FROM tasks WHERE related_no=? ORDER BY id', (related_no,)).fetchall()
+        return [r['name'] for r in rows]
+
+
 def get_task_attachments(task_id: int) -> str:
     with _connect() as conn:
         row = conn.execute('SELECT attachments FROM tasks WHERE id=?', (task_id,)).fetchone()

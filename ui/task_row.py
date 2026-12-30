@@ -1650,6 +1650,9 @@ class TaskRow(QWidget):
         mime = event.mimeData()
         if mime is None or not mime.hasUrls():
             return False
+        from .intake_drop import has_official
+        if has_official(mime):                 # 공문(.odt)이 섞여 있으면 업무창이 받아 「공문 정리」로
+            return False
         return any(u.isLocalFile() for u in mime.urls())
 
     def _drop_file_paths(self, event) -> list:
