@@ -54,8 +54,8 @@ def test_recall_line_shows_and_loads(setup):
     open_with, app = setup
     ly = datetime.date.today().year - 1
     w = open_with([(f'{ly}학년도 겨울방학 운영 계획', f'1. {ly}학년도 겨울방학을 운영하고자 합니다.  끝.',
-                    _last_year(3))])
-    assert w._mode == 'start' and w.lbl_recall.isVisible()
+                    _last_year(3 if _last_year(3).startswith(str(ly)) else -3))])
+    assert w._mode == 'start' and w.lbl_recall.isVisible()      # 연말에도 같은 해 안에서
     assert '겨울방학 운영 계획' in w.lbl_recall.text()
     doc_id = next(iter(w._recall_docs))
     w._open_recall(doc_id)

@@ -240,6 +240,23 @@ def _parse_marker(body, loose=False):
     return None
 
 
+_ATTACH_HEAD = re.compile(r' *붙\s*임\s+')
+
+
+def hang_end(line: str) -> int:
+    """내어쓰기 자리: 항목(1. 가. 1) …) · 「붙임  1.」 줄에서 내용 첫 글자의 위치. 그런 줄이 아니면 0.
+    긴 줄이 넘어가면 둘째 줄을 이 글자에 맞춘다."""
+    m = _ATTACH_HEAD.match(line)
+    k = m.end() if m else len(line) - len(line.lstrip(' '))
+    p = _parse_marker(line[k:])
+    if p:
+        k += p[2]
+        k += len(line[k:]) - len(line[k:].lstrip(' '))
+    elif not m:
+        return 0
+    return k if k < len(line) else 0
+
+
 def _marker_text(level, n):
     _rx, kind, fmt = _MARKERS[level]
     if kind == 'han':

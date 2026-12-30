@@ -655,6 +655,7 @@ class PlainPasteDocEdit(QTextEdit):
         super().__init__(*args, **kwargs)
         self._space_hl = _SpaceWidth(self.document())
         self.fit_space_width()
+        self.textChanged.connect(self.fit_hanging)
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -672,6 +673,76 @@ class PlainPasteDocEdit(QTextEdit):
         if hl is not None and hl.extra != extra:
             hl.extra = extra
             hl.rehighlight()
+        self.fit_hanging()
+
+    def fit_hanging(self):
+        """긴 항목 줄이 다음 줄로 넘어가면 둘째 줄을 내용 첫 글자에 맞춘다 (「2. 」 · 「  가. 」 · 「붙임  1. 」 다음).
+        보이는 위치(문단 여백)만 바꾸고 글자는 그대로. 방금 한 편집에 묶어서 Ctrl+Z 한 번이면 함께 돌아간다."""
+        hl = getattr(self, '_space_hl', None)
+        doc = self.document()
+        if hl is None or getattr(self, '_hanging', False) or doc.isRedoAvailable():
+            return                                       # 되돌린 뒤에는 손대지 않음 (다시 실행이 지워지지 않게)
+        from PyQt5.QtGui import QFontMetricsF, QTextBlockFormat
+        import doc_format
+        fm = QFontMetricsF(self.font())
+        todo = []
+        block = doc.begin()
+        while block.isValid():
+            head = block.text()[:doc_format.hang_end(block.text())]
+            want = round(fm.horizontalAdvance(head) + hl.extra * head.count(' '), 1) if head else 0.0
+            if abs(block.blockFormat().leftMargin() - want) > .05:
+                todo.append((block.position(), want))
+            block = block.next()
+        if not todo:
+            return
+        self._hanging = True
+        try:
+            had_undo, modified = doc.isUndoAvailable(), doc.isModified()
+            cur = QTextCursor(doc)
+            cur.joinPreviousEditBlock() if had_undo else cur.beginEditBlock()
+            for pos, want in todo:
+                cur.setPosition(pos)
+                fmt = QTextBlockFormat()
+                fmt.setLeftMargin(want)
+                fmt.setTextIndent(-want)
+                cur.mergeBlockFormat(fmt)
+            cur.endEditBlock()
+            if not had_undo:
+                doc.clearUndoRedoStacks()                # 글을 막 불러온 때: 맞춤만 되돌리는 빈 단계가 남지 않게
+            doc.setModified(modified)
+        finally:
+            self._hanging = False
+
+    # 되돌리기 · 다시 실행: 글자는 그대로이고 줄 맞춤만 바뀐 단계는 건너뛴다 (Ctrl+Z가 헛돌지 않게)
+    def undo(self):
+        before = self.toPlainText()
+        while self.document().isUndoAvailable():
+            super().undo()
+            if self.toPlainText() != before:
+                break
+
+    def redo(self):
+        before, doc = self.toPlainText(), self.document()
+        while doc.isRedoAvailable():
+            super().redo()
+            if self.toPlainText() != before:
+                break
+        after, cur = self.toPlainText(), self.textCursor()
+        while doc.isRedoAvailable():                     # 바로 뒤에 붙은 줄 맞춤까지
+            super().redo()
+            if self.toPlainText() != after:
+                super().undo()
+                self.setTextCursor(cur)
+                break
+
+    def keyPressEvent(self, event):
+        from PyQt5.QtGui import QKeySequence
+        if event.matches(QKeySequence.Undo):
+            self.undo()
+        elif event.matches(QKeySequence.Redo):
+            self.redo()
+        else:
+            super().keyPressEvent(event)
 
     def paintEvent(self, event):
         if self.rule_color:
