@@ -222,7 +222,7 @@ def test_folder_setup_and_menu(win, tmp_path, monkeypatch):  # noqa: F811
 
 
 def test_files_to_submit(win, tmp_path, monkeypatch):  # noqa: F811
-    from PyQt5.QtWidgets import QFileDialog, QPushButton
+    from PyQt5.QtWidgets import QFileDialog, QLabel, QPushButton
     from ui.task_row import TaskRow
     w, app, db = win
     root = tmp_path / '공문'
@@ -243,12 +243,19 @@ def test_files_to_submit(win, tmp_path, monkeypatch):  # noqa: F811
     assert len(r._submits) == 2 and r._received() == [] and r._attach_area_height() > 0
     opened = []
     monkeypatch.setattr(r, '_open_attachment', opened.append)
-    r._make_submit_row(r._submits[0]).findChildren(QPushButton)[0].click()
-    assert opened == [got[0]['path']]
-    mine = put(tmp_path, '편성표.xlsx')
-    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a: (mine, ''))
-    r._link_submit(r._submits[1])                                     # 직접 준비한 파일을 이어 둔다
-    assert json.loads(db.get_task_submits(t['id']))[1]['path'] == mine
+    shown = []
+    monkeypatch.setattr(r, '_show_in_folder', shown.append)
+    has, none = (r._make_submit_row(x) for x in r._submits)
+    b = {x.text(): x for x in has.findChildren(QPushButton)}
+    b['정보공시 신청서'].click()                                        # 이름 → 파일 열기
+    assert opened == [got[0]['path']] and shown == []
+    b['붙임 파일'].click()                                              # 붙임 파일 → 저장된 폴더
+    assert shown == [got[0]['path']] and len(opened) == 1
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a: pytest.fail('파일 고르기가 뜨면 안 된다'))
+    b = {x.text(): x for x in none.findChildren(QPushButton)}
+    assert '붙임 파일' not in b and '직접 준비' in [x.text() for x in none.findChildren(QLabel)]
+    b['학교 교육과정 편성표'].click()                                    # 받은 서식이 없는 줄은 아무 일도 없다
+    assert len(opened) == 1 and len(shown) == 1
     new = db.restore_task(db.get_tasks(w.window_id)[0] | {'submits': json.dumps(got)})
     assert json.loads(db.get_task_submits(new)) == got
 

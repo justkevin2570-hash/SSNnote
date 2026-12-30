@@ -287,6 +287,7 @@ class _NoteButton(QPushButton):
 class _ElideButton(QPushButton):
     """폭을 넘는 텍스트를 오른쪽 '…'로 잘라내는 버튼 (붙임 파일명 표시용)."""
     elide = Qt.ElideRight
+    quiet = False                              # 누를 수 없는 줄: 마우스를 올려도 색이 안 바뀐다
 
     def __init__(self, text=''):
         super().__init__(text)
@@ -314,7 +315,7 @@ class _ElideButton(QPushButton):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setFont(self.font())
-        p.setPen(QColor(self._accent) if self._hovered else QColor(tc('#333333')))
+        p.setPen(QColor(self._accent) if self._hovered and not self.quiet else QColor(tc('#333333')))
         fm = self.fontMetrics()
         elided = fm.elidedText(self.text(), self.elide, max(0, self.width() - 4))
         p.drawText(self.rect().adjusted(2, 0, -2, 0), Qt.AlignLeft | Qt.AlignVCenter, elided)
@@ -1430,44 +1431,35 @@ class TaskRow(QWidget):
         return header
 
     def _make_submit_row(self, x):
-        """제출할 파일 한 줄: 누르면 그 파일이 열린다. 받은 서식이 없으면 내 PC의 파일을 이어 둔다."""
-        name = x['name'] + (f" ({x['where']})" if x['where'] else '')
-        row = self._file_row(name, lambda: self._open_attachment(x['path']) if x['path'] else self._link_submit(x),
-                             lambda: (self._submits.remove(x), self._submits_changed()),
-                             (os.path.basename(x['path']) + (f" 안의 「{x['where']}」" if x['where'] else '') + '\n누르면 열려요') if x['path']
-                             else '받은 붙임에 서식이 없어요. 누르면 내 PC의 파일을 골라 둘 수 있어요')
-        row.findChild(_ElideButton).elide = Qt.ElideMiddle      # 끝의 「신청서」 · 「편성표」가 보이게
-        row.setContextMenuPolicy(Qt.CustomContextMenu)
-        row.customContextMenuRequested.connect(lambda pos: self._submit_menu(x, row.mapToGlobal(pos)))
-        s = self._scale
-        b = QPushButton('폴더' if x['path'] else '파일 고르기')
-        b.setCursor(Qt.PointingHandCursor)
-        b.setFont(pr_font(round(10 * s)))
-        b.setFixedSize(b.fontMetrics().horizontalAdvance(b.text()) + px(12), b.fontMetrics().height() + px(4))
-        b.setToolTip('이 파일이 있는 폴더 열기 (에듀파인에 올릴 때)' if x['path'] else '제출할 파일을 골라 이 업무에 넣어 두기')
-        b.setStyleSheet(f'QPushButton {{ border: 1px solid {tc("rgba(0,0,0,0.22)")}; border-radius: 4px; background: transparent; color: {tct("#444")}; padding: 0; }}'
-                        f'QPushButton:hover {{ background: {tc("rgba(0,0,0,0.07)")}; }}')
-        b.clicked.connect(lambda: self._show_in_folder(x['path']) if x['path'] else self._link_submit(x))
-        row.layout().insertWidget(1, b)
+        """제출할 파일 한 줄. 이름 → 파일 열기, 「붙임 파일」 → 저장된 폴더 열기.
+        받은 서식이 없는 자료는 「직접 준비」라고만 적고, 눌러도 아무 일도 없다."""
+        path, where = x['path'], x['where']
+        tip = (os.path.basename(path) + (f" 안의 「{where}」" if where else '') + '\n누르면 열려요') if path \
+            else '받은 붙임에 서식이 없어요. 학교에서 만든 파일을 내면 돼요'
+        row = self._file_row(x['name'] + (f' ({where})' if where else ''), lambda: path and self._open_attachment(path),
+                             lambda: (self._submits.remove(x), self._submits_changed()), tip)
+        name = row.findChild(_ElideButton)
+        name.elide = Qt.ElideMiddle                      # 끝의 「신청서」 · 「편성표」가 보이게
+        f = pr_font(round(10 * self._scale))
+        if path:
+            f.setUnderline(True)
+            side = QPushButton('붙임 파일')
+            side.setCursor(Qt.PointingHandCursor)
+            side.setToolTip('저장된 폴더 열기')
+            side.setStyleSheet(f'QPushButton {{ border: none; background: transparent; color: {tct("#3956A5")}; padding: 0; }}'
+                               f'QPushButton:hover {{ color: {tct("#1F3370")}; }}')
+            side.clicked.connect(lambda: self._show_in_folder(path))
+        else:
+            name.setCursor(Qt.ArrowCursor)
+            name.quiet = True
+            side = QLabel('직접 준비')
+            side.setToolTip(tip)
+            side.setStyleSheet(f'color: {tct("#777")}; background: transparent;')
+        side.setFont(f)
+        fm = QFontMetrics(f)
+        side.setFixedSize(fm.horizontalAdvance(side.text()) + px(6), fm.height() + px(4))
+        row.layout().insertWidget(1, side)
         return row
-
-    def _submit_menu(self, x, pos):
-        from . import menu_style
-        m = menu_style.make_menu(self.window())
-        if x['path']:
-            menu_style.add_action(m, '파일 열기', lambda: self._open_attachment(x['path']), icon='ph.file')
-            menu_style.add_action(m, '폴더에서 보기', lambda: self._show_in_folder(x['path']), icon='ph.folder-open')
-        menu_style.add_action(m, '다른 파일로 바꾸기' if x['path'] else '파일 고르기', lambda: self._link_submit(x), icon='ph.link')
-        self._submit_menu_ref = m
-        m.popup(pos)
-
-    def _link_submit(self, x):
-        from PyQt5.QtWidgets import QFileDialog
-        start = x['path'] or next((y['path'] for y in self._submits if y['path']), '')
-        f, _ = QFileDialog.getOpenFileName(self.window(), f"제출할 파일 고르기 — {x['name']}", os.path.dirname(start))
-        if f:
-            x['path'], x['where'] = os.path.normpath(f), ''
-            self._submits_changed()
 
     def _show_in_folder(self, path):
         if not os.path.exists(path):
