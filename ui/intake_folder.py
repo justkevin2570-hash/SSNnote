@@ -6,10 +6,10 @@
 """
 import os
 
-from PyQt5.QtCore import QFileSystemWatcher, QObject, QPoint, QRectF, QSize, QStandardPaths, Qt, QTimer, QUrl, pyqtSignal
+from PyQt5.QtCore import QFileSystemWatcher, QObject, QPoint, QPointF, QRectF, QSize, QStandardPaths, Qt, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (QAbstractButton, QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
-                             QVBoxLayout, QWidget)
+                             QVBoxLayout, QWidget, QPushButton, QStyle, QStyleOptionButton)
 
 import doc_folder
 from . import menu_style
@@ -39,6 +39,56 @@ def pick_folder(win) -> str:
     return path
 
 
+class _FolderButton(QPushButton):
+    """폴더 그림 + 글자. 그림은 아이콘을 늘리지 않고 선으로 직접 그려 어느 배율에서도 또렷하다."""
+
+    def _parts(self):
+        fm = self.fontMetrics()
+        return round(fm.height() * 1.3), round(fm.height() * .55), fm.horizontalAdvance(self.text())
+
+    def sizeHint(self):
+        icon, gap, w = self._parts()
+        return QSize(icon + gap + w + px(52), icon + px(24))
+
+    minimumSizeHint = sizeHint
+
+    def paintEvent(self, _e):
+        from .calendar_view import P
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        opt.text = ''
+        p = QPainter(self)
+        self.style().drawControl(QStyle.CE_PushButton, opt, p, self)
+        icon, gap, w = self._parts()
+        x = (self.width() - icon - gap - w) // 2
+        color = qcolor(P.PRIMARY_TEXT)
+        p.setPen(color)
+        p.setFont(self.font())
+        p.drawText(QRectF(x + icon + gap, 0, w + px(4), self.height()), Qt.AlignLeft | Qt.AlignVCenter, self.text())
+        p.setRenderHint(QPainter.Antialiasing)
+        p.translate(x, (self.height() - icon) / 2)
+        p.scale(icon / 24, icon / 24)                    # 아래 좌표는 24칸 기준
+        back = QPainterPath(QPointF(3.5, 18))            # 뒤판 (탭이 있는 쪽)
+        for c, e in (((3.5, 4.5), (5, 4.5)), ((9.2, 4.5), (9.2, 4.5)), ((11.4, 7), (11.4, 7)), ((18.5, 7), (18.5, 8.5))):
+            if e[0] == 5:
+                back.lineTo(3.5, 6)
+            elif e[0] == 18.5:
+                back.lineTo(17, 7)
+            back.quadTo(QPointF(*c), QPointF(*e))
+        back.lineTo(18.5, 10.5)
+        front = QPainterPath(QPointF(3.5, 19.5))         # 앞판 (열린 쪽)
+        for pt in ((6.6, 10.5), (21.8, 10.5), (18.7, 19.5)):
+            front.lineTo(*pt)
+        front.closeSubpath()
+        fill = qcolor(P.PRIMARY_TEXT)
+        fill.setAlphaF(.28)
+        p.fillPath(front, fill)
+        p.setPen(QPen(color, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(back)
+        p.drawPath(front)
+        p.end()
+
+
 class FolderDialog(QDialog):
     """[공문을 저장할 폴더 고르기] 버튼 하나. 누르면 폴더를 고른다."""
 
@@ -55,11 +105,9 @@ class FolderDialog(QDialog):
             lb.setFont(_ui_font(10))
             lb.setAlignment(Qt.AlignCenter)
             v.addWidget(lb)
-        self.btn = _primary_button('  공문을 저장할 폴더 고르기')
+        self.btn = _FolderButton('공문을 저장할 폴더 고르기')
         self.btn.setFont(_ui_font(11.5, QFont.DemiBold))
-        self.btn.setIcon(menu_style.line_icon('ph.folder-open', P.PRIMARY_TEXT))
-        self.btn.setIconSize(QSize(px(20), px(20)))
-        self.btn.setStyleSheet(self.btn.styleSheet().replace('padding: 6px 14px', f'padding: {px(13)}px {px(24)}px') + 'QPushButton:focus { outline: none; }')
+        self.btn.setStyleSheet(_primary_button('').styleSheet() + 'QPushButton:focus { outline: none; }')
         self.btn.setFocusPolicy(Qt.TabFocus)
         self.btn.clicked.connect(self._pick)
         v.addWidget(self.btn)

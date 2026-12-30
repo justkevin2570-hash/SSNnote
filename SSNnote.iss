@@ -9,7 +9,7 @@
 
 [Setup]
 AppName=SSNnote
-AppVersion=4.05
+AppVersion=4.06
 AppPublisher=justkevin2570
 AppId={{12345678-1234-1234-1234-123456789012}}
 PrivilegesRequired=lowest
@@ -26,10 +26,10 @@ SolidCompression=yes
 CloseApplications=force
 RestartApplications=no
 UninstallDisplayIcon={app}\SSNnote.exe
-VersionInfoVersion=4.05.0.0
+VersionInfoVersion=4.06.0.0
 VersionInfoProductName=SSNnote
 VersionInfoCompany=justkevin2570
-VersionInfoProductVersion=4.05
+VersionInfoProductVersion=4.06
 
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
