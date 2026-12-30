@@ -1,4 +1,5 @@
 import ctypes
+import weakref
 from datetime import date, timedelta
 from PyQt5.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -39,17 +40,13 @@ class _ChildWindowWatcher(QObject):
     def __init__(self, memo):
         super().__init__(memo)
         self._memo = memo
-        self._watched = set()
+        self._watched = weakref.WeakSet()    # 창이 정리되면 저절로 빠짐 (destroyed에 람다를 걸면 정리 도중 앱이 꺼졌다)
 
     def watch(self, win):
-        if id(win) in self._watched:
+        if win in self._watched:
             return
-        self._watched.add(id(win))
+        self._watched.add(win)
         win.installEventFilter(self)
-        try:
-            win.destroyed.connect(lambda *_, k=id(win): self._watched.discard(k))
-        except (RuntimeError, TypeError):
-            pass
 
     def eventFilter(self, obj, event):
         if event.type() in (QEvent.Show, QEvent.Hide, QEvent.Close, QEvent.WindowStateChange):
@@ -428,7 +425,7 @@ class MemoWindow(QMainWindow):
         # 왼쪽부터 Alt+1 · 2 · 3 · 4. 지난 기록은 제목줄로 옮김
         self._bottom_layout = bottom_layout
         self._bottom_btns = {
-            'calendar': _bottom_button('달력', 'ph.calendar-blank-bold', self._show_monthly_calendar,
+            'calendar': _bottom_button('달력', 'ph.calendar-blank-bold', self._toggle_monthly_calendar,
                                        '월간 달력 (모든 메모장의 마감 업무)'),
             'doc': _bottom_button('공문', 'ph.pen-nib-bold', self._open_document_editor,
                                   '공문 작성 창 (AI 초안·공문 캡처)'),
@@ -1078,9 +1075,30 @@ class MemoWindow(QMainWindow):
             from PyQt5.QtWidgets import QMessageBox
             QMessageBox.critical(self, '오류', f'예산 관리 창 열기 실패:\n{e}')
 
+    @staticmethod
+    def _calendar_window():
+        """열려 있는 달력 창 (없으면 None). 달력은 앱에 하나 — 어느 업무창에서 열었든 같은 창을 찾는다."""
+        for w in QApplication.topLevelWidgets():
+            try:
+                if isinstance(w, NativeCalendarDialog) and w.isVisible():
+                    return w
+            except RuntimeError:                         # 닫혀서 정리된 창
+                pass
+        return None
+
+    def _toggle_monthly_calendar(self):
+        """아래 줄 [달력] 단추: 열려 있으면 닫고, 없으면 연다."""
+        dlg = self._calendar_window()
+        if dlg is not None and not dlg.isMinimized():
+            dlg.close()
+        else:
+            self._show_monthly_calendar()
+
     def _show_monthly_calendar(self):
-        dlg = getattr(self, '_calendar_dlg', None)
-        if dlg is not None and dlg.isVisible():
+        dlg = self._calendar_window()
+        if dlg is not None:
+            if dlg.isMinimized():
+                dlg.showNormal()
             dlg._load_tasks()
             dlg.raise_()
             dlg.activateWindow()
@@ -1095,6 +1113,7 @@ class MemoWindow(QMainWindow):
         self._watch_child_window(dlg)
         dlg.finished.connect(lambda *_: settings.setValue('calendar_dlg/geometry', dlg.saveGeometry()))
         dlg.finished.connect(lambda *_: setattr(self, '_calendar_dlg', None))
+        dlg.finished.connect(dlg.deleteLater)                # 껐다 켤 때마다 숨은 달력이 쌓이지 않게
         dlg.show()
         if dlg._pin != 'desktop':           # 바탕화면에 붙인 달력은 다른 창 위로 올리지 않음
             dlg.raise_()
@@ -1609,11 +1628,6 @@ class MemoWindow(QMainWindow):
                 if b is None:
                     continue
                 bw = self._bottom_window(key)
-                if key == 'calendar' and bw is None:      # 다른 업무창에서 연 달력도 (달력은 앱에 하나)
-                    for w in (self._open_windows or []):
-                        bw = getattr(w, '_calendar_dlg', None) if w is not self else None
-                        if bw is not None:
-                            break
                 try:
                     is_open = bw is not None and bw.isVisible() and not bw.isMinimized()
                 except RuntimeError:
@@ -1656,7 +1670,9 @@ class MemoWindow(QMainWindow):
             QTimer.singleShot(0, self._take_focus_back)
             return
         b = self._bottom_btns[key]
-        if b.isEnabled():
+        if key == 'calendar' and win is not None:
+            self._show_monthly_calendar()    # 단축키: 뒤에 있는 달력은 닫지 않고 앞으로
+        elif b.isEnabled():
             b.click()
 
     @staticmethod
@@ -1678,7 +1694,7 @@ class MemoWindow(QMainWindow):
                 import budget
                 return budget._instance
             if key == 'calendar':
-                return getattr(self, '_calendar_dlg', None)
+                return self._calendar_window()
         except Exception:
             return None
         return None

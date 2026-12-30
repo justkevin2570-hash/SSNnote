@@ -110,3 +110,69 @@ def test_pin_button_vector_icons(win):
     assert btn.label == '바탕화면' and btn.on
     btn.grab()                                                       # 그려도 오류 없음
     dlg._apply_pin('none')
+
+
+def _calendars(app):
+    from ui.calendar_view import NativeCalendarDialog
+    return [x for x in app.topLevelWidgets() if isinstance(x, NativeCalendarDialog) and x.isVisible()]
+
+
+@pytest.mark.parametrize('pin', ['none', 'top', 'desktop'])
+def test_calendar_button_toggles_and_shade_clears(win, pin):
+    """[달력]을 다시 누르면 닫히고, X로 닫아도 음영이 바로 없어진다 (고정 방식과 상관없이)."""
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+    w, app = win
+    b = w._bottom_btns['calendar']
+    for how in ('button', 'x') + (() if pin == 'desktop' else ('esc',)):     # 바탕화면에 붙인 달력은 Esc로 안 닫힘
+        b.click()
+        _pump(app)
+        dlg, = _calendars(app)
+        dlg._apply_pin(pin)
+        _pump(app)
+        assert b.property('active')
+        if how == 'button':
+            b.click()
+        elif how == 'x':
+            QTest.mouseClick(dlg.btn_win_close, Qt.LeftButton)
+        else:
+            QTest.keyClick(dlg, Qt.Key_Escape)
+        _pump(app)
+        assert not _calendars(app) and not b.property('active'), how
+
+
+def test_one_calendar_for_all_memo_windows(win):
+    """업무창이 둘이어도 달력은 하나: 다른 창의 [달력]을 누르면 같은 달력이 닫힌다 (두 장이 겹쳐 X 뒤에도 음영이 남던 문제)."""
+    import db
+    import window
+    w, app = win
+    w2 = window.MemoWindow(db.create_window())
+    w._open_windows = w2._open_windows = [w, w2]
+    w2.show()
+    _pump(app)
+    b, b2 = w._bottom_btns['calendar'], w2._bottom_btns['calendar']
+    b.click()
+    _pump(app)
+    assert b.property('active') and b2.property('active')
+    w2._show_monthly_calendar()                                      # 빠른 찾기 · AI: 새로 열지 않고 앞으로만
+    _pump(app)
+    assert len(_calendars(app)) == 1
+    b2.click()
+    _pump(app)
+    assert not _calendars(app) and not b.property('active') and not b2.property('active')
+    w2.close()
+
+
+def test_closed_calendar_is_cleaned_up_without_crash(win):
+    """껐다 켜기를 되풀이해도 숨은 달력이 쌓이지 않고, 정리되는 도중 앱이 꺼지지 않는다."""
+    import gc
+    from PyQt5.QtCore import QEvent
+    from ui.calendar_view import NativeCalendarDialog
+    w, app = win
+    for _ in range(4):
+        w._show_monthly_calendar()
+        _pump(app)
+        w._calendar_window().close()
+        app.sendPostedEvents(None, QEvent.DeferredDelete)
+        gc.collect()
+    assert not [x for x in app.topLevelWidgets() if isinstance(x, NativeCalendarDialog)]
