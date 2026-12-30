@@ -27,7 +27,7 @@ def _desktop() -> str:
 def pick_folder(win) -> str:
     """폴더 고르는 창. 고르면 그 폴더로 정하고, 취소하면 ''."""
     old = doc_folder.folder()
-    d = QFileDialog.getExistingDirectory(win, '공문을 모을 폴더를 정해 주세요', old if old and os.path.isdir(old) else _desktop())
+    d = QFileDialog.getExistingDirectory(win, '공문을 저장할 폴더 고르기', old if old and os.path.isdir(old) else _desktop())
     if not d:
         return ''
     try:
@@ -40,7 +40,7 @@ def pick_folder(win) -> str:
 
 
 class FolderDialog(QDialog):
-    """[공문을 모을 폴더를 정해 주세요] 버튼 하나. 누르면 폴더를 고른다."""
+    """[공문을 저장할 폴더 고르기] 버튼 하나. 누르면 폴더를 고른다."""
 
     def __init__(self, parent=None, note=''):
         super().__init__(parent, Qt.Dialog | Qt.WindowCloseButtonHint)
@@ -55,7 +55,7 @@ class FolderDialog(QDialog):
             lb.setFont(_ui_font(10))
             lb.setAlignment(Qt.AlignCenter)
             v.addWidget(lb)
-        self.btn = _primary_button('  공문을 모을 폴더를 정해 주세요')
+        self.btn = _primary_button('  공문을 저장할 폴더 고르기')
         self.btn.setFont(_ui_font(11.5, QFont.DemiBold))
         self.btn.setIcon(menu_style.line_icon('ph.folder-open', P.PRIMARY_TEXT))
         self.btn.setIconSize(QSize(px(20), px(20)))

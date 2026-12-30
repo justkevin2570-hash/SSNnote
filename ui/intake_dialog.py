@@ -271,14 +271,14 @@ class ItemRow(QWidget):
         chips.addWidget(self.chip)
         chips.addStretch()
         v.addLayout(chips)
-        self.files = QWidget()                           # 낼 파일: 받은 서식은 눌러서 바로 연다
+        self.files = QWidget()                           # 제출할 파일: 받은 서식은 눌러서 바로 연다
         fv = QVBoxLayout(self.files)
         fv.setContentsMargins(0, px(3), 0, 0)
         fv.setSpacing(px(3))
         if self.submits:
-            fv.addWidget(_label(f'낼 파일 {len(self.submits)}개', 9, P.MUTED, QFont.DemiBold))
+            fv.addWidget(_label(f'제출할 파일 {len(self.submits)}개', 9, P.MUTED, QFont.DemiBold))
         elif not item.event:
-            fv.addWidget(_label('낼 파일: 정해진 서식을 찾지 못했어요', 9))
+            fv.addWidget(_label('제출할 파일: 정해진 서식을 찾지 못했어요', 9))
         for x in self.submits:
             fv.addWidget(self._file_row(x))
         v.addWidget(self.files)
@@ -519,14 +519,10 @@ class IntakePane(QWidget):
         c.v.addWidget(_pair(left, p.dest_ev))
         lv.addWidget(c)
 
-        if self._files or r.attach_names:
-            c = _Card('붙임', ask=not r.attach_ok)
-            for f in self._files[:12]:
-                why = next((w for n, w in p.unread if n == os.path.basename(f)), '')
-                lb = _label('·  ' + os.path.basename(f) + (f'   (읽지 못했어요: {why})' if why else ''), 9.5, P.TEXT)
-                c.v.addWidget(lb)
-            if len(self._files) > 12:
-                c.note(f'외 {len(self._files) - 12}개')
+        if p.unread or not r.attach_ok:                  # 붙임은 문제가 있을 때만 알린다
+            c = _Card('붙임을 확인해 주세요', ask=True)
+            for name, why in p.unread[:12]:
+                c.v.addWidget(_label(f'·  {name}   (읽지 못했어요: {why})', 9.5, P.TEXT))
             if not r.attach_ok:
                 c.note(r.attach_note)
             if p.unread:
@@ -661,9 +657,6 @@ class IntakePane(QWidget):
             tid = db.add_task(self._window_id, it.name, it.when, recurrence=it.recurrence if it.when else '',
                               notes='\n'.join(note), related_no=no)
             ids.append(tid)
-            files = [self._path] + (self._files if i == 0 else list(dict.fromkeys(
-                f for f in [it.ev.path if it.ev else ''] + [x.path for x in row.submits] if f not in ('', self._path))))
-            db.set_task_attachments(tid, json.dumps([at(f) for f in files], ensure_ascii=False))
             if row.submits and it.when:
                 db.set_task_submits(tid, json.dumps([dict(x.as_dict(), path=at(x.path) if x.path else '') for x in row.submits],
                                                     ensure_ascii=False))

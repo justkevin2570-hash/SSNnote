@@ -1323,7 +1323,7 @@ class TaskRow(QWidget):
         return bool(self._attachments or self._submits)
 
     def _received(self) -> list:
-        """붙임 가운데 「낼 파일」에 이미 보이는 서식을 뺀 것."""
+        """붙임 가운데 「제출할 파일」에 이미 보이는 서식을 뺀 것."""
         mine = {os.path.normcase(x['path']) for x in self._submits if x['path'] and not x['where']}
         return [p for p in self._attachments if os.path.normcase(p) not in mine]
 
@@ -1411,11 +1411,11 @@ class TaskRow(QWidget):
             return
         got = self._received()
         if self._submits:
-            self._attach_layout.addWidget(self._attach_header(f'낼 파일 {len(self._submits)}개', strong=True))
+            self._attach_layout.addWidget(self._attach_header(f'제출할 파일 {len(self._submits)}개', strong=True))
             for x in self._submits:
                 self._attach_layout.addWidget(self._make_submit_row(x))
         if got:
-            self._attach_layout.addWidget(self._attach_header(f'받은 파일 {len(got)}개' if self._submits else f'붙임파일 {len(got)}개'))
+            self._attach_layout.addWidget(self._attach_header(f'붙임파일 {len(got)}개'))
         for p in got:
             self._attach_layout.addWidget(self._make_attach_row(p))
         self._refresh_attach_btn()
@@ -1430,7 +1430,7 @@ class TaskRow(QWidget):
         return header
 
     def _make_submit_row(self, x):
-        """낼 파일 한 줄: 누르면 그 파일이 열린다. 받은 서식이 없으면 내 PC의 파일을 이어 둔다."""
+        """제출할 파일 한 줄: 누르면 그 파일이 열린다. 받은 서식이 없으면 내 PC의 파일을 이어 둔다."""
         name = x['name'] + (f" ({x['where']})" if x['where'] else '')
         row = self._file_row(name, lambda: self._open_attachment(x['path']) if x['path'] else self._link_submit(x),
                              lambda: (self._submits.remove(x), self._submits_changed()),
@@ -1444,7 +1444,7 @@ class TaskRow(QWidget):
         b.setCursor(Qt.PointingHandCursor)
         b.setFont(pr_font(round(10 * s)))
         b.setFixedSize(b.fontMetrics().horizontalAdvance(b.text()) + px(12), b.fontMetrics().height() + px(4))
-        b.setToolTip('이 파일이 있는 폴더 열기 (에듀파인에 올릴 때)' if x['path'] else '낼 파일을 골라 이 업무에 넣어 두기')
+        b.setToolTip('이 파일이 있는 폴더 열기 (에듀파인에 올릴 때)' if x['path'] else '제출할 파일을 골라 이 업무에 넣어 두기')
         b.setStyleSheet(f'QPushButton {{ border: 1px solid {tc("rgba(0,0,0,0.22)")}; border-radius: 4px; background: transparent; color: {tct("#444")}; padding: 0; }}'
                         f'QPushButton:hover {{ background: {tc("rgba(0,0,0,0.07)")}; }}')
         b.clicked.connect(lambda: self._show_in_folder(x['path']) if x['path'] else self._link_submit(x))
@@ -1463,8 +1463,8 @@ class TaskRow(QWidget):
 
     def _link_submit(self, x):
         from PyQt5.QtWidgets import QFileDialog
-        start = x['path'] or next(iter(self._attachments), '')
-        f, _ = QFileDialog.getOpenFileName(self.window(), f"낼 파일 고르기 — {x['name']}", os.path.dirname(start))
+        start = x['path'] or next((y['path'] for y in self._submits if y['path']), '')
+        f, _ = QFileDialog.getOpenFileName(self.window(), f"제출할 파일 고르기 — {x['name']}", os.path.dirname(start))
         if f:
             x['path'], x['where'] = os.path.normpath(f), ''
             self._submits_changed()

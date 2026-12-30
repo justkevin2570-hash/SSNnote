@@ -138,7 +138,7 @@ def test_button_processes_many(win, tmp_path):  # noqa: F811
     assert [n for n in os.listdir(root) if n.startswith(S)] == [f'{S}-2_본문_자료 제출.odt']
     ts = db.get_tasks(w.window_id)
     assert ts and all('-1(' in t['related_no'] for t in ts)
-    assert all(os.path.isfile(f) and F.DONE in f for t in ts for f in json.loads(t['attachments']))   # 붙임은 옮긴 자리로
+    assert all(json.loads(t['attachments']) == [] for t in ts)          # 받은 파일은 업무에 늘어놓지 않는다
     assert w.btn_intake.count == 1 and '1건은 아직' in w.findChildren(_Toast)[-1].text()
     d = _press(w, app)                                                # 남은 것은 「업무로 넣지 않기」로도 정리
     assert not d.btn_add.isEnabled()
@@ -207,7 +207,7 @@ def test_folder_setup_and_menu(win, tmp_path, monkeypatch):  # noqa: F811
     w.btn_intake._menu.close()
     pick = lambda path: monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a: path)
     d = U.FolderDialog(w)                                             # 버튼 하나만, 누르면 폴더 고르기
-    assert d.btn.text().strip() == '공문을 모을 폴더를 정해 주세요'
+    assert d.btn.text().strip() == '공문을 저장할 폴더 고르기'
     pick('')
     d.btn.click()
     assert d.result() == 0 and F.folder() == str(tmp_path / '공문')
@@ -240,7 +240,7 @@ def test_files_to_submit(win, tmp_path, monkeypatch):  # noqa: F811
     assert F.DONE in got[0]['path'] and os.path.isfile(got[0]['path']) and got[1]['path'] == ''
     r = next(x for x in w.task_list_widget.findChildren(TaskRow) if x.task['id'] == t['id'])
     r._toggle_attach()
-    assert len(r._submits) == 2 and len(r._received()) == 2 and r._attach_area_height() > 0
+    assert len(r._submits) == 2 and r._received() == [] and r._attach_area_height() > 0
     opened = []
     monkeypatch.setattr(r, '_open_attachment', opened.append)
     r._make_submit_row(r._submits[0]).findChildren(QPushButton)[0].click()
