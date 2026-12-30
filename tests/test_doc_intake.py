@@ -320,3 +320,12 @@ def test_nameless_office_is_asked():
     d = I.find_dest('지역 교육지원청으로 공문 제출', '인사과-1(2026. 1. 2.)', '△△교육청')
     assert d[0] == '교육지원청' and not d[1] and '△△교육청 인사과' in d[3]
     assert I.find_dest('기한 내 도교육청에 제출', '인사과-1(2026. 1. 2.)', '△△교육청')[:2] == ('△△교육청 인사과', True)
+
+
+@pytest.mark.parametrize('title, name', [
+    ('[안내, 제출] 2027학년도 동아리 강사 지원 계획 안내 및 신청 안내', '2027학년도 동아리 강사 지원 신청'),
+    ('연수 운영 안내 및 참가 신청 요청', '연수 운영 참가 신청'),
+    ('[제출] 2027년 정보공시 자료 제출 안내', '2027년 정보공시 자료 제출'),
+    ('인정번호 알림', '인정번호 알림')])
+def test_task_name_keeps_the_action(title, name):
+    assert I.task_name(title) == name
