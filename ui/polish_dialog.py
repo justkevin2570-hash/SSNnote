@@ -1,6 +1,6 @@
 """ui/polish_dialog.py — 공문 다듬기 창: 왼쪽 원래 글 · 오른쪽 다듬은 글(고칠 수 있음).
 
-[서식만]은 AI 없이 바로 고친 것, [문장까지]는 눌렀을 때만 AI가 문장도 다듬는다.
+서식은 AI 없이 바로 고치고, AI가 켜져 있으면 이어서 문장도 다듬는다 ([서식만]을 누르면 멈춤).
 날짜 · 번호 같은 값이 달라지면 붉게 칠하고 아래에 적는다. [적용]을 눌러야 본문이 바뀐다.
 """
 from PyQt5.QtCore import Qt
@@ -18,9 +18,9 @@ class PolishDialog(QDialog):
     _INS = QColor('#DCFCE7')      # 다듬은 글에서 새로 들어간 단어
     _BAD = QColor('#FBC4BC')      # 달라진 값
 
-    def __init__(self, original, parent=None, fix=None, ask=None, sentences=False):
+    def __init__(self, original, parent=None, fix=None, ask=None):
         """fix(글) -> (서식을 고친 글, 알려 줄 말 목록).
-        ask(글, 끝나면 fn(글), 안 되면 fn(까닭)) -> 멈추기 함수. sentences: 열자마자 [문장까지]."""
+        ask(글, 끝나면 fn(글), 안 되면 fn(까닭)) -> 멈추기 함수. 없으면(AI 꺼짐) 서식만."""
         super().__init__(parent)
         import document_editor as E
         C = E.C
@@ -55,6 +55,8 @@ class PolishDialog(QDialog):
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, m=mode: self.set_mode(m))
             top.addWidget(b)
+            if ask is None:
+                b.hide()
         v.addLayout(top)
 
         cols = QHBoxLayout()
@@ -94,7 +96,7 @@ class PolishDialog(QDialog):
         E.keep_light(self)
         self._show('format')
         self._btn_apply.setFocus()
-        if sentences:
+        if ask is not None:
             self.set_mode('sentence')
 
     def result_text(self) -> str:
@@ -125,7 +127,7 @@ class PolishDialog(QDialog):
         self._right.setReadOnly(True)
         self._buttons()
         self._mark()
-        stop = self._ask(source, lambda t: self._done(turn, source, t), lambda why: self._failed(turn, why)) if self._ask else None
+        stop = self._ask(source, lambda t: self._done(turn, source, t), lambda why: self._failed(turn, why))
         if self._stop is not None and turn == self._turn:            # 바로 답이 온 것이 아니면
             self._stop = stop or (lambda: None)
 

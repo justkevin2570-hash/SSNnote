@@ -149,7 +149,7 @@ def test_polish_selection_sends_only_the_selection_and_applies(win, fake_ai, mon
     win.editor.setPlainText('첫 줄\n교무회의를 개최함\n끝.')
     _select(win, '교무회의를 개최함')
     _FakeAI.reply = '교무회의를 개최하고자 함'
-    win.polish(sentences=True)
+    win.polish()
     prompt, system, structured = _FakeAI.seen[-1]
     assert '교무회의를 개최함' in prompt and '첫 줄' not in prompt
     assert system == POLISH_SYSTEM and structured is False
@@ -159,7 +159,7 @@ def test_polish_selection_sends_only_the_selection_and_applies(win, fake_ai, mon
 def test_no_selection_polishes_whole_body(win, fake_ai):
     win.editor.setPlainText('본문 전체 글입니다.  끝.')
     _FakeAI.reply = '본문 전체 글임.  끝.'
-    win.polish(sentences=True)
+    win.polish()
     assert win.editor.toPlainText() == '본문 전체 글임.  끝.'
 
 
@@ -167,7 +167,7 @@ def test_rejected_in_dialog_keeps_body(win, fake_ai):
     win.editor.setPlainText('원래 글입니다.')
     _FakeAI.reply = '고친 글임.'
     fake_ai['ok'] = False
-    win.polish(sentences=True)
+    win.polish()
     assert win.editor.toPlainText() == '원래 글입니다.' and not win.editor.isReadOnly()
 
 
@@ -177,23 +177,24 @@ def test_privacy_mask_is_sent_hidden_and_restored(win, fake_ai):
     win.editor.setPlainText(text)
     masked, _ = mask_for_ai(text)
     _FakeAI.reply = masked.replace('입니다', '임')
-    win.polish(sentences=True)
+    win.polish()
     prompt = _FakeAI.seen[-1][0]
     assert '1234' not in prompt and '010-****-5678' in prompt        # 보낼 때는 가려짐
     assert win.editor.toPlainText() == '연락처 010-1234-5678 임.  끝.'      # 적용할 때 원래 값으로
 
 
-def test_ai_off_keeps_format_result_and_says_so(win, fake_ai):
+def test_ai_off_fixes_format_and_hides_the_switch(win, fake_ai):
     import ai_client as ai
     ai.save_ai_mode('none')
     win.editor.setPlainText('일시: 2027.1.8.  끝.')
-    dlg = _open(win, sentences=True)
-    assert _FakeAI.seen == [] and '꺼져' in dlg._note.text()
-    assert dlg.btn_format.isChecked() and dlg.result_text() == '일시: 2027. 1. 8.  끝.'
+    dlg = _open(win)
+    assert _FakeAI.seen == [] and dlg._note.text() == '' and not dlg.waiting()
+    assert dlg.btn_format.isHidden() and dlg.btn_sentence.isHidden()
+    assert dlg.result_text() == '일시: 2027. 1. 8.  끝.'
     dlg.close()
 
 
-def _open(win, sentences=False):
+def _open(win):
     """win.polish가 여는 창을 실행 대신 돌려받는다."""
     import document_editor as de
     got = []
@@ -201,33 +202,40 @@ def _open(win, sentences=False):
         m.setattr(de.PolishDialog, 'exec_', lambda self: got.append(self) or de.QDialog.Rejected, raising=False)
         de.PolishDialog.deleteLater = lambda self: None
         try:
-            win.polish(sentences=sentences)
+            win.polish()
         finally:
             del de.PolishDialog.deleteLater          # 물려받은 원래 것으로
     return got[0]
 
 
-def test_format_first_then_sentences_only_when_asked(win, fake_ai):
+def test_format_shows_at_once_and_sentences_follow(win, fake_ai):
     win.editor.setPlainText('1. 2027.1.8. 오후 4시 30분까지 보내주면 됩니다.')
+    _FakeAI.reply = None
     dlg = _open(win)
-    assert _FakeAI.seen == [] and dlg.btn_format.isChecked()          # 열 때는 AI를 부르지 않음
-    fixed = dlg.result_text()
-    assert '2027. 1. 8.' in fixed and '16:30' in fixed and fixed.endswith('  끝.') and dlg._note.text() == ''
-    _FakeAI.reply = '1. 2027.1.8. 16:30까지 제출하여 주시기 바랍니다.  끝.'
-    dlg.set_mode('sentence')
-    assert fixed in _FakeAI.seen[-1][0]                               # 서식을 고친 글을 보냄
-    assert '2027. 1. 8.' in dlg.result_text() and '바랍니다' in dlg.result_text()     # AI 답도 서식에 맞춤
+    fixed = dlg.result_text()                                         # 기다리는 동안에는 서식을 고친 글
+    assert '2027. 1. 8.' in fixed and '16:30' in fixed and fixed.endswith('  끝.')
+    assert dlg.waiting() and dlg.btn_sentence.isChecked() and not dlg.btn_sentence.isHidden()
+    assert len(_FakeAI.seen) == 1 and fixed in _FakeAI.seen[-1][0]    # 누르지 않아도 AI에, 서식을 고친 글을
+    win._polish_threads[-1].finished_signal.emit('1. 2027.1.8. 16:30까지 제출하여 주시기 바랍니다.  끝.')
+    polished = dlg.result_text()
+    assert '2027. 1. 8.' in polished and '바랍니다' in polished           # AI 답도 서식에 맞춤
     dlg.set_mode('format')
     assert dlg.result_text() == fixed
     dlg.set_mode('sentence')
-    assert len(_FakeAI.seen) == 1                                     # 다시 부르지 않음
+    assert dlg.result_text() == polished and len(_FakeAI.seen) == 1
     dlg.close()
+    again = _open(win)                                                # 같은 글을 다시 열면 앞서 받은 답
+    assert again.result_text() == polished and not again.waiting() and len(_FakeAI.seen) == 1
+    again.close()
+    win.editor.setPlainText('1. 다른 글  끝.')
+    _open(win).close()
+    assert len(_FakeAI.seen) == 2
 
 
 def test_waiting_blocks_apply_and_switching_back_stops(win, fake_ai):
     win.editor.setPlainText('회의를 개최함  끝.')
     _FakeAI.reply = None
-    dlg = _open(win, sentences=True)
+    dlg = _open(win)
     assert dlg.waiting() and not dlg._btn_apply.isEnabled() and dlg._right.isReadOnly()
     late = win._polish_threads[-1]
     dlg.set_mode('format')
@@ -245,9 +253,10 @@ def test_waiting_blocks_apply_and_switching_back_stops(win, fake_ai):
 def test_selection_only_is_fixed_and_edges_kept(win, fake_ai):
     win.editor.setPlainText('가 2027.1.8. 나\n나 2027.1.9. 다\n마지막 줄')
     _select(win, '나 2027.1.9. 다\n')
-    dlg = _open(win)
-    assert dlg.result_text() == '나 2027. 1. 9. 다\n'                   # 고르지 않은 곳에 「끝.」을 달지 않음
     _FakeAI.reply = '나 2027. 1. 9. 라'
+    dlg = _open(win)
+    dlg.set_mode('format')
+    assert dlg.result_text() == '나 2027. 1. 9. 다\n'                   # 고르지 않은 곳에 「끝.」을 달지 않음
     dlg.set_mode('sentence')
     assert dlg.result_text() == '나 2027. 1. 9. 라\n'
     dlg.close()
@@ -271,7 +280,7 @@ def test_changed_facts_marks_values_not_style():
 def test_dialog_warns_in_red_when_a_date_changes(win, fake_ai):
     win.editor.setPlainText('2027. 1. 8.까지 제출함.  끝.')
     _FakeAI.reply = '2027. 1. 9.까지 제출 바람.  끝.'
-    dlg = _open(win, sentences=True)
+    dlg = _open(win)
     assert dlg._note.text() == '날짜가 달라졌어요: 2027. 1. 8. → 2027. 1. 9.'
     dlg._right.setPlainText('2027. 1. 8.까지 제출 바람.  끝.')            # 직접 고치면 사라짐
     assert dlg._note.text() == ''

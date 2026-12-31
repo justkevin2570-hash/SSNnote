@@ -2557,13 +2557,13 @@ class DocumentEditorWindow(QMainWindow):
         first = menu.actions()[0] if menu.actions() else None
         act = QAction('선택 부분 다듬기  (선택이 없으면 본문 전체)', menu)
         act.setEnabled(bool(self.editor.toPlainText().strip()))
-        act.triggered.connect(lambda: self.polish(sentences=True))
+        act.triggered.connect(lambda: self.polish())
         menu.insertAction(first, act)
         menu.insertSeparator(first)
         menu.exec_(self.editor.mapToGlobal(pos))
 
-    def polish(self, sentences=False):
-        """선택한 글(없으면 본문 전체)의 서식을 고치고, 창에서 [문장까지]를 누르면 AI가 문장도 다듬는다. [적용]해야 바뀐다."""
+    def polish(self):
+        """선택한 글(없으면 본문 전체)의 서식을 고치고, AI가 켜져 있으면 이어서 문장도 다듬는다. [적용]해야 바뀐다."""
         if self._ai_busy():
             return
         import doc_format
@@ -2575,20 +2575,20 @@ class DocumentEditorWindow(QMainWindow):
             self.statusBar().showMessage('다듬을 글이 없어요. 본문을 먼저 써 주세요.')
             return
         dlg = PolishDialog(text, self, fix=lambda t: doc_format.fix_range(body[:start] + t + body[end:], start, start + len(t)),
-                           ask=self._ask_polish, sentences=sentences)
+                           ask=self._ask_polish if load_ai_mode() != 'none' else None)
         if dlg.exec_() == QDialog.Accepted and dlg.result_text() != text:
             self._apply_polish(start, end, text, dlg.result_text())
         dlg.deleteLater()
 
     def _ask_polish(self, text, done, failed):
         """AI에게 문장 다듬기를 맡긴다. 끝나면 done(글), 안 되면 failed(까닭). 멈추는 함수를 돌려준다."""
-        if load_ai_mode() == 'none':
-            failed('AI가 꺼져 있어요. 공문창 위쪽 [AI 꺼짐 · 연결하기]에서 연결해 주세요.')
+        title = self.title_input.text().strip()
+        if getattr(self, '_polish_last', (None,))[0] == (title, text):      # 같은 글이면 앞서 받은 답을 다시
+            done(self._polish_last[1])
             return None
         masked = text
         if masking_required():
             masked, _ = mask_for_ai(text)               # 가린 채로 보내고, 답이 오면 되살린다 (doc_polish)
-        title = self.title_input.text().strip()
         examples = []
         try:
             docs = get_official_documents()
@@ -2598,7 +2598,11 @@ class DocumentEditorWindow(QMainWindow):
         except Exception:
             pass
 
+        stopped = []
+
         def finished(result):
+            if stopped:                                  # 멈춘 뒤 온 답은 쓰다 만 것일 수 있어 버린다
+                return
             got = (result or '').strip()
             if not got:
                 return failed('AI가 빈 답을 보냈어요. 다시 눌러 주세요.')
@@ -2606,6 +2610,7 @@ class DocumentEditorWindow(QMainWindow):
             if not ok:
                 return failed('가린 개인정보를 되살릴 수 없어 문장은 다듬지 못했어요.')
             lead, tail = text[:len(text) - len(text.lstrip())], text[len(text.rstrip()):]
+            self._polish_last = ((title, text), lead + got + tail)
             done(lead + got + tail)                      # 선택한 글 앞뒤의 빈칸 · 줄바꿈은 그대로
 
         thread = AiStreamThread(
@@ -2616,7 +2621,11 @@ class DocumentEditorWindow(QMainWindow):
         thread.finished_signal.connect(finished)
         thread.error_signal.connect(lambda msg: failed(f'문장을 다듬지 못했어요: {msg}'))
         thread.start()
-        return thread.stop
+
+        def stop():
+            stopped.append(True)
+            thread.stop()
+        return stop
 
     def _apply_polish(self, start, end, original, new_text) -> bool:
         if self.editor.toPlainText()[start:end] != original:
