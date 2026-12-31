@@ -583,3 +583,30 @@ def test_choose_between_two_departments(win, tmp_path):  # noqa: F811
         time.sleep(.02)
     assert any('제출할 곳: ○○교육지원청 행정과' in t['notes'] for t in db.get_tasks(w.window_id))
     assert d.pane is not first and not d.btn_add.isEnabled()
+
+
+def test_title_bar_stays_on_screen_and_window_can_be_dragged(win, tmp_path):  # noqa: F811
+    """업무창이 화면 맨 위에 있어도 제목 줄이 화면 밖으로 나가지 않고, 빈 곳을 끌어도 움직인다."""
+    from PyQt5.QtCore import QEvent, QPoint, Qt
+    from PyQt5.QtGui import QMouseEvent
+    from PyQt5.QtWidgets import QApplication
+    w, app, db = win
+    for n in (98, 99):
+        official(tmp_path / '공문', n)
+    w.move(40, 0)
+    d = _press(w, app)
+    app.processEvents()
+    a = QApplication.primaryScreen().availableGeometry()
+    assert d.geometry().top() >= a.top() + 20 and d.geometry().bottom() <= a.bottom() + 1
+    d.move(40, -60)
+    d._keep_bar()
+    assert d.frameGeometry().top() >= a.top()
+
+    def send(kind, at, buttons):
+        p = d.lbl_count.mapFromGlobal(at)
+        QApplication.sendEvent(d.lbl_count, QMouseEvent(kind, p, d.windowHandle().mapFromGlobal(at), at, Qt.LeftButton if kind != QEvent.MouseMove else Qt.NoButton, buttons, Qt.NoModifier))
+    old, at = d.pos(), d.lbl_count.mapToGlobal(QPoint(3, 3))
+    send(QEvent.MouseButtonPress, at, Qt.LeftButton)
+    send(QEvent.MouseMove, at + QPoint(50, 30), Qt.LeftButton)
+    send(QEvent.MouseButtonRelease, at + QPoint(50, 30), Qt.NoButton)
+    assert d.pos() == old + QPoint(50, 30)

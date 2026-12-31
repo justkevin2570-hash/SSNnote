@@ -13,7 +13,7 @@ from datetime import date
 from PyQt5.QtCore import QDate, QEasingCurve, QLocale, QPoint, QPropertyAnimation, Qt, QTime, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter
 from PyQt5.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QDateEdit, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                             QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QTextBrowser, QTimeEdit, QVBoxLayout, QWidget)
+                             QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QStyle, QTextBrowser, QTimeEdit, QVBoxLayout, QWidget)
 
 from .calendar_view import _DARK, _plain_tip, _ui_font
 from .common import fit_to_screen, icon_png, px
@@ -1071,6 +1071,7 @@ class IntakeDialog(QDialog):
         self.result_text = ''
         self.added, self.docs, self.filed = 0, 0, 0      # 넣은 업무 · 업무로 넣은 공문 · 파일만 정리한 공문
         self._ready_at = 0
+        self._grab = None                                # 끌어서 옮기는 중이면 잡은 자리
         self.setStyleSheet(
             f"QDialog, QStackedWidget {{ background: {P.BG}; }} QLabel {{ background: transparent; color: {P.TEXT}; }}"
             f"QScrollArea, QWidget#Inner {{ background: transparent; border: none; }}"
@@ -1171,10 +1172,38 @@ class IntakeDialog(QDialog):
         need = max([p.needed_height(inner) for p in self.panes if isinstance(p, IntakePane)][:self.queue.MOST] or [0])
         if self.many:
             need = max(need, self.queue.full_height() + px(80) + (px(30) if self.left else 0))
-        h = max(px(420), min(need + self.foot.sizeHint().height() + px(4), int(a.height() * .88)))
+        bar = self._bar()
+        h = max(px(420), min(need + self.foot.sizeHint().height() + px(4), int(a.height() * .88), a.height() - bar))
         c = self._memo.frameGeometry().center()
         x, y, w, h = fit_to_screen(c.x() - w // 2, c.y() - h // 2, w, h)
-        self.setGeometry(x, y, w, h)
+        self.setGeometry(x, max(y, a.top() + bar), w, h)     # 이 자리는 제목 줄을 뺀 안쪽이라, 제목 줄만큼 내려야 잡고 옮길 수 있다
+
+    def _bar(self):
+        """창 제목 줄의 높이 (띄우기 전에는 어림값)."""
+        got = self.geometry().top() - self.frameGeometry().top() if self.isVisible() else 0
+        return got or max(px(32), self.style().pixelMetric(QStyle.PM_TitleBarHeight) + px(8))
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        QTimer.singleShot(0, self._keep_bar)
+
+    def _keep_bar(self):
+        """제목 줄이 화면 위로 나가 있으면 내린다."""
+        scr = QApplication.screenAt(self.geometry().center()) or QApplication.primaryScreen()
+        out = scr.availableGeometry().top() - self.frameGeometry().top()
+        if out > 0:
+            self.move(self.x(), self.y() + out)
+
+    # 제목 줄이 아니어도 빈 곳을 잡고 끌면 창이 움직인다
+    def mousePressEvent(self, e):
+        self._grab = e.globalPos() - self.pos() if e.button() == Qt.LeftButton else None
+
+    def mouseMoveEvent(self, e):
+        if self._grab is not None and e.buttons() & Qt.LeftButton:
+            self.move(e.globalPos() - self._grab)
+
+    def mouseReleaseEvent(self, e):
+        self._grab = None
 
     @property
     def pane(self):
