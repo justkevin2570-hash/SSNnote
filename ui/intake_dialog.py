@@ -644,6 +644,15 @@ class IntakePane(QWidget):
         lv.addSpacing(px(8))
         h = QHBoxLayout()
         h.setSpacing(px(18))
+        only = self._only = _Proof(p.only_ev) if p.only and not self.info and not self.entry.own else None
+        self.btn_only = only and only.btn                # 꼭 내지 않아도 되는 공문: 누르면 그렇게 적힌 원문
+        if only:
+            only.btn.setText(p.only)
+            only.btn.setFont(_ui_font(10.5, QFont.Bold))
+            paint(only.btn, lambda: f"QPushButton {{ border: none; background: transparent; color: {_c('ASK')}; padding: 0; text-align: left; }}"
+                                    f"QPushButton:hover, QPushButton:focus {{ text-decoration: underline; }}")
+            only.v.setContentsMargins(0, px(8), 0, 0)
+            h.addWidget(only.btn)
         h.addStretch()
         b = _link('공문 전체 보기')
         b.setToolTip(_plain_tip(r.title))
@@ -653,6 +662,8 @@ class IntakePane(QWidget):
         self.btn_more.clicked.connect(self._add_own)
         h.addWidget(self.btn_more)
         lv.addLayout(h)
+        if only:
+            lv.addWidget(only)
         lv.addSpacing(px(8))
 
         t = self._form = _Table()                        # 위 표: 공문 내용

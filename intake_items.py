@@ -63,6 +63,8 @@ class Plan:
     if_needed: list = field(default_factory=list)     # 해당할 때만 내는 서식 (취소원 등) [Submit]
     gist: list = field(default_factory=list)   # 핵심 요약 [(내용 · 할 일 · 대상 …, 글)]. 자신 없으면 빈 목록
     gist_ev: Evidence = None
+    only: str = ''                             # 꼭 내지 않아도 되는 공문이면 '희망하는 학교만' 등
+    only_ev: Evidence = None
 
 
 @dataclass
@@ -460,6 +462,11 @@ def build(doc, r, path='', attached=None) -> Plan:
                for n in sorted(r.form_nos) for f in [_file_of(n, r.attach_names, files)] if f]
         if own:
             plan.main_submits, plan.materials = own, [x.name for x in own]
+    if not doc.draft and any(it.when or it.pick for it in items if not it.event):
+        for i, line in enumerate(L):
+            said, mark = only_if(line)
+            if said and (not plan.only or said == WISH_SCHOOL != plan.only or plan.only == IF_NONE != said):     # 희망이 해당 없음보다 먼저
+                plan.only, plan.only_ev = said, evidence(L, i, [mark], '공문 본문', path, around=False)
     _, rows, lines = doc_gist.gist(r.body, doc.received)
     if rows and region and len(rows) < 4 and not any(k == '일시' for k, _ in rows):      # 표에서 고른 우리 지역의 일시 · 장소
         rows.append(('일시', f"{region.group} {region.cell}{', ' + region.place if region.place else ''}"))
@@ -494,6 +501,30 @@ def build(doc, r, path='', attached=None) -> Plan:
     else:
         plan.dest_why = '찾지 못했어요. 필요하면 적어 주세요'
     return plan
+
+
+# ── 꼭 내지 않아도 되는 공문 ──
+WISH_SCHOOL, WISH, IF_NONE = '희망하는 학교만', '희망하는 경우만', '해당 없으면 내지 않아도 돼요'
+_DO = r'(?:신청|제출|지원|참여|참가|응모|등록|회신|보고)'
+_WANT = r'(?:희망\s*(?:하는|하시는)?|원하(?:는|시는))'
+_WISH_WHO = re.compile(_WANT + r'\s*(?P<who>학교|(?:[가-힣]{2,6})?기관(?:\s*,\s*법인)?(?:\s*(?:및|·|,)\s*단체)?|교(?=에서|는|에\s*한)|(?:단위\s*)?(?:연구회|동아리|교직원|교원|교사|선생님|팀|분|자))'
+                       r'(?:\([^)]*\))?\s*(?:에서는|에서|께서는|에\s*한해|에\s*한하여|만|는|은|가|이)(?=[\s,])[^\t]{0,60}?' + _DO)
+_WISH_TO = re.compile(r'(?:대\s*상|제\s*출\s*기\s*관)\s*(?:[:：]|\t)[^\t]{0,30}?' + _WANT + r'\s*(?P<who>학교|기관|교(?![가-힣]))')
+_WISH_IF = re.compile(r'(?:희망\s*(?:시(?=[\s,에])|할\s*경우|하는\s*경우|하면)|원하(?:면|는\s*경우|실\s*경우))[^\t]{0,40}?' + _DO)
+_NONE = re.compile(r'해당\s*(?:사항|자|학생|교사)?\s*(?:이|가)?\s*없[^\t]{0,14}?(?:간주|생략|제출\s*(?:하지|안)\s*(?:않|아니|함|해)|미\s*제출(?!\s*시))')
+_NONE_TOO = re.compile(r'없[^\t]{0,10}?(?:에도|라도|더라도|도)\s*[^\t]{0,12}?(?:제출|회신|보고)(?!\s*(?:생략|하지|안))')
+
+
+def only_if(line):
+    """줄에서 「희망하는 곳만」 · 「해당 없으면 안 냄」을 찾는다 → (보일 말, 근거 글자). 없으면 ('', '')."""
+    for pat in (_WISH_WHO, _WISH_TO):
+        if m := pat.search(line):
+            return (WISH_SCHOOL if m['who'] in ('학교', '교') else WISH), m.group()
+    if m := _WISH_IF.search(line):
+        return WISH, m.group()
+    if (m := _NONE.search(line)) and not _NONE_TOO.search(line):
+        return IF_NONE, m.group()
+    return '', ''
 
 
 _ONLY_IF = re.compile(r'취소|포기|철회|이의\s*신청|정정\s*(?:신청|요청)')

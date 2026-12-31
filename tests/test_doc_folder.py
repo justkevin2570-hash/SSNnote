@@ -698,3 +698,25 @@ def test_title_bar_stays_on_screen_and_window_can_be_dragged(win, tmp_path, monk
     send(QEvent.MouseMove, at + QPoint(50, 30), Qt.LeftButton)
     send(QEvent.MouseButtonRelease, at + QPoint(50, 30), Qt.NoButton)
     assert d.pos() == old + QPoint(50, 30)
+
+
+def test_only_if_you_want_is_told_under_title(win, tmp_path):  # noqa: F811
+    """꼭 내지 않아도 되는 공문: 제목 아래에 붉은 글씨, 누르면 원문. 체크는 그대로 둔다."""
+    at = next(i for i, l in enumerate(DOC) if l.startswith('P:2. '))
+    wish = DOC[:at + 1] + ['P:  ※ 지원을 희망하는 학교에서는 기한 내에 제출하여 주시기 바랍니다.'] + DOC[at + 1:]
+    _, d = _drop(*win[:2], [official(tmp_path, 1, lines=wish)])
+    p = d.pane
+    assert p.btn_only.text() == '희망하는 학교만' and p.btn_only.isVisible()
+    assert all(r.cb.isChecked() for r in p.rows if not r.item.event) and d.btn_add.isEnabled()
+    assert p._only.isHidden()
+    p.btn_only.click()
+    assert p._only.isVisible() and '희망하는 학교에서는' in p._only.snip.body.text()
+    p.btn_only.click()
+    assert p._only.isHidden()
+    d.close()
+
+
+def test_ordinary_document_has_no_such_words(win, tmp_path):  # noqa: F811
+    _, d = _drop(*win[:2], [official(tmp_path, 1)])
+    assert d.pane.btn_only is None
+    d.close()

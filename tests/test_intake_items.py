@@ -231,3 +231,21 @@ def test_forms_inside_a_plan_go_to_matching_task():
     assert [f.name for f in M.submits_for(first, p)] == ['동아리 운영 신청서']
     assert [f.name for f in M.submits_for(later, p)] == ['동아리 운영 결과 보고서']
     assert '결과 보고서 1부' in json.loads(M.draft_for(later, p, ''))['body']
+
+
+@pytest.mark.parametrize('line, said', [
+    ('2. 지원 계획을 안내하니, 지원을 희망하는 학교에서는 관련 자료를 기한 내에 제출하여 주시기 바랍니다.', M.WISH_SCHOOL),
+    ('  - 신청을 원하는 학교는 서식을 작성하여 제출', M.WISH_SCHOOL), ('  가. 신청 대상: 희망 학교', M.WISH_SCHOOL),
+    ('2. 희망교에서는 붙임을 작성하여 신청하시기 바랍니다.', M.WISH_SCHOOL),
+    ('2. 각 학교에서는 희망 연구회가 기한 내 신청할 수 있도록 안내하여 주시기 바랍니다.', M.WISH),
+    ('  - 참여를 희망하는 교사는 링크로 신청', M.WISH), ('  ※ 희망 시 1. 8.까지 신청', M.WISH),
+    ('  ※ 기한 내 미제출 시 “해당 없음”으로 간주', M.IF_NONE), ('  ※ 해당없는 경우 제출 생략', M.IF_NONE),
+    ('  ※ 해당 사항이 없으면 제출하지 않음', M.IF_NONE),
+    ('2. 참여를 희망하는 기관, 법인 및 단체에서는 신청하여 주시기 바랍니다.', M.WISH),
+    # 꼭 내야 하거나 뜻이 다른 말
+    ('  ※ 해당 없는 경우에도 반드시 제출', ''), ('  ※ 해당 없음으로 제출', ''), ('  ※ 해당자가 없더라도 공문으로 회신', ''),
+    ('2. 장래 희망 조사 결과를 제출하여 주시기 바랍니다.', ''), ('  - 수강 희망 학생 명단을 제출', ''),
+    ('2. 희망하는 과목을 조사하여 제출하여 주시기 바랍니다.', ''), ('  - 희망교실 운영 결과 제출', ''),
+    ('2. 해당 학교에서는 다음과 같이 제출하여 주시기 바랍니다.', ''), ('  - 희망 교사 명단을 제출', '')])
+def test_only_if(line, said):
+    assert M.only_if(line)[0] == said
