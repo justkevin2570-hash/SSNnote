@@ -176,7 +176,7 @@ def load(g: Group, read_all, done_dir='') -> list:
         files = rest if i == 0 else []
         pre = g.prefix if i == 0 else ''
         try:
-            r = doc_intake.analyze(doc, files)
+            r = doc_intake.analyze(doc, files, prefix_of(path) or pre)
             got = read_all(files)
             try:
                 plan = intake_items.build(doc, r, path, got)

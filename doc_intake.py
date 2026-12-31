@@ -252,6 +252,7 @@ _DATE = re.compile(
     r"\s*(?:[(（\[]\s*(?P<w>[월화수목금토일])(?:요일)?\s*[)）\]]?)?")
 _TIME = re.compile(r"^\s*,?\s*(?:(?P<ap>오전|오후|낮|밤)\s*)?(?:(?P<H>2[0-4]|[01]?\d)\s*(?::\s*(?P<M>[0-5]\d)|시(?!간)(?:\s*(?P<M2>[0-5]?\d)\s*분)?)"
                    r"|(?P<noon>정오)|(?P<mid>자정))")
+_TO_DAY = re.compile(r'^\s*[~∼〜～–]\s*(?P<d>3[01]|[12]\d|[1-9])\s*(?:일|\.(?!\s*\d))\s*(?:[(（]\s*(?P<w>[월화수목금토일])(?:요일)?\s*[)）])?')   # '12. 7.(월) ~ 16.(수)'
 _TILDE = re.compile(r'^\s*(?:[~∼〜～–—\-]|부터)\s*')
 
 
@@ -297,6 +298,8 @@ def _pick_year(y, given, mo, d, w, base):
     if not cands:
         return None
     ok = [c for c in cands if not base or (c - base).days >= -60] or cands
+    if base and not w and len(cands) > 1 and ok[0] == cands[1] and (base - cands[0]).days < (cands[1] - base).days:
+        ok = cands                             # 이듬해보다 올해가 더 가까우면 올해 (12월 공문의 '7. 1. ~ 11. 30.'은 지난 기간)
     if w:
         same = [c for c in ok if _W[c.weekday()] == w]
         if same:
@@ -331,6 +334,13 @@ def read_dates(line, base=None, year=None):
             except ValueError:
                 pass
         end, t = m.end(), ''
+        short = _TO_DAY.match(line[end:])
+        if short and int(short.group('d')) > day.day:
+            try:
+                day, end, w = day.replace(day=int(short.group('d'))), end + short.end(), short.group('w') or ''
+            except ValueError:
+                pass
+        given = given or any(x.year_given for x in raw)
         tm = _TIME.match(line[end:])
         if tm:
             t, end = _clock(tm), end + tm.end()
@@ -360,7 +370,7 @@ def read_dates(line, base=None, year=None):
 _DO = r'(?:제출|회신|보고|신청|접수|입력|등록|응답|참여|추천|납부|공모|응모|조사|작성|반납|송부|통보|정산|예약)'
 _SUBMIT = re.compile(r'(?:제\s*출|회\s*신|보\s*고|송\s*부)[^:：\t]{0,6}?(?:기\s*한|기\s*간|마\s*감|일\s*시|일\s*자)|(?:^|[\s.)])마\s*감\s*(?:일|기한)?\s*[:：\t]'
                      r'|(?:^|[\s.)·-])기\s*한\s*[:：\t]')
-_PERIOD = re.compile(_DO + r'[^:：\t]{0,6}?(?:기\s*한|기\s*간|마\s*감|일\s*정|일\s*시|일\s*자)')
+_PERIOD = re.compile(r'(?:설문|' + _DO[3:] + r'[^:：\t]{0,6}?(?:기\s*한|기\s*간|마\s*감|일\s*정|일\s*시|일\s*자)')
 _DO_LABEL = re.compile(_DO + r'[^:：\t]{0,8}[:：\t]')
 _EVENT = re.compile(r'(?:^|[\s.)\t(])(?:일\s*시|일\s*자|개최|행사|교육\s*(?:일|기간|일정)|연수\s*(?:일|기간)|운영\s*기간|시험|회의|발표|심사|면접|설명회|시행일|적용|사업\s*기간|점검\s*기간|기준일)')
 _DOCREF = re.compile(r'[가-힣A-Za-z○)]\s*[-–—]\s*\d{1,8}\s*[(（][^)）]{4,24}[)）]?')       # 관련 공문 번호의 날짜는 기한이 아니다
@@ -386,6 +396,29 @@ def _label(pre):
     s = re.sub(r'^[\s\W]*(?:\d{1,2}[.)]|[가-하][.)]|[(（][\d가-하][)）])?\s*', '', pre.replace('\t', ' '))
     s = re.sub(r'^\s*(?:까지|까지는)?\s*[,·;/및]?\s*', '', re.split(r'[:：]', s)[0])
     return re.sub(r'\s+', ' ', s).strip(' -·~(（')
+
+
+_BASIS_PRE = re.compile(r'산입[^.]{0,10}$|기준\s*일?\s*(?:은|는|[:：])?\s*$')    # '결석 시작 기준일은 7월 1일' → 기한이 아니다
+_BASIS_POST = re.compile(r'^\s*(?:기준|현재)(?![가-힣]*까지)')
+_MARK = re.compile(r'\s*([(（]?(?:\d{1,2}|[가-하])[.)）]|[①-⑳]|[○❍●•·*▪□■◦※–\-])')
+
+
+def _mark_kind(line):
+    m = _MARK.match(line)
+    return re.sub(r'\d+', '1', re.sub('[가-하]', '가', m.group(1))) if m else ''
+
+
+def _parent(L, i):
+    """'1) 공립 고등학교 → ○○과: 11. 18.까지'의 윗항목이 「나. 제출 기한 및 제출처」면 그 글."""
+    kind = _mark_kind(L[i])
+    if not kind or '\t' in L[i]:
+        return ''
+    for k in range(i - 1, max(-1, i - 8), -1):
+        up = _mark_kind(L[k])
+        if up and up != kind:
+            t = L[k].strip()
+            return t if len(t) <= 40 and not read_dates(t) and (_SUBMIT.search(t) or _PERIOD.search(t)) else ''
+    return ''
 
 
 def _column_name(L, i, pos):
@@ -422,6 +455,11 @@ def find_dates(body, issued=None):
             until = bool(re.match(r'[\s,]*[)）]?\s*(?:요일\s*)?까지|한\s', post))
             col = _column_name(L, i, w.first)
             name = col + '\t' if col else pre.rsplit('.  ', 1)[-1]
+            if _BASIS_PRE.search(name) or _BASIS_POST.match(post):
+                continue
+            if not (col or _SUBMIT.search(name) or _PERIOD.search(name) or _DO_LABEL.search(name) or _EVENT.search(name)):
+                up = _parent(L, i)
+                name = up + '\t' + name if up else name
             sub, per, lab = _SUBMIT.search(name), _PERIOD.search(name), _DO_LABEL.search(name)
             score = (4 if sub else 3 if per else 2 if lab else 0) + (2 if until else 0)
             if (until or score) and (re.search(_DO, post) or (until and not score - 2 and re.search(_DO, name))):
@@ -439,6 +477,8 @@ def find_dates(body, issued=None):
                 warn = f'공문에는 {w.day.month}. {w.day.day}.({w.bad_weekday})인데 달력으로는 {_W[w.day.weekday()]}요일이에요'
             elif issued and (w.day - issued).days < 0:
                 warn = '공문을 보낸 날보다 앞선 날짜예요'
+            elif issued and (w.day - issued).days > (400 if w.year_given else 200):
+                warn = '한참 뒤의 날짜예요. 연도가 맞는지 봐 주세요'
             if score >= 2:
                 found.append(Found(w.iso, _label(name) or '기한', quote, i, score, False, warn))
             elif event and not (issued and w.day < issued):       # 이미 지난 날짜(기준일 등)는 할 일이 아님
@@ -475,6 +515,11 @@ class Result:
     attach_ok: bool = True
     end_found: bool = True
     draft: bool = False
+    view: str = ''                             # 다른 기관의 줄을 비우고 합쳐진 칸을 채운 본문 (줄 번호는 body와 같다)
+    level: str = ''                            # 우리 학교 급 ('고' · '중' · '초')
+    ours: dict = field(default_factory=dict)   # {줄 번호: 우리 학교를 가리키는 말}
+    form_nos: set = field(default_factory=set)      # 우리 학교 줄이 가리키는 「붙임 n」
+    form_drop: set = field(default_factory=set)     # 다른 기관 줄만 가리키는 「붙임 n」
 
 
 _TAIL = re.compile(r'\s*(?:협조\s*)?(?:안내|알림|통보|요청|송부|의뢰|공고|공지|홍보)(?:\s*(?:및|·)\s*\S+)?\s*$')
@@ -611,14 +656,19 @@ def attachment_names(body):
         return []
     text = re.sub(r'\s*끝\s*\.?\s*$', '', body[m.end():])
     text = text.replace('\t', ' ')
-    parts, n = [text], 1                       # 1. 2. 3. 차례로 자른다 ('1. 2027. 계획서'의 연도에 속지 않게)
+    parts, n, many = [text], 1, {}                       # 1. 2. 3. 차례로 자른다 ('1. 2027. 계획서'의 연도에 속지 않게)
     while True:
-        m = re.search((r'^\s*' if n == 1 else r'(?:\n\s*|부\s*\.?\s+)') + str(n) + r'[.)]\s*', parts[-1])
+        m = re.search((r'^\s*' if n == 1 else r'(?:\n\s*|부\s*\.?\s+)') + str(n) + r'(?:\s*[~∼～-]\s*(\d{1,2}))?[.)]\s*', parts[-1])
         if not m:
             break
         cut = m.start() + (1 if parts[-1][m.start()] == '부' else 0)
         parts[-1:] = [parts[-1][:cut], parts[-1][m.end():]]
+        last = int(m.group(1) or n)            # '4~6. 결과 보고(서식) 각 1부.' = 세 개
+        if n < last <= n + 20:
+            many[len(parts) - 1] = last - n + 1
+            n = last
         n += 1
+    parts = [p for i, p in enumerate(parts) for _ in range(many.get(i, 1))]
     parts = [re.sub(r'\s+', ' ', p) for p in parts]
     out = []
     for p in parts:
@@ -653,11 +703,117 @@ def check_attachments(names, files):
     return False, note
 
 
-# ── 6. 모으기 ──────────────────────────────────────────────────
-def analyze(doc: Official, files=()) -> Result:
-    found, unclear = find_dates(doc.body, doc.issued)
+# ── 6. 기관마다 다른 줄 가운데 우리 학교 것 ─────────────────────
+_LEVELS = {'고': r'고등(?!교육)|고교|(?<![가-힣])고(?![가-힣])|(?:일반|자율|특성화|특목|특수목적|마이스터|공립|사립)고(?![가-힣])|중\s*[·․‧ㆍ,/]?\s*고(?![가-힣])|중등\s*학교',
+           '중': r'중학교|(?<![가-힣])중(?![가-힣])|초\s*[·․‧ㆍ,/]?\s*중(?![가-힣])|중\s*[·․‧ㆍ,/]\s*고|중등\s*학교',
+           '초': r'초등(?!교육)|(?<![가-힣])초(?![가-힣])|초\s*[·․‧ㆍ,/]?\s*중'}
+_ALL_SCHOOLS = re.compile(r'(?:전|각급|모든|전체|단위|해당)\s*학교|(?:각급?|전|모든|전체)\s*기관|^\s*학교\s*$|^\s*(?:전체|공통)')
+_OTHERS = re.compile(r'유치원|교육지원청|교육청|지원청|대학|대안학교|각종학교|특수학교|직속|연수원|기관')
+_NOT_WHO = re.compile(r'제\s*출\s*처|수\s*신|접\s*수\s*처|보\s*낼|서\s*식|내\s*용|방\s*법|비\s*고')
+_WHEN_COL = re.compile(r'기\s*한|마\s*감|기\s*간|일\s*시|일\s*정|제출\s*일')
+_DEST_COL = re.compile(r'제\s*출\s*처|수\s*신\s*처|접\s*수\s*처|(?:제출|보낼)\s*(?:할\s*)?곳')
+_ARROW = re.compile(r'\s*([^→\t:：]{2,20}?)\s*→\s*(' + _DEPT + ')')
+
+
+def level_of(prefix):
+    """'○○고등학교-7554' → '고'. 학교 이름이 아니면 ''."""
+    m = re.search(r'(고등학교|중학교|초등학교|고|중|초)$', prefix.rsplit('-', 1)[0].strip()) if prefix else None
+    return m.group(1)[0] if m else ''
+
+
+def _fits(text, level):
+    """이 말이 우리 학교를 가리키는지: True · False(다른 기관) · None(모름)."""
+    t = re.sub(r'[(（][^)）]*제외[^)）]*[)）]|[가-힣·]+\s*제외', '', text)
+    if re.search(_LEVELS[level], t) or _ALL_SCHOOLS.search(t):
+        return True
+    if _OTHERS.search(t) or any(re.search(rx, t) for k, rx in _LEVELS.items() if k != level):
+        return False
+    return None
+
+
+def our_rows(body, level):
+    """표나 목록이 기관마다 다른 기한을 적었으면 다른 기관의 줄을 비운다 → (본문, {줄: 우리를 가리키는 말}, 제출처(줄, 글), 붙임 번호, 뺄 번호)."""
+    L, ours, dest, mine, every = body.split('\n'), {}, None, set(), set()
+    if not level:
+        return body, ours, dest, mine, every
+    i = 0
+    while i < len(L):
+        if '\t' not in L[i]:
+            i += 1
+            continue
+        end = i
+        while end < len(L) and '\t' in L[end]:
+            end += 1
+        H = [c.strip() for c in L[i].split('\t')]
+        rows = {k: [c.strip() for c in L[k].split('\t')] for k in range(i + 1, end)}
+        rows = {k: r + [''] * (len(H) - len(r)) for k, r in rows.items()}
+        tc = next((c for c, h in enumerate(H) if _WHEN_COL.search(h)), None)
+        dc = next((c for c, h in enumerate(H) if _DEST_COL.search(h)), None)
+        for c in range(len(H)) if tc is not None else ():
+            if c in (tc, dc) or _NOT_WHO.search(H[c]) and not re.search(r'기\s*관|대\s*상', H[c]):
+                continue
+            fit, last = {}, None
+            for k, r in rows.items():          # 합쳐진 칸은 윗줄을 잇는다
+                last = _fits(r[c], level) if r[c] else last
+                fit[k] = last
+            if True not in fit.values() or False not in fit.values():
+                continue
+            keep, who = {}, ''
+            for k, r in rows.items():
+                who = r[c] or who
+                nos = {int(x) for x in re.findall(r'붙\s*임\s*(\d{1,2})', L[k])}
+                every |= nos
+                for q in (tc, dc):
+                    if q is not None:
+                        keep[q] = r[q] = r[q] or keep.get(q, '')
+                if fit[k] is False:
+                    L[k] = '\t' * (len(r) - 1)
+                    continue
+                L[k] = '\t'.join(r)
+                if fit[k]:
+                    ours[k] = who
+                    mine |= nos
+                    if dc is not None and r[dc] and not dest:
+                        dest = (k, r[dc])
+            break
+        i = end
+    # 표가 아닌 목록: '가. 중학교: 5. 1.까지 / 나. 고등학교: 5. 8.까지'
+    i = 0
+    while i < len(L):
+        end = i
+        while end < len(L) and L[end].strip() and '\t' not in L[end] and _mark_kind(L[end]) and _mark_kind(L[end]) == _mark_kind(L[i]) \
+                and read_dates(L[end]) and len(L[end]) <= 90:
+            end += 1
+        fit = {k: _fits(re.split(r'[:：]|→', L[k])[0], level) for k in range(i, end)}
+        if True in fit.values() and False in fit.values():
+            for k, ok in fit.items():
+                if ok is False:
+                    L[k] = ''
+                elif ok:
+                    ours[k] = re.split(r'[:：]|→', _MARK.sub('', L[k], count=1))[0].strip()
+        i = max(end, i + 1)
+    return '\n'.join(L), ours, dest, mine, every - mine if mine else set()
+
+
+# ── 7. 모으기 ──────────────────────────────────────────────────
+def analyze(doc: Official, files=(), school='') -> Result:
+    """school: 파일 이름 맨 앞 '○○고등학교-7554' (기관마다 기한이 다를 때 우리 줄을 고르는 데만 쓴다)."""
+    view, ours, dcell, mine, drop = our_rows(doc.body, level_of(school))
+    found, unclear = find_dates(view, doc.issued)
     best, sure, ask, options = _choose(found, unclear, bool(_WANTS.search(doc.body) or (re.search(r'제출|회신', doc.title) and not _GIVES.search(doc.body))))
-    dest, dsure, dnote, dopts, dline = find_dest(doc.body, doc.doc_no, doc.org)
+    dest, dsure, dnote, dopts, dline = find_dest(view, doc.doc_no, doc.org)
+    if dcell and re.fullmatch(_DEPT, dcell[1]) and doc.org:
+        dest, dsure, dnote, dopts, dline = f'{doc.org} {dcell[1]}', True, '표의 우리 학교 줄에 적혀 있어요', [], dcell[0]
+    elif dcell and '교육지원청' in dcell[1]:
+        dest, dsure, dnote, dopts, dline = re.sub(r'[(（]\s*소속\s*[)）]\s*', '', dcell[1]), False, '소속 교육지원청에 내는 공문이에요', [], dcell[0]
+    arrows = []                                # '1) 공립 고등학교 → 중등교육과: 11. 18.까지'
+    for f in found:
+        m = None if f.event else _ARROW.match(_MARK.sub('', view.split('\n')[f.line], count=1))
+        if m:
+            arrows.append((m.group(1).strip(), m.group(2), f.line))
+    if doc.org and len({a[1] for a in arrows}) > 1:
+        dest, dsure, dnote, dline = f'{doc.org} {arrows[0][1]}', False, ' · '.join(f'{a} → {b}' for a, b, _ in arrows), arrows[0][2]
+        dopts = [f'{doc.org} {b}' for _, b, _ in arrows]
     m = re.search(r'(?:제\s*출|회\s*신|신\s*청|접\s*수|참\s*여)\s*방\s*법\s*[:：\t]\s*([^\n\t·]{2,90})', doc.body)
     name = task_name(doc.title)
     tasks = [Task(name, best.when if best else '', bool(best) or not sure, best.line if best else -1)]
@@ -675,4 +831,5 @@ def analyze(doc: Official, files=()) -> Result:
     return Result(title=doc.title, doc_no=doc.doc_no, body=doc.body, deadline=best, sure=sure, ask=ask, options=options,
                   dest=dest, dest_note=dnote, dest_sure=dsure, dest_options=dopts, dest_line=dline,
                   method=re.sub(r'\s+', ' ', m.group(1)).strip() if m else '', tasks=tasks,
-                  attach_names=names, attach_note=anote, attach_ok=aok, end_found=doc.end_found, draft=doc.draft)
+                  attach_names=names, attach_note=anote, attach_ok=aok, end_found=doc.end_found, draft=doc.draft,
+                  view=view, level=level_of(school), ours=ours, form_nos=mine if drop else set(), form_drop=drop)

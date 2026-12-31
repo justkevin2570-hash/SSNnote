@@ -271,7 +271,7 @@ def _scan(L, src, path, issued):
         line = L[f.line]
         other = bool(_NOT_US.search(line)) and not re.search('고등학교|각급', line)
         label = f.label if len(f.label) <= 60 else ''
-        cands.append(_Cand(label, f.when, evidence(L, f.line, _date_marks(line, f.when, issued), src, path), not other,
+        cands.append(_Cand(label, f.when, evidence(L, f.line, _date_marks(line, f.when, issued), src, path), not other and '연도가' not in f.warn,
                            not other and not f.warn, f.warn or ('다른 기관의 기한 같아요' if other else ''),
                            due_label=bool(I._SUBMIT.search(label + '\t') or I._PERIOD.search(label)) and not _AFTER.search(line)))
     for k, line in enumerate(L):               # '결과 보고서 제출: 2027년 12월 말까지'
@@ -308,14 +308,15 @@ _NO_PAPER = re.compile(r'자료\s*집계|구글|네이버|설문|온라인|누�
 
 
 def build(doc, r, path='', attached=None) -> Plan:
-    L, issued = r.body.split('\n'), doc.issued
+    L, issued = (r.view or r.body).split('\n'), doc.issued
     base = os.path.basename(path)
     paper = not (_NO_PAPER.search(r.method) and '공문' not in r.method)
 
     def bev(line, when=''):
         if not 0 <= line < len(L):
             return None
-        return evidence(L, line, _date_marks(L[line], when, issued) if when else [], '공문 본문', path)
+        who = [r.ours[line]] if line in r.ours and '\t' in L[line] else []
+        return evidence(L, line, who + (_date_marks(L[line], when, issued) if when else []), '공문 본문', path)
 
     cands, notes, unread = [], [], []
     for p, got in (attached or {}).items():
@@ -365,6 +366,8 @@ def build(doc, r, path='', attached=None) -> Plan:
     base_due = items[0] if len(items) and items[0].checked and items[0].when else None
     fresh = []
     for c in cands:
+        if r.ours and not c.checked and I._fits(c.name, r.level) is False:
+            continue                           # 본문 표에서 우리 줄을 찾았으면 붙임의 다른 기관 기한은 묻지 않는다
         same = next((x for x in items if x.when and x.when[:10] == c.when[:10] and not c.span), None)
         if same:
             if same.pick:                      # 본문에서 못 고른 날짜를 붙임이 확인해 줌
@@ -415,6 +418,14 @@ def build(doc, r, path='', attached=None) -> Plan:
     plan = Plan(items, ask, notes, unread, materials=materials(r.body, r.attach_names))
     plan.forms = find_forms(attached or {}, r.attach_names)
     plan.main_submits = [_match_form(n, r.body, r.attach_names, plan.forms, list(attached or {})) for n in plan.materials]
+    if r.form_drop and attached is not None:   # 표의 우리 학교 줄이 「붙임 2」를 가리키면 그 서식만
+        files = list(attached)
+        no = lambda f: next((n for n in r.form_nos | r.form_drop if _file_of(n, r.attach_names, files) == f), 0)
+        plan.forms = [x for x in plan.forms if no(x.path) not in r.form_drop]
+        own = [Submit(_form_name(r.attach_names[n - 1]) if n <= len(r.attach_names) else _stem(f), f)
+               for n in sorted(r.form_nos) for f in [_file_of(n, r.attach_names, files)] if f]
+        if own:
+            plan.main_submits, plan.materials = own, [x.name for x in own]
     _, rows, lines = doc_gist.gist(r.body)
     if rows and not doc.draft:
         plan.gist = [(k, mask(v)) for k, v in rows]
