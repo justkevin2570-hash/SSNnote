@@ -657,7 +657,8 @@ def test_choose_between_two_departments(win, tmp_path):  # noqa: F811
     assert d.pane is not first and not d.btn_add.isEnabled()
 
 
-def test_title_bar_stays_on_screen_and_window_can_be_dragged(win, tmp_path):  # noqa: F811
+@pytest.mark.parametrize('own_bar', [False, True])                          # True: Windows처럼 창 안의 머리줄이 제목 줄을 대신할 때
+def test_title_bar_stays_on_screen_and_window_can_be_dragged(win, tmp_path, monkeypatch, own_bar):  # noqa: F811
     """업무창이 화면 맨 위에 있어도 제목 줄이 화면 밖으로 나가지 않고, 빈 곳을 끌어도 움직인다."""
     from PyQt5.QtCore import QEvent, QPoint, Qt
     from PyQt5.QtGui import QMouseEvent
@@ -665,11 +666,18 @@ def test_title_bar_stays_on_screen_and_window_can_be_dragged(win, tmp_path):  # 
     w, app, db = win
     for n in (98, 99):
         official(tmp_path / '공문', n)
+    from ui import intake_dialog as I
+    if own_bar != I.CAPTION_HIDDEN:
+        if not own_bar:
+            pytest.skip('Windows에서는 늘 창 안의 머리줄을 쓴다')
+        monkeypatch.setattr(I, 'CAPTION_HIDDEN', True)
+        monkeypatch.setattr('ui.native_frame.setup_native_frame', lambda win: None)
     w.move(40, 0)
     d = _press(w, app)
     app.processEvents()
     a = QApplication.primaryScreen().availableGeometry()
-    assert d.geometry().top() >= a.top() + 20 and d.geometry().bottom() <= a.bottom() + 1
+    assert d.btn_close.isVisible() == own_bar and d.btn_menu.isVisible()
+    assert d.geometry().top() >= a.top() + (0 if own_bar else 20) and d.geometry().bottom() <= a.bottom() + 1
     d.move(40, -60)
     d._keep_bar()
     assert d.frameGeometry().top() >= a.top()
