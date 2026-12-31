@@ -203,6 +203,8 @@ def test_info_can_become_task(win, tmp_path):  # noqa: F811
     official(root, 52, lines=lines)
     d = _press(w, app)
     ev, = [r for r in d.pane.rows if r.item.event]
+    app.processEvents()
+    assert ev.height() <= ev.heightForWidth(ev.width()) + 2          # 줄 사이가 벌어지지 않는다
     assert d.pane.info and len(d.pane.chosen()) == 1
     ev.cb.click()
     assert d.pane.chosen() == [ev] and d.btn_add.text() == '업무 넣기'

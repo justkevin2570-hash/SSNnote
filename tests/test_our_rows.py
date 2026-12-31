@@ -141,3 +141,48 @@ def test_sentence_piece_is_not_a_task_name():
                                        ('2026-2027 계획, 교육과정과-17242(2026. 11. 18.)', '2026-2027 계획, 교육과정과-17242(2026. 11. 18.)')])
 def test_names_and_phones_are_hidden(text, out):
     assert M.mask(text) == out
+
+
+# ── 행사: 시작하는 때 · 우리 지역 ───────────────────────────────
+AREA = ('2. 컨설팅을 다음과 같이 실시하니 참석할 수 있도록 협조해 주시기 바랍니다.\n  가. 일시 및 장소\n구분\t[동쪽권 5교]\t[서쪽권 4교]\n'
+        '일시\t2026. 12. 21.(월) 14:00\t2026. 12. 22.(화) 14:00\n장소\t가온회관(1층)\t나래회관\n끝.')
+BYROW = ('2. 컨설팅을 다음과 같이 실시하니 참석할 수 있도록 협조해 주시기 바랍니다.\n지역\t일시\t장소\n동쪽권\t2026. 12. 21.(월) 14:00\t가온회관(1층)\n'
+         '서쪽권\t2026. 12. 22.(화) 14:00\t나래회관\n끝.')
+AREAS = ['\t[동쪽권 5교] 가람, 나루, 다솔\t[서쪽권 4교] 라온, 마루, 바다']
+
+
+@pytest.mark.parametrize('body', [AREA, BYROW])
+@pytest.mark.parametrize('school, day, hall', [('라온고등학교-7', '2026-12-22 14:00', '나래회관'), ('가람고등학교-7', '2026-12-21 14:00', '가온회관(1층)')])
+def test_only_our_area_event(body, school, day, hall):
+    _, p = run(body, school, att={'/x/1. 계획.hwpx': AREAS}, title='[출장] 컨설팅 참석 안내')
+    ev, = [i for i in p.items if i.event]
+    assert ev.when == day and '쪽권' in ev.name and '목록에 있어요' in ev.why and not ev.checked
+    assert hall in dict(p.gist)['일시']
+
+
+@pytest.mark.parametrize('body', [AREA, BYROW])
+@pytest.mark.parametrize('school, att', [('사슴고등학교-7', AREAS), ('라온고등학교-7', ['없음']), ('라온고등학교-7', AREAS + ['[동쪽권] 라온']), ('', AREAS)])
+def test_unknown_area_shows_every_date(body, school, att):
+    _, p = run(body, school, att={'/x/1. 계획.hwpx': att}, title='[출장] 컨설팅 참석 안내')
+    assert [(i.when, i.checked) for i in p.items if i.event] == [('2026-12-21 14:00', False), ('2026-12-22 14:00', False)]
+    assert all('우리 지역이면' in i.why for i in p.items if i.event)
+
+
+@pytest.mark.parametrize('text, when, why', [('일시: 2027. 1. 14.(목) 14:00 ~ 16:30', '2027-01-14 14:00', '16:30에 끝나요'), ('운영 기간: 2027. 1. 18.(월) ~ 1. 22.(금)', '2027-01-18', '1월 22일까지'),
+                                             ('운영 기간: 2027. 1. 18.(월)~22.(금)', '2027-01-18', '1월 22일까지'), ('사업 기간: 2026. 3. 2.(월) ~ 2027. 1. 29.(금)', '2027-01-29', ''),
+                                             ('일시: 2027. 1. 14.(목) 14:00', '2027-01-14 14:00', '')])
+def test_event_starts_at_its_start(text, when, why):
+    _, p = run(f'2. 행사를 안내하오니 참고하시기 바랍니다.\n  가. {text}\n끝.', title='행사 안내')
+    ev, = [i for i in p.items if i.event]
+    assert ev.when == when and ev.why.endswith(why) and ('·' in ev.why) == bool(why) and ev.ev.marks
+
+
+def test_deadline_still_uses_the_end():
+    assert run('2. 신청하여 주시기 바랍니다.\n  가. 신청 기간: 2027. 1. 4.(월) ~ 1. 8.(금) 17:00\n끝.')[0].deadline.when == '2027-01-08 17:00'
+
+
+@pytest.mark.parametrize('title, name', [('[가나대] 진로 전형 연구 설문조사 협조 요청(고교)', '진로 전형 연구 설문조사 참여'), ('급식 만족도 설문조사 결과 제출 안내', '급식 만족도 설문조사 결과 제출'),
+                                         ('2026년 대학 지원사업 (공동연구) 「선택과목 확대에 따른 교과 평가 도구 개선 방안 연구」 설문조사 협조 요청(동쪽·서쪽)', '「선택과목 확대에 따른 교과 평가 도구 개선 방안 연구」 설문조사 참여')])
+def test_survey_names(title, name):
+    r, p = run('2. 참여하여 주시기 바랍니다.\n  가. 설문 기간: 2027. 1. 4.(월) ~ 1. 8.(금)\n끝.', title=title)
+    assert r.tasks[0].name == name and p.items[0].doc == ('제출' in name)

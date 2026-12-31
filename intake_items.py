@@ -134,7 +134,7 @@ def _date_marks(line, when, issued=None):
     """줄에서 이 날짜를 적은 글자 (앞의 이름표까지)."""
     out = []
     for w in I.read_dates(line, issued):
-        if w.day.isoformat() == when[:10]:
+        if when[:10] in (w.day.isoformat(), w.begin[:10]):
             s = w.first
             m = re.search(r'(?:^\s*(?:\d{1,2}[.)]|[가-하][.)]|[(（][\d가-하][)）]|[①-⑳○❍●•·*▪□■◦※–\-])\s*|[\t,;]\s*|\.\s{1,}|^\s*)([^\t,;]{0,40}?)$', line[:s])
             a = s - len(m.group(1)) if m else s
@@ -317,7 +317,7 @@ _NO_PAPER = re.compile(r'자료\s*집계|구글|네이버|설문|온라인|누�
 def build(doc, r, path='', attached=None) -> Plan:
     L, issued = (r.view or r.body).split('\n'), doc.issued
     base = os.path.basename(path)
-    paper = not (_NO_PAPER.search(r.method) and '공문' not in r.method)
+    paper = not (_NO_PAPER.search(r.method) and '공문' not in r.method) and not re.search(r'설문\s*(?:조사)?\s*참여$', r.tasks[0].name)
 
     def bev(line, when=''):
         if not 0 <= line < len(L):
@@ -427,6 +427,7 @@ def build(doc, r, path='', attached=None) -> Plan:
             ask = '기한이 날짜로 적혀 있지 않아요. 날짜를 정해 주세요.' if '날짜로' in r.ask else '낼 것이 있는 공문 같은데 기한이 안 보여요. 날짜를 정해 주세요.'
             items.insert(0, Item(main_name, '', False, False, '', _hint(L, path), paper, pick=True, main=True))
     items += events
+    region = _events(items, r, main_name, attached or {})
 
     plan = Plan(items, ask, notes, unread, materials=materials(r.body, r.attach_names))
     plan.forms = find_forms(attached or {}, r.attach_names)
@@ -461,7 +462,10 @@ def build(doc, r, path='', attached=None) -> Plan:
                for n in sorted(r.form_nos) for f in [_file_of(n, r.attach_names, files)] if f]
         if own:
             plan.main_submits, plan.materials = own, [x.name for x in own]
-    _, rows, lines = doc_gist.gist(r.body)
+    _, rows, lines = doc_gist.gist(r.body, doc.received)
+    if rows and region and len(rows) < 4 and not any(k == '일시' for k, _ in rows):      # 표에서 고른 우리 지역의 일시 · 장소
+        rows.append(('일시', f"{region.group} {region.cell}{', ' + region.place if region.place else ''}"))
+        lines.append(f"{region.label}  {region.cell}{'  ' + region.place if region.place else ''}")
     if rows and not doc.draft:
         plan.gist = [(k, mask(v)) for k, v in rows]
         lines = [mask(x) for x in lines]
@@ -500,6 +504,33 @@ _FROM_CONTENT = re.compile(r'제\s*출\s*내\s*용\s*(?:[:：]|\t[^\t\n]*$|$)', 
 _BY = re.compile(r'(업무\s*메일|전자\s*우편|이메일|메일|팩스|온라인|구글\s*(?:폼|설문)|링크)\s*(?:로|으로)?\s*(?:제출|회신|송부)')
 _MAT_COL = re.compile(r'^(?:제출\s*)?(?:내\s*용|자\s*료|서\s*류|물|목\s*록)(?:명)?$')
 _HOW_COL = re.compile(r'^(?:제출\s*)?방\s*법$')
+
+
+def _events(items, r, main_name, attached):
+    """행사 줄에 끝나는 때를 적고, 지역마다 날짜가 다르면 우리 지역 것만 남긴다 → 고른 Found 또는 None."""
+    pairs = [(it, f) for it in items if it.event for f in [next((o for o in r.options if o.event and o.when == it.when), None)] if f]
+    for it, f in pairs:
+        if f.until[:10] == f.when[:10] and len(f.until) > 10:
+            it.why += f' · {f.until[11:]}에 끝나요'
+        elif f.until:
+            it.why += f' · {int(f.until[5:7])}월 {int(f.until[8:10])}일까지'
+    pairs = [(it, f) for it, f in pairs if f.group]
+    groups = list(dict.fromkeys(f.group for _, f in pairs))
+    if len(groups) < 2:
+        return None
+    src = [('본문', r.body.split('\n'))] + [('붙임', got) for got in attached.values() if not isinstance(got, str)]
+    found = [(s, g) for s, lines in src for g in [I.region_of(r.school, groups, lines)] if g]
+    mine = found[0][1] if len({g for _, g in found}) == 1 else ''
+    for it, f in pairs:
+        it.name = f'{main_name} ({f.group})'[:80]
+        it.why = f'우리 지역은 {found[0][0]}의 「{mine}」 목록에 있어요' if mine else f'{f.group} 날짜예요. 우리 지역이면 체크해 주세요'
+        if mine and f.group != mine:
+            items.remove(it)
+    f = next((f for _, f in pairs if f.group == mine), None)
+    if f:
+        f.cell = next((c for c in map(str.strip, (r.view or r.body).split('\n')[f.line].split('\t'))
+                       if any(w.begin == f.when or w.iso == f.when for w in I.read_dates(c))), f.when)
+    return f
 
 
 def _with_verb(t):

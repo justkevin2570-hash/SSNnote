@@ -266,6 +266,7 @@ class When:
     bad_weekday: str = ''                      # 공문에 적힌 요일이 달력과 다르면 그 요일
     open_end: bool = False                     # '1. 14.(수)~' 처럼 끝나는 날짜가 없음
     first: int = 0                             # 기간이면 시작 날짜가 시작하는 자리
+    begin: str = ''                            # 기간이면 시작하는 날짜 · 시각 (행사는 이때로 넣는다)
 
     @property
     def iso(self):
@@ -333,7 +334,7 @@ def read_dates(line, base=None, year=None):
                 day = day.replace(year=prev.year + (0 if (mo, d) >= (prev.month, prev.day) else 1))
             except ValueError:
                 pass
-        end, t = m.end(), ''
+        end, t, day0, t0 = m.end(), '', day, ''
         short = _TO_DAY.match(line[end:])
         if short and int(short.group('d')) > day.day:
             try:
@@ -344,18 +345,20 @@ def read_dates(line, base=None, year=None):
         tm = _TIME.match(line[end:])
         if tm:
             t, end = _clock(tm), end + tm.end()
+            t0 = t
             t2 = re.match(r'\s*[~∼〜～–—\-]\s*', line[end:])        # '10:00 ~ 17:00' → 끝 시각
             tm2 = _TIME.match(line[end + t2.end():]) if t2 else None
             if tm2:
                 t, end = _clock(tm2), end + t2.end() + tm2.end()
-        raw.append(When(day, t, m.start(), end, given, w if w and _W[day.weekday()] != w else '', first=m.start()))
+        raw.append(When(day, t, m.start(), end, given, w if w and _W[day.weekday()] != w else '', first=m.start(),
+                        begin=day0.isoformat() + (f' {t0}' if t0 and day0 == day else '')))
         y, prev = day.year, day
     out, i = [], 0
     while i < len(raw):
         cur = raw[i]
         if i + 1 < len(raw) and _TILDE.fullmatch(line[cur.end:raw[i + 1].start]):
             nxt = raw[i + 1]
-            nxt.first = cur.first
+            nxt.first, nxt.begin = cur.first, cur.begin
             nxt.bad_weekday = nxt.bad_weekday or cur.bad_weekday
             out.append(nxt)
             i += 2
@@ -386,6 +389,10 @@ class Found:
     score: int
     event: bool = False                        # 행사 날짜 같은 것
     warn: str = ''
+    until: str = ''                            # 행사가 끝나는 때 (when은 시작)
+    group: str = ''                            # 표에서 지역 · 조마다 날짜가 다를 때 그 이름 ('동부권')
+    place: str = ''
+    cell: str = ''                             # 표의 그 칸에 적힌 글자
 
 
 def _blank(m):
@@ -451,6 +458,60 @@ def _column_name(L, i, pos):
     return ''
 
 
+def _cells(L, i):
+    return [c.strip() for c in L[i].split('\t')] if 0 <= i < len(L) and '\t' in L[i] else []
+
+
+def _group(L, i, pos):
+    """지역 · 조마다 날짜가 다른 표의 칸 → (줄 이름, 지역 이름, 장소). 그런 표가 아니면 ('', '', '')."""
+    row = _cells(L, i)
+    if not row:
+        return '', '', ''
+    col, top = L[i][:pos].count('\t'), i
+    while top and '\t' in L[top - 1]:
+        top -= 1
+    head = _cells(L, top)
+    if top == i or col >= len(head) or not col:
+        return '', '', ''
+    name = lambda t: t if 1 < len(t) <= 24 and not read_dates(t) else ''
+    if _EVENT.search(' ' + row[0]) and len(row[0]) <= 8:        # 일시 | 서부권 날짜 | 동부권 날짜
+        place = ''
+        for k in range(top + 1, len(L)):
+            r = _cells(L, k)
+            if not r:
+                break
+            if re.match(r'장\s*소', r[0]) and col < len(r):
+                place = r[col]
+        return row[0], name(head[col]), place
+    if _EVENT.search(' ' + head[col]):                          # 지역 | 일시 | 장소
+        at = next((c for c, h in enumerate(head) if re.match(r'장\s*소', h)), -1)
+        return head[col], name(row[0]), row[at] if 0 <= at < len(row) else ''
+    return '', '', ''
+
+
+def group_name(t):
+    """'[동부권 44교]' → '동부권'."""
+    return re.sub(r'\s+', ' ', re.sub(r'[(（][^)）]*[)）]|\d+\s*(?:개\s*)?(?:교|명|개)|[\[\]<>〈〉【】]', ' ', t)).strip()
+
+
+def region_of(school, groups, texts):
+    """'동부권(44교): ○○, △△ …' 같은 목록에서 우리 학교가 든 묶음 하나. 없거나 여럿이면 ''."""
+    name = re.sub(r'\s', '', school.rsplit('-', 1)[0])
+    if len(name) < 4 or len(set(groups)) < 2:
+        return ''
+    short = re.sub(r'(고|중)등?학교$|초등학교$', lambda m: m.group(1) or '초', name)
+    hits = set()
+    for line in texts:
+        at = sorted((m.start(), m.end(), g) for g in set(groups) for m in re.finditer(re.escape(g), line))
+        for k, (_, b, g) in enumerate(at):
+            seg = line[b:at[k + 1][0] if k + 1 < len(at) else len(line)]
+            for w in re.split(r'[\s,·ㆍ・/:：()\[\]]+', seg):
+                w = re.sub(r'(?<=[가-힣]{2})(?:군|시|교육지원청)$', '', w)
+                if len(w) > 1 and (w in (short, name) or name.startswith(w) and not re.search(r'고등|학교$', w)):
+                    hits.add(g)
+    return hits.pop() if len(hits) == 1 else ''
+
+
 def find_dates(body, issued=None):
     """본문에서 기한 · 행사 날짜 후보와, 날짜로 적히지 않은 마감(open)을 찾는다."""
     found, unclear, L = [], [], body.split('\n')
@@ -479,6 +540,9 @@ def find_dates(body, issued=None):
             score = (4 if sub else 3 if per else 2 if lab else 0) + (2 if until else 0)
             if (until or score) and (re.search(_DO, post) or (until and not score - 2 and re.search(_DO, name))):
                 score += 1
+            in_table = _group(L, i, w.first)
+            if in_table[0] and not (sub or per or lab or _EVENT.search(name)):
+                name = in_table[0] + '\t'
             event = bool(_EVENT.search(name)) and not (sub or per or lab)
             if event:
                 score -= 3
@@ -497,7 +561,9 @@ def find_dates(body, issued=None):
             if score >= 2:
                 found.append(Found(w.iso, _label(name) or '기한', quote, i, score, False, warn))
             elif event and not (issued and w.day < issued):       # 이미 지난 날짜(기준일 등)는 할 일이 아님
-                found.append(Found(w.iso, _label(name) or '행사', quote, i, score, True, warn))
+                start = w.begin if w.begin and not (issued and w.begin[:10] < issued.isoformat()) else w.iso      # 이미 시작한 기간이면 끝나는 날
+                found.append(Found(start, _label(name) or '행사', quote, i, score, True, warn, until=w.iso if w.iso != start else '',
+                                   group=group_name(in_table[1]), place=in_table[2]))
     return found, unclear
 
 
@@ -533,6 +599,7 @@ class Result:
     view: str = ''                             # 다른 기관의 줄을 비우고 합쳐진 칸을 채운 본문 (줄 번호는 body와 같다)
     level: str = ''                            # 우리 학교 급 ('고' · '중' · '초')
     ours: dict = field(default_factory=dict)   # {줄 번호: 우리 학교를 가리키는 말}
+    school: str = ''                           # 파일 이름 맨 앞의 우리 학교 (지역 목록에서 찾는 데만 쓴다)
     form_nos: set = field(default_factory=set)      # 우리 학교 줄이 가리키는 「붙임 n」
     form_drop: set = field(default_factory=set)     # 다른 기관 줄만 가리키는 「붙임 n」
 
@@ -543,6 +610,12 @@ _TAIL = re.compile(r'\s*(?:협조\s*)?(?:안내|알림|통보|요청|송부|의�
 def task_name(title) -> str:
     """공문 제목 → 업무 이름. '[제출] 2027년 정보공시 자료 제출 안내' → '2027년 정보공시 자료 제출'."""
     t = re.sub(r'^\s*(?:[\[(<【〈（][^\])>】〉）]{1,12}[\])>】〉）]\s*)+', '', title).strip()
+    if not re.search(r'제출|회신|보고', t):    # '「…」 연구 설문조사 협조 요청(고교)' → '「…」 연구 설문조사 참여'
+        m = re.match(r'(.*?설문\s*(?:조사)?)\s*(?:참여\s*)?(?:협조|안내|요청|의뢰|홍보|참여).*$', t)
+        if m:
+            s = m.group(1)
+            at = s.find('「')
+            return (s[at:] if len(s) > 50 and at > 0 and '」' in s[at:] else s)[:76] + ' 참여'
     m = re.match(r'(.{4,}?)\s*(?:계획\s*)?(?:안내|알림|통보)\s*(?:및|·)\s*((?:\S+\s+)?(?:신청|제출|회신|보고|신청서\s*제출))(?:\s*(?:안내|알림|요청|협조))*\s*$', t)
     if m:                                      # '○○ 지원 계획 안내 및 신청 안내' → '○○ 지원 신청' (할 일이 남게)
         t = f'{m.group(1)} {m.group(2)}'
@@ -850,4 +923,4 @@ def analyze(doc: Official, files=(), school='') -> Result:
                   dest=dest, dest_note=dnote, dest_sure=dsure, dest_options=dopts, dest_line=dline,
                   method=re.sub(r'\s+', ' ', m.group(1)).strip() if m else '', tasks=tasks,
                   attach_names=names, attach_note=anote, attach_ok=aok, end_found=doc.end_found, draft=doc.draft,
-                  view=view, level=level_of(school), ours=ours, form_nos=mine if drop else set(), form_drop=drop)
+                  view=view, level=level_of(school), school=school if level_of(school) else '', ours=ours, form_nos=mine if drop else set(), form_drop=drop)

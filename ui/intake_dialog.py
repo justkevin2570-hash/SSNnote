@@ -667,7 +667,7 @@ class IntakePane(QWidget):
         lv.addWidget(_label(('본문의 끝을 찾지 못해 확실한 곳까지만 읽었어요.  ' if not r.end_found else '')
                             + '이 PC 안에서만 읽어요. 결재자 이름 · 전화 · 주소는 버렸고, '
                             + ('업무로 넣으면 위의 요약만 메모에 남아요.' if self.gist else '본문과 붙임의 글은 저장하지 않아요.'), 9.5, P.MUTED))
-        lv.addStretch()
+        lv.addStretch(1)                                 # 남는 높이는 모두 맨 아래로 (줄 사이가 벌어지지 않게)
 
     @staticmethod
     def _dup_card(names):
