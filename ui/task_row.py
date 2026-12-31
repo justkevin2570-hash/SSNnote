@@ -922,12 +922,35 @@ class TaskRow(QWidget):
         elif self._selected:
             style = f'QWidget#TaskRow {{ background: {rgba(self._accent, 0.05)}; border-radius: 6px; }}'
         elif self._hovered:
-            style = f'QWidget#TaskRow {{ background: {tc("rgba(0,0,0,12)")}; border-radius: 6px; }}'
+            style = f'QWidget#TaskRow {{ background: {self._pressed_shadow()}; border-radius: 6px; }}'
         else:
             style = 'QWidget#TaskRow { background: transparent; }'
         self.setStyleSheet(style)
+        self._sync_press()
         if hasattr(self, 'btn_note'):
             self._sync_row_controls()
+
+    # ── 마우스를 올리면 살짝 눌린 느낌: 줄 위쪽 안 그림자 + 글자가 조금 내려감 ──
+    def _name_font_h(self):
+        edit = getattr(self, 'name_edit', None)
+        return QFontMetrics(edit.font() if edit is not None else self.font()).height()
+
+    def _pressed_shadow(self) -> str:
+        """위에서 아래로 옅어지는 메모 색 그림자. 줄이 길게 펼쳐져도 그림자 두께는 첫 줄에 맞춘다."""
+        k = min(1.0, self._name_font_h() * 1.7 / max(1, self.height()))
+        stops = ((0, 0.20), (0.10 * k, 0.09), (0.28 * k, 0.02), (1, 0.02))
+        return ('qlineargradient(x1:0, y1:0, x2:0, y2:1, '
+                + ', '.join(f'stop:{at:.4f} {rgba(self._accent, a)}' for at, a in stops) + ')')
+
+    def _sync_press(self):
+        """고르지 않은 줄에 마우스를 올렸을 때만 글자를 내린다 (줄 높이 · 아래 줄 자리는 그대로).
+        메모 · 파일을 펼친 줄과 이름을 고치는 중인 줄은 움직이지 않는다."""
+        still = (self._selected or getattr(self, '_drag_hover', False) or getattr(self, '_expanded', False)
+                 or getattr(self, '_attach_expanded', False)
+                 or getattr(getattr(self, 'name_edit', None), '_editing', False))
+        down = max(1, round(self._name_font_h() * 0.11)) if self._hovered and not still else 0
+        if self.contentsMargins().top() != down:
+            self.setContentsMargins(0, down, 0, -down)
 
     def set_selected(self, selected: bool):
         self._selected = selected
@@ -945,6 +968,8 @@ class TaskRow(QWidget):
         need += self._attach_area_height()
         if self.height() != need:
             self.setFixedHeight(need)
+        if self._hovered:
+            self._apply_row_style()          # 펼치거나 이름을 고치면 눌린 느낌도 맞춤
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -1267,6 +1292,7 @@ class TaskRow(QWidget):
         self._show_note_editor()
         self._update_note_editor_height()  # 저장된 긴 메모 펼치자마자 반영
         self.btn_note.set_expanded(True)
+        self._apply_row_style()
         self.note_editor.focus_editor()
         if self._on_toggle:
             self._on_toggle(self.task['id'], True)
@@ -1284,6 +1310,7 @@ class TaskRow(QWidget):
         self._flush_ref()
         self.note_editor.hide()
         self.btn_note.set_expanded(False)
+        self._apply_row_style()
         if self._note_placeholder is not None:
             list_widget = self.parentWidget()
             if list_widget is not None:
