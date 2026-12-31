@@ -333,7 +333,14 @@ def build(doc, r, path='', attached=None) -> Plan:
         if isinstance(got, str):
             unread.append((name, got))
             continue
+        if r.ours:                             # 본문처럼 붙임에서도 다른 기관의 줄은 뺀다
+            mine = I.our_rows('\n'.join(got), r.level)
+            got = mine[0].split('\n') if len(mine[0].split('\n')) == len(got) else got
+        else:
+            mine = ()
         c, n = _scan(got, name, p, issued)
+        if mine and r.deadline and any(w.iso[:10] == r.deadline.when[:10] for k in mine[1] for w in I.read_dates(got[k], issued)):
+            c = [x for x in c if not x.due_label or x.when[:10] == r.deadline.when[:10]]      # 우리 줄의 기한이 본문과 같으면 모두 모으는 날짜는 묻지 않는다
         if p.lower().endswith('.pdf'):         # PDF는 글자 차례가 섞일 수 있어 늘 확인을 부탁한다
             for x in c:
                 x.sure = False
@@ -428,6 +435,8 @@ def build(doc, r, path='', attached=None) -> Plan:
             items.insert(0, Item(main_name, '', False, False, '', _hint(L, path), paper, pick=True, main=True))
     items += events
     region = _events(items, r, main_name, attached or {})
+    if not events and not any(i.event for i in items):
+        items += _attached_events(r, main_name, attached or {}, issued)
 
     plan = Plan(items, ask, notes, unread, materials=materials(r.body, r.attach_names))
     plan.forms = find_forms(attached or {}, r.attach_names)
@@ -465,7 +474,7 @@ def build(doc, r, path='', attached=None) -> Plan:
     if not doc.draft and any(it.when or it.pick for it in items if not it.event):
         for i, line in enumerate(L):
             said, mark = only_if(line)
-            if said and (not plan.only or said == WISH_SCHOOL != plan.only or plan.only == IF_NONE != said):     # 희망이 해당 없음보다 먼저
+            if said and (not plan.only or said == WISH_SCHOOL != plan.only or plan.only in (IF_NONE, IF_SAME) and said in (WISH_SCHOOL, WISH)):     # 희망이 해당 없음보다 먼저
                 plan.only, plan.only_ev = said, evidence(L, i, [mark], '공문 본문', path, around=False)
     _, rows, lines = doc_gist.gist(r.body, doc.received)
     if rows and region and len(rows) < 4 and not any(k == '일시' for k, _ in rows):      # 표에서 고른 우리 지역의 일시 · 장소
@@ -504,7 +513,8 @@ def build(doc, r, path='', attached=None) -> Plan:
 
 
 # ── 꼭 내지 않아도 되는 공문 ──
-WISH_SCHOOL, WISH, IF_NONE = '희망하는 학교만', '희망하는 경우만', '해당 없으면 내지 않아도 돼요'
+WISH_SCHOOL, WISH, IF_NONE, IF_SAME = '희망하는 학교만', '희망하는 경우만', '해당 없으면 내지 않아도 돼요', '바뀐 것이 없으면 내지 않아도 돼요'
+_SKIP = r'(?:생략|제출\s*(?:불\s*필요|(?:하지|안)\s*(?:않|아니|함|해)|안\s*함)|미\s*제출(?!\s*시))'
 _DO = r'(?:신청|제출|지원|참여|참가|응모|등록|회신|보고)'
 _WANT = r'(?:희망\s*(?:하는|하시는)?|원하(?:는|시는))'
 _WISH_WHO = re.compile(_WANT + r'\s*(?P<who>학교|(?:[가-힣]{2,6})?기관(?:\s*,\s*법인)?(?:\s*(?:및|·|,)\s*단체)?|교(?=에서|는|에\s*한)|(?:단위\s*)?(?:연구회|동아리|교직원|교원|교사|선생님|팀|분|자))'
@@ -512,6 +522,8 @@ _WISH_WHO = re.compile(_WANT + r'\s*(?P<who>학교|(?:[가-힣]{2,6})?기관(?:\
 _WISH_TO = re.compile(r'(?:대\s*상|제\s*출\s*기\s*관)\s*(?:[:：]|\t)[^\t]{0,30}?' + _WANT + r'\s*(?P<who>학교|기관|교(?![가-힣]))')
 _WISH_IF = re.compile(r'(?:희망\s*(?:시(?=[\s,에])|할\s*경우|하는\s*경우|하면)|원하(?:면|는\s*경우|실\s*경우))[^\t]{0,40}?' + _DO)
 _NONE = re.compile(r'해당\s*(?:사항|자|학생|교사)?\s*(?:이|가)?\s*없[^\t]{0,14}?(?:간주|생략|제출\s*(?:하지|안)\s*(?:않|아니|함|해)|미\s*제출(?!\s*시))')
+_NOT_OURS = re.compile(r'해당(?:하지|되지)\s*(?:않|아니)[^\t]{0,16}?' + _SKIP)
+_SAME = re.compile(r'(?:변동|변경)\s*(?:사항|내용)?\s*(?:이|가)?\s*없[^\t]{0,12}?' + _SKIP)
 _NONE_TOO = re.compile(r'없[^\t]{0,10}?(?:에도|라도|더라도|도)\s*[^\t]{0,12}?(?:제출|회신|보고)(?!\s*(?:생략|하지|안))')
 
 
@@ -522,8 +534,10 @@ def only_if(line):
             return (WISH_SCHOOL if m['who'] in ('학교', '교') else WISH), m.group()
     if m := _WISH_IF.search(line):
         return WISH, m.group()
-    if (m := _NONE.search(line)) and not _NONE_TOO.search(line):
+    if (m := _NONE.search(line) or _NOT_OURS.search(line)) and not _NONE_TOO.search(line):
         return IF_NONE, m.group()
+    if m := _SAME.search(line):
+        return IF_SAME, m.group()
     return '', ''
 
 
@@ -563,6 +577,44 @@ def _events(items, r, main_name, attached):
     return f
 
 
+_MEET = re.compile(r'연수|설명회|협의회|회의|컨설팅|워크숍|워크샵|간담회|세미나|포럼|출장')
+
+
+def _attached_events(r, main_name, attached, issued):
+    """연수 · 회의의 날짜가 붙임 표에만 있으면 참고 일정으로: '2차 | 중·고 | (동부) 1. 13.(수) 14:00~16:00 …'. 다른 학교급의 줄은 뺀다. 넷이 넘으면 넣지 않는다."""
+    if not _MEET.search(r.title):
+        return []
+    for p, got in attached.items():
+        if isinstance(got, str) or p.lower().endswith('.pdf'):
+            continue
+        out, first = {}, ''
+        for i, line in enumerate(got):
+            if '\t' not in line:
+                first = ''
+                continue
+            cells = [c.strip() for c in line.split('\t')]
+            first = cells[0] or first
+            c = next((c for c in cells if any(len(w.begin or w.iso) > 10 for w in I.read_dates(c, issued))), '')
+            if not c or I._SUBMIT.search(line) or re.search(r'제출|신청|까지', line):
+                continue
+            if r.level and any(I._fits(x, r.level) is False for x in cells if x and x != c and x != first):
+                continue
+            head, end = re.sub(r'\s*[(（].*$', '', first), 0
+            for w in I.read_dates(c, issued):
+                at = re.search(r'[(（\[]([가-힣]{2,5})[)）\]]\s*$', c[end:w.first])
+                end = w.end
+                when = w.begin or w.iso
+                if len(when) <= 10 or issued and when[:10] < issued.isoformat():
+                    continue
+                label = ' '.join(x for x in (head if len(head) <= 12 and head != c else '', at.group(1) if at else '') if x)
+                why = f'{w.iso[11:]}에 끝나요' if w.begin and w.iso[:10] == when[:10] and len(w.iso) > 10 else ''
+                out.setdefault(when, Item(f'{main_name} ({label})' if label else main_name, when, False, True, why,
+                                          evidence(got, i, _date_marks(line, when, issued), os.path.basename(p) + ' · 표', p), False, event=True))
+        if 0 < len(out) <= 4:
+            return [out[k] for k in sorted(out)]
+    return []
+
+
 def _with_verb(t):
     return t if re.search(r'(?:제출|신청|회신|보고|응답|등록|입력)$', t) else f'{t} 제출'
 
@@ -571,9 +623,15 @@ def _own_name(L, i, title, main_name):
     """제목이 '강좌 및 대상자 알림'인데 '※ 11. 24.까지 업무메일로 제출'이 딸렸으면 윗항목으로 업무 이름을 짓는다 → (이름, 제출방법)."""
     m = _BY.search(L[i])
     how = re.sub(r'\s+', ' ', m.group(1)) if m else ''
-    if re.search(r'제출|신청|회신|보고|조사|설문|응답|등록|추천|모집|공모|참가', title):
+    if re.search(r'제출|신청|회신|보고|조사|설문|응답|등록|추천|모집|공모|참가', re.sub(r'^\s*[\[(【〔][^\])】〕]*[\])】〕]', '', title)):
         return main_name, how
     up = I.above(L, i)
+    kind = I._mark_kind(L[i])
+    if not up and kind and '\t' not in L[i]:      # '가. 참석자 명단 제출: [붙임2] 서식 활용' 아래의 '1) 학교→교육지원청: 1. 5.까지'
+        k = next((k for k in range(i - 1, max(-1, i - 8), -1) if I._mark_kind(L[k]) not in ('', None, kind)), None)
+        m = re.match(r'(.{3,30}?(?:제출|신청|회신))\s*[:：]', I._MARK.sub('', L[k], count=1).strip()) if k is not None else None
+        if m and not re.search(r'기한|방법', m.group(1)):
+            return f'{topic(main_name)} {m.group(1)}'[:80], how
     up = re.sub(r'(?:을|를)?\s*(?:확인|작성|기재|입력|제출)$', '', up).strip()
     return (_with_verb(up)[:80] if len(up) > 3 and not re.search(r'기한|방법|사항|업무$|안내$', up) else main_name), how
 
@@ -750,6 +808,13 @@ def _tail(name):
     return _flat(words[-1])[-3:] if words else ''
 
 
+def _cover(name, path):
+    """본문에 적힌 붙임 이름의 낱말 가운데 파일 이름에도 있는 비율."""
+    words = [w for w in (_flat(x) for x in re.split(r'[\s()（）「」]+', name)) if len(w) > 1]
+    stem = _flat(_stem(path))
+    return sum(w in stem for w in words) / len(words) if words else 0
+
+
 def _file_of(n, names, files):
     """본문 「붙임 n.」이 어느 파일인지."""
     by_no = [f for f in files if _no_and_name(f)[0] == n]
@@ -759,6 +824,14 @@ def _file_of(n, names, files):
         best = max(files, key=lambda f: _alike(names[n - 1], _stem(f)), default='')
         if best and _alike(names[n - 1], _stem(best)) > .7:
             return best
+        if len(names) == len(files) == 1:
+            return files[0]
+        got = [_cover(names[n - 1], f) for f in files]           # 이름이 조금 달라도 낱말이 가장 많이 겹치는 파일
+        top = max(got, default=0)
+        if top >= .6 and got.count(top) == 1:
+            f = files[got.index(top)]
+            if all(_cover(x, f) < top for i, x in enumerate(names) if i != n - 1):
+                return f
     return ''
 
 

@@ -186,3 +186,70 @@ def test_deadline_still_uses_the_end():
 def test_survey_names(title, name):
     r, p = run('2. 참여하여 주시기 바랍니다.\n  가. 설문 기간: 2027. 1. 4.(월) ~ 1. 8.(금)\n끝.', title=title)
     assert r.tasks[0].name == name and p.items[0].doc == ('제출' in name)
+
+
+# ── 「학교→교육지원청」 · 합쳐진 칸 · 공립과 사립 ─────────────────
+def test_arrow_list_gives_our_date_and_place():
+    """'1) 학교→교육지원청 / 2) 교육지원청→○○과': 우리 줄의 기한과 내는 곳. 붙임에 적힌 모두 모으는 날짜는 묻지 않는다."""
+    body = ('2. 연수를 다음과 같이 운영하니 대상자가 참석할 수 있도록 협조하여 주시기 바랍니다.\n  가. 세부 내용: [붙임] 참고\n3. 행정 사항\n  가. 참석자 명단 제출: [붙임2] 서식 활용\n'
+            '    1) 학교→교육지원청: 2027. 1. 5.(화)까지 공문 제출\n    2) 교육지원청→교육과정과: 2027. 1. 7.(목) 17:00까지 수합본 공문 제출  끝.')
+    plan = ['  가. 제출기한: 2027. 1. 7.(목) 17:00까지', '  나. 제출방법', '    ∘ 학교→교육지원청: 2027. 1. 5.(화)까지 공문 제출', '    ∘ 교육지원청→교육과정과: 2027. 1. 7.(목)까지 수합본 공문 제출',
+            '1차 (교감)\t(동쪽) 1. 11.(월) 14:00~16:00 가온회관 (서쪽) 1. 12.(화) 10:00~12:00 나래회관',
+            '2차 (초·중·고 담당 교원)\t초\t(동쪽) 1. 13.(수) 10:00~12:00 가온회관', '\t중·고\t(동쪽) 1. 13.(수) 14:00~16:00 가온회관 (서쪽) 1. 14.(목) 14:00~16:00 나래회관']
+    r, p = run(body, att={'/x/1. 운영 계획.hwp': plan}, title='[안내, 제출] 2027. 마음 연수 안내')
+    assert got(p) == [('2027-01-05', True)] and not p.ask and (r.dest, r.dest_sure) == ('교육지원청', False)
+    assert p.items[0].name == '2027. 마음 연수 참석자 명단 제출'
+    assert [(i.name, i.when, i.checked, i.why) for i in p.items if i.event] == [
+        ('2027. 마음 연수 (1차 동쪽)', '2027-01-11 14:00', False, '16:00에 끝나요'), ('2027. 마음 연수 (1차 서쪽)', '2027-01-12 10:00', False, '12:00에 끝나요'),
+        ('2027. 마음 연수 (2차 동쪽)', '2027-01-13 14:00', False, '16:00에 끝나요'), ('2027. 마음 연수 (2차 서쪽)', '2027-01-14 14:00', False, '16:00에 끝나요')]
+    assert len([i for i in p.items if not i.event]) == 1
+
+
+def test_arrow_in_merged_table():
+    body = ('2. 운영 계획을 제출하여 주시기 바랍니다.\n연번\t기관\t제출일\t제출자료\n1\t유·초·중학교→교육지원청\t2027. 1. 5.(화)\t[붙임2]\n2\t고등학교·특수학교→학교지원과\n3\t각종학교→민주교육과\n'
+            '4\t교육지원청→학교지원과, 민주교육과\t2027. 1. 8.(금)\t[붙임3]\n5\t본청 소관과 자료제출 →민주교육과\t2027. 1. 12.(화)\t[붙임3]\n\n'
+            '붙임  1. 운영 계획 1부.\n      2. 제출 서식(학교용) 1부.\n      3. 제출 서식(교육지원청용) 1부.  끝.')
+    att = {f'/x/{HIGH}_첨부_붙임{i}_{n}.xlsx': ['가'] for i, n in ((1, '운영_계획'), (2, '제출_서식학교용'), (3, '제출_서식교육지원청용'))}
+    r, p = run(body, att=att)
+    assert got(p) == [('2027-01-05', True)] and not p.ask and (r.dest, r.dest_sure) == ('△△교육청 학교지원과', True)
+    assert ['붙임2' in s.path for s in p.main_submits] == [True]
+    r, p = run(body, MID, att=att)
+    assert got(p) == [('2027-01-05', True)] and r.dest == '교육지원청'
+
+
+def test_public_or_private_is_asked():
+    body = ('2. 현황을 작성하여 기한 내에 제출 바랍니다.\n작성기관\t제출기한\t제출처\t\t\t제출내용\n2·3식교\t2026. 12. 31.(목)\t공립학교\t→\t지원센터 /행정지원과(공립)\t[붙임1]\n'
+            '\t\t사립학교\t\t교육지원과(사립)\n교육지원청\t2027. 1. 6.(수)\t지원센터 /행정지원과(공립)\t→\t체육과\n * 2, 3식 학교에 해당하지 않는 학교는 제출 불필요\n\n붙임  현황 서식 1부.  끝.')
+    r, p = run(body)
+    assert got(p) == [('2026-12-31', True)] and p.dest_state == 'ask' and p.only == M.IF_NONE
+    assert r.dest_options == ['교육지원청 지원센터/행정지원과', '교육지원청 교육지원과'] and r.dest_labels[1] == '사립 → 교육지원청 교육지원과'
+
+
+def test_doubtful_sender_is_marked():
+    """본문의 화살표가 보낸 곳이 아닌 데를 가리키면 짐작한 곳을 확인하게 한다. 메뉴 경로는 아니다."""
+    r, _ = run('2. 결과를 제출하여 주시기 바랍니다.\n  가. 제출기한: 2027. 1. 8.(금)\n  나. 제출: 담당자 → 행정지원과  끝.')
+    assert not r.dest_sure and r.dest_note
+    r, _ = run('2. 결과를 제출하여 주시기 바랍니다.\n  가. 제출기한: 2027. 1. 8.(금)\n  나. 입력: 업무포털 → 행정지원과 → 자료  끝.')
+    assert r.dest_sure
+
+
+def test_number_code_is_not_a_department():
+    assert I.sender_of('M00012-084900(2026. 12. 30.)', '(사)가온장학회')[0] == '(사)가온장학회'
+
+
+def test_forms_found_by_shared_words():
+    """파일 이름에 「서식」이 없거나 본문과 조금 달라도 잇는다. 헷갈리면 잇지 않는다."""
+    _, p = run('2. 제출하여 주시기 바랍니다.\n  가. 제출기한: 2027. 1. 8.(금)\n붙임  칠판 현황 및 낡은 칠판 수(서식) 1부.  끝.', att={f'/x/{HIGH}_첨부_△△교육청_예산과_칠판_현황_및_낡은_칠판_수.xlsx': ['가']})
+    assert [bool(x.path) for x in p.main_submits] == [True]
+    a, b = f'/x/{HIGH}_첨부_가온장학회_2학기_고등학생_성적우수_장학금_선정_명단.hwpx', f'/x/{HIGH}_첨부_가온장학회_2학기_장학생_학부모_연락처_서식.xlsx'
+    names = ['성적우수 장학생 선정 명단', '학부모 연락처 제출 서식']
+    assert [M._file_of(i, names, [b, a]) for i in (1, 2)] == [a, b]
+    assert M._file_of(1, ['운영 결과', '운영 계획'], ['/x/가.hwp', '/x/나.hwp']) == ''
+
+
+@pytest.mark.parametrize('body, first', [('2027. 1. 1.자 학교 현황을 파악하고자 하오니 붙임 파일을 작성하여 제출하여 주시기 바랍니다.', '2027. 1. 1.자 학교 현황 파악'),
+                                         ('1. 귀 교의 무궁한 발전을 기원합니다.\n1.(사)가온장학회의 장학생 선정 결과를 붙임과 같이 알려드립니다.\n2.연락처를 제출하여 주시기 바랍니다.', '(사)가온장학회의 장학생 선정 결과'),
+                                         ('2. 올해부터 모든 학년에서 전면 시행됩니다. 이에 「마음 연수」를 다음과 같이 운영하니 참석할 수 있도록 협조하여 주시기 바랍니다.', '「마음 연수」 운영')])
+def test_gist_reads_the_right_sentence(body, first):
+    import doc_gist
+    assert first in dict(doc_gist.gist(body, True)[1])['내용']

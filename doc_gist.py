@@ -26,7 +26,7 @@ def _flat(t):
 
 
 def _clean(t):
-    t = re.sub(r'^\d+\.\s*', '', _flat(t))
+    t = re.sub(r'^\d{1,2}\.\s*', '', _flat(t))
     t = re.sub(r'([을를]?)\s*(?:붙임과|다음과|아래와|별첨과)\s*같이\s*', lambda m: m.group(1) + ' ', t)
     t = re.sub(r'^(?:위\s*(?:호|관련|대호)?\S*\s*)?관련하여\s*,?\s*|^위\s*호(?:와|에)\s*(?:관련하여|의거하여|의거|따라)\s*,?\s*', '', _flat(t))
     return re.sub(r'\s*\([^)]*(?:붙임|별첨)[^)]*\)', '', t)
@@ -77,11 +77,12 @@ def _short(t):
 
 def gist(body, received=False):
     main, topic, kept = '', '', []
-    for part in re.split(r'\n(?=\s*\d+\.\s)|\n\s*\n|\n(?=\s*[가-하]\.\s)', body):
+    for part in re.split(r'\n(?=\s*\d{1,2}\.(?:\s|\(|[가-힣]))|\n\s*\n|\n(?=\s*[가-하]\.\s)', body):
         one = _flat(part.replace('\t', ' '))
         if re.match(r'\d+\.\s*관련', one) or not re.search(r'니다', one):
             continue
-        one = re.sub(r'(니다)(?:\s*\.|\s).*$', r'\1', one)
+        said = re.split(r'(?<=니다)(?:\s*\.\s*|\s+)', one)               # 앞 문장이 배경 설명이면 안내 · 부탁하는 문장으로
+        one = next((x for x in said if re.search(r'바랍니다$|부탁', x)), said[0]) if re.search(r'(?:됩|있습|입)니다$', said[0]) else said[0]
         if _GREET.search(one):
             continue
         back = _BACK.search(one)
