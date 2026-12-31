@@ -156,7 +156,7 @@ AREAS = ['\t[동쪽권 5교] 가람, 나루, 다솔\t[서쪽권 4교] 라온, �
 def test_only_our_area_event(body, school, day, hall):
     _, p = run(body, school, att={'/x/1. 계획.hwpx': AREAS}, title='[출장] 컨설팅 참석 안내')
     ev, = [i for i in p.items if i.event]
-    assert ev.when == day and '쪽권' in ev.name and '목록에 있어요' in ev.why and not ev.checked
+    assert ev.when == day and '쪽권' in ev.name and not ev.why and not ev.checked
     assert hall in dict(p.gist)['일시']
 
 
@@ -174,7 +174,7 @@ def test_unknown_area_shows_every_date(body, school, att):
 def test_event_starts_at_its_start(text, when, why):
     _, p = run(f'2. 행사를 안내하오니 참고하시기 바랍니다.\n  가. {text}\n끝.', title='행사 안내')
     ev, = [i for i in p.items if i.event]
-    assert ev.when == when and ev.why.endswith(why) and ('·' in ev.why) == bool(why) and ev.ev.marks
+    assert ev.when == when and ev.why == why and ev.ev.marks
 
 
 def test_deadline_still_uses_the_end():

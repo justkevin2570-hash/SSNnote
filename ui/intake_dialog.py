@@ -226,42 +226,34 @@ class Snippet(QFrame):
 
 
 class _Proof(QWidget):
-    """근거 한 줄: 어느 문서의 어떤 글자를 보고 찾았는지. [원문 보기]를 누르면 원문 조각을 펼친다."""
+    """근거: 값 옆의 [원문 보기](btn)를 누르면 그 아래에 원문 조각을 펼친다."""
 
     def __init__(self, ev):
         super().__init__()
         self.ev, self.snip = ev, None
         self.v = QVBoxLayout(self)
         self.v.setContentsMargins(0, 0, 0, 0)
-        self.v.setSpacing(px(6))
-        if ev.table:
-            text = '  ·  '.join(c for c in ev.table[-1] if c.strip())
-        else:
-            text = next((t for t, hot in ev.lines if hot), ev.lines[0][0] if ev.lines else '').strip()
-        lb = self.lbl = _label('', 10.5, P.MUTED)
-        lb.setTextFormat(Qt.RichText)
-        lb.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
-        lb.setText(f'{html.escape(self._where(ev.src))}&nbsp; <span style="color:{P.TEXT2};">{_marked(text, ev.marks, P.MARK)}</span>'
-                   f'&nbsp;&nbsp; <a href="#" style="color:{P.MUTED};">원문&nbsp;보기</a>')
-        lb.linkActivated.connect(self.toggle)
-        self.v.addWidget(lb)
-
-    @staticmethod
-    def _where(src):
-        """'본문' · '맨 아래' · '붙임1. 계획.hwp · 표' (맨 앞 번호를 떼고, 길면 가운데를 줄임)."""
-        if '시행 줄' in src:
-            return '맨 아래'
-        import doc_folder
-        pre = doc_folder.prefix_of(src)
-        t = re.sub('^공문 본문', '본문', src[len(pre):].lstrip('_ -') if pre and src.startswith(pre) else src)
-        return t if len(t) <= 32 else f'{t[:16]}…{t[-14:]}'
+        self.btn = _link('원문 보기')
+        self.btn.clicked.connect(self.toggle)
+        self.hide()
 
     def toggle(self, *_):
         if self.snip is None:
             self.snip = Snippet(self.ev)
             self.v.addWidget(self.snip)
-        else:
-            self.snip.setVisible(self.snip.isHidden())
+        self.setVisible(self.isHidden())
+
+
+def _beside(w, proof):
+    """값과 그 오른쪽의 [원문 보기]."""
+    box = QWidget()
+    h = QHBoxLayout(box)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(px(10))
+    h.addWidget(w, 1)
+    if proof:
+        h.addWidget(proof.btn, 0, Qt.AlignVCenter)
+    return box
 
 
 class _DateEdit(QDateEdit):
@@ -355,6 +347,9 @@ class ItemRow(QWidget):
         line.addWidget(self.lbl)
         self.left = _label('', 11.5, P.MUTED, wrap=False)
         line.addWidget(self.left)
+        self.proof = _Proof(item.ev) if item.ev else None
+        if self.proof:
+            line.addWidget(self.proof.btn)
         line.addStretch()
         self.btn_date = _link('날짜 바꾸기')
         self.btn_date.clicked.connect(self._toggle_editor)
@@ -364,8 +359,8 @@ class ItemRow(QWidget):
         self._at = v.count()                             # 날짜 고치는 칸이 들어갈 자리
         self.why = _label('', 10.5, P.ASK)
         v.addWidget(self.why)
-        if item.ev:
-            v.addWidget(_Proof(item.ev))
+        if self.proof:
+            v.addWidget(self.proof)
         via = [f'{k}: {t}' for k, t in (('제출할 곳', item.dest), ('제출방법', item.how)) if t and t != '공문']
         if via:                                          # 이것만 따로 내는 곳 · 방법
             v.addWidget(_label('  ·  '.join(via), 10.5, P.TEXT2))
@@ -373,10 +368,6 @@ class ItemRow(QWidget):
         fv = QVBoxLayout(self.files)
         fv.setContentsMargins(0, 0 if solo else px(4), 0, 0)
         fv.setSpacing(px(6))
-        if self.submits and not solo:
-            fv.addWidget(_label(f'제출할 파일 {len(self.submits)}개', 10.5, P.MUTED))
-        elif not self.submits and not item.event and (solo or not item.how):
-            fv.addWidget(_label('정해진 서식을 찾지 못했어요' if solo else '제출할 파일: 정해진 서식을 찾지 못했어요', 10.5, P.MUTED))
         for x in self.submits:
             fv.addWidget(self._file_row(x))
         if not solo:
@@ -482,7 +473,7 @@ class ItemRow(QWidget):
         self.why.setText('' if self.touched else (it.why or '확인해 주세요') if ask else it.why)
         self.why.setStyleSheet(f'color: {P.ASK if ask else P.MUTED};')
         self.why.setVisible(bool(self.why.text()))
-        self.files.setVisible(self.solo or on and bool(it.when or it.pick))
+        self.files.setVisible(bool(self.submits) and (self.solo or on and bool(it.when or it.pick)))
         if not quiet:
             self._changed()
 
@@ -565,7 +556,6 @@ class IntakePane(QWidget):
             cards.append(self._dup_card(dup))
         if self.entry.own:
             c = _Card('우리 학교에서 쓴 공문 같아요', ask=True)
-            c.note('받은 공문이 아니어서 파일만 정리하면 돼요')
             cards.append(c)
         if p.unread or not r.attach_ok:                  # 붙임은 문제가 있을 때만 알린다
             c = _Card('붙임을 확인해 주세요', ask=True)
@@ -589,9 +579,6 @@ class IntakePane(QWidget):
             head.addWidget(self.h1)
         h = QHBoxLayout()
         h.setSpacing(px(18))
-        n = f'파일 {len(self._files) + 1}개'
-        h.addWidget(_label(f'{self.entry.prefix}  ·  {n}' if self.entry.prefix else n, 11, P.MUTED, wrap=False))
-        h.addStretch()
         b = _link('공문 전체 보기')
         b.setToolTip(_plain_tip(r.title))
         b.clicked.connect(self._show_body)
@@ -599,6 +586,7 @@ class IntakePane(QWidget):
         self.btn_more = _link('+ 날짜 추가')
         self.btn_more.clicked.connect(self._add_own)
         h.addWidget(self.btn_more)
+        h.addStretch()
         head.addLayout(h)
         lv.addSpacing(px(14))
 
@@ -625,7 +613,7 @@ class IntakePane(QWidget):
         self.sec_files = None
         if solo:
             self.sec_files = self._row('제출할 파일', self.rows[0].files)
-            self.sec_files.setVisible(not self.info)
+            self.sec_files.setVisible(not self.info and bool(self.rows[0].submits))
 
         if p.if_needed:
             sec = self._row('해당할 때만', *(ItemRow._file_row(x) for x in p.if_needed[:4]))
@@ -633,40 +621,41 @@ class IntakePane(QWidget):
         self.ed_dest = _edit(r.dest)
         self.ed_dest.setPlaceholderText('없으면 비워 두세요')
         self.ed_dest.textEdited.connect(lambda *_: self._set_dest(None))
-        sec = self._row('제출할 곳' if need else '보낸 곳', self.ed_dest)
+        sec = self._row('제출할 곳' if need else '보낸 곳', _beside(self.ed_dest, proof := _Proof(p.dest_ev) if p.dest_ev else None))
         self.dest_why = _label(p.dest_why, 10.5, P.ASK if p.dest_state == 'ask' else P.MUTED)
-        self.dest_why.setVisible(need and p.dest_state != 'sure' and bool(p.dest_why))
+        self.dest_why.setVisible(need and p.dest_state == 'ask' and bool(p.dest_why))
         sec.box.addWidget(self.dest_why)
         for name in r.dest_options:
             b = _button(name)
             b.setFont(_ui_font(10.5, QFont.DemiBold))
             b.clicked.connect(lambda _, n=name: self._set_dest(n))
             sec.box.addWidget(b, 0, Qt.AlignLeft)
-        if p.dest_ev:
-            sec.box.addWidget(_Proof(p.dest_ev))
+        if proof:
+            sec.box.addWidget(proof)
 
         self.ed_no = _edit(r.doc_no)
         self.ed_no.setPlaceholderText('없으면 비워 두세요')
         self.ed_no.setToolTip(_plain_tip(p.no_why))
-        sec = self._row('관련번호', self.ed_no)
+        sec = self._row('관련번호', _beside(self.ed_no, proof := _Proof(p.no_ev) if p.no_ev else None))
         if not p.no_sure and p.no_why:
             sec.box.addWidget(_label(p.no_why, 10.5, P.ASK))
-        if p.no_ev:
-            sec.box.addWidget(_Proof(p.no_ev))
+        if proof:
+            sec.box.addWidget(proof)
 
         if events or p.notes:
-            sec = self._row('참고', _label(('체크하면 「기한 없음」 대신 이 날짜로 넣어요' if self.info else '체크하면 업무로도 넣어요') if events else '날짜가 없어서 업무로 넣지 않아요', 10.5, P.MUTED))
+            sec = self._row('참고')
+            sec.box.setSpacing(px(14))
             for it in events:
                 self._add_row(it, sec.box)
             for text, ev in p.notes[:8]:
-                sec.box.addWidget(_label(text, 11, P.TEXT))
-                if ev:
-                    sec.box.addWidget(_Proof(ev))
+                proof = _Proof(ev) if ev else None
+                sec.box.addWidget(_beside(_label(text, 11, P.TEXT), proof))
+                if proof:
+                    sec.box.addWidget(proof)
         lv.addWidget(_line())
         lv.addSpacing(px(10))
-        lv.addWidget(_label(('본문의 끝을 찾지 못해 확실한 곳까지만 읽었어요.  ' if not r.end_found else '')
-                            + '이 PC 안에서만 읽어요. 결재자 이름 · 전화 · 주소는 버렸고, '
-                            + ('업무로 넣으면 위의 요약만 메모에 남아요.' if self.gist else '본문과 붙임의 글은 저장하지 않아요.'), 9.5, P.MUTED))
+        if not r.end_found:
+            lv.addWidget(_label('본문의 끝을 찾지 못해 확실한 곳까지만 읽었어요', 10, P.ASK))
         lv.addStretch(1)                                 # 남는 높이는 모두 맨 아래로 (줄 사이가 벌어지지 않게)
 
     @staticmethod

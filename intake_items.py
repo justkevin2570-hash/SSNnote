@@ -349,7 +349,7 @@ def build(doc, r, path='', attached=None) -> Plan:
         for t in r.tasks[1:]:
             f = next((o for o in r.options if o.when == t.when), None)
             items.append(Item(t.name, t.when, t.checked, t.checked, ev=bev(t.line, t.when), event=bool(f and f.event),
-                              why='' if t.checked else '행사 날짜 같아요' if f and f.event else '낼 것인지 봐 주세요',
+                              why='' if t.checked or f and f.event else '낼 것인지 봐 주세요',
                               doc=paper and bool(re.search('제출|회신|보고', t.name + L[t.line] if t.line >= 0 else t.name)) and not (f and f.event)))
     elif apart:                                # 낼 것마다 이름이 따로 있으면 저마다 업무 하나
         for f, a in zip(due, apart):
@@ -383,8 +383,6 @@ def build(doc, r, path='', attached=None) -> Plan:
             continue                           # 본문 표에서 우리 줄을 찾았으면 붙임의 다른 기관 기한은 묻지 않는다
         same = next((x for x in items if x.when and x.when[:10] == c.when[:10] and not c.span), None)
         if same:
-            if same.pick:                      # 본문에서 못 고른 날짜를 붙임이 확인해 줌
-                same.why = same.why or '붙임에도 같은 날짜예요'
             continue
         if base_due and c.span and c.span[0].isoformat() <= base_due.when[:10] <= c.span[1].isoformat() and not _AFTER.search(c.name):
             continue                           # 본문의 기한을 흐릿하게 적은 줄
@@ -418,11 +416,11 @@ def build(doc, r, path='', attached=None) -> Plan:
     if fresh and not any(x.main for x in items):
         fresh[0].main = True
     items += fresh
-    events = [Item(f'{main_name} ({_short(f.label, 24)})', f.when, False, True, '행사 날짜 같아요', bev(f.line, f.when), False, event=True)
+    events = [Item(f'{main_name} ({_short(f.label, 24)})', f.when, False, True, '', bev(f.line, f.when), False, event=True)
               for f in r.options if f.event and not any(x.when[:10] == f.when[:10] for x in items)]
     if not any(not x.event for x in items):
         if r.sure:                             # 기한이 없는 안내 공문
-            items.insert(0, Item(main_name, '', True, True, '제출할 것이 없는 안내 공문이에요', None, False, main=True))
+            items.insert(0, Item(main_name, '', True, True, '', None, False, main=True))
         else:
             ask = '기한이 날짜로 적혀 있지 않아요. 날짜를 정해 주세요.' if '날짜로' in r.ask else '낼 것이 있는 공문 같은데 기한이 안 보여요. 날짜를 정해 주세요.'
             items.insert(0, Item(main_name, '', False, False, '', _hint(L, path), paper, pick=True, main=True))
@@ -492,7 +490,7 @@ def build(doc, r, path='', attached=None) -> Plan:
         plan.dest_ev = evidence(L, r.dest_line, [line[m.start():m.end()] if m else next((w for w in _dest_words(line)), '')], '공문 본문', path, around=False)
     elif r.dest:
         plan.dest_state = 'sender' if r.dest_sure else 'ask'
-        plan.dest_why = '본문에 낼 곳이 없어 보낸 곳을 넣었어요' if r.dest_sure else r.dest_note
+        plan.dest_why = '' if r.dest_sure else r.dest_note
     else:
         plan.dest_why = '찾지 못했어요. 필요하면 적어 주세요'
     return plan
@@ -511,9 +509,9 @@ def _events(items, r, main_name, attached):
     pairs = [(it, f) for it in items if it.event for f in [next((o for o in r.options if o.event and o.when == it.when), None)] if f]
     for it, f in pairs:
         if f.until[:10] == f.when[:10] and len(f.until) > 10:
-            it.why += f' · {f.until[11:]}에 끝나요'
+            it.why = f'{f.until[11:]}에 끝나요'
         elif f.until:
-            it.why += f' · {int(f.until[5:7])}월 {int(f.until[8:10])}일까지'
+            it.why = f'{int(f.until[5:7])}월 {int(f.until[8:10])}일까지'
     pairs = [(it, f) for it, f in pairs if f.group]
     groups = list(dict.fromkeys(f.group for _, f in pairs))
     if len(groups) < 2:
@@ -523,7 +521,8 @@ def _events(items, r, main_name, attached):
     mine = found[0][1] if len({g for _, g in found}) == 1 else ''
     for it, f in pairs:
         it.name = f'{main_name} ({f.group})'[:80]
-        it.why = f'우리 지역은 {found[0][0]}의 「{mine}」 목록에 있어요' if mine else f'{f.group} 날짜예요. 우리 지역이면 체크해 주세요'
+        if not mine:
+            it.why = f'{f.group} 날짜예요. 우리 지역이면 체크해 주세요'
         if mine and f.group != mine:
             items.remove(it)
     f = next((f for _, f in pairs if f.group == mine), None)

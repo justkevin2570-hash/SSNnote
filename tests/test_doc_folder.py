@@ -204,7 +204,7 @@ def test_info_can_become_task(win, tmp_path):  # noqa: F811
     d = _press(w, app)
     ev, = [r for r in d.pane.rows if r.item.event]
     app.processEvents()
-    assert ev.height() <= ev.heightForWidth(ev.width()) + 2          # 줄 사이가 벌어지지 않는다
+    assert ev.height() <= max(ev.heightForWidth(ev.width()), ev.sizeHint().height()) + 2          # 줄 사이가 벌어지지 않는다
     assert d.pane.info and len(d.pane.chosen()) == 1
     ev.cb.click()
     assert d.pane.chosen() == [ev] and d.btn_add.text() == '업무 넣기'
@@ -501,3 +501,22 @@ def test_long_file_name_does_not_push_window_sideways(win, tmp_path):  # noqa: F
     assert d.pane._plan.unread
     app.processEvents()
     assert d.pane._scroll.horizontalScrollBar().maximum() == 0 and d.pane._inner.minimumSizeHint().width() <= d.pane._scroll.viewport().width()
+
+
+def test_no_needless_words(win, tmp_path):  # noqa: F811
+    """값을 되풀이하는 글은 없고, [원문 보기]를 눌러야 근거가 나온다."""
+    from PyQt5.QtWidgets import QLabel
+    from ui.intake_dialog import _Proof
+    w, app, db = win
+    official(tmp_path / '공문', 97)
+    d = _press(w, app)
+    app.processEvents()
+    seen = ' '.join(x.text() for x in d.pane.findChildren(QLabel) if x.isVisible())
+    for t in ('보낸 곳을 넣었어요', '이 PC 안에서만', '정해진 서식을', '파일 1개', f'{S}-97'):
+        assert t not in seen
+    proof = d.pane.rows[0].proof
+    assert isinstance(proof, _Proof) and proof.isHidden() and proof.btn.isVisible()
+    proof.btn.click()
+    assert proof.isVisible() and proof.snip.body.text()
+    proof.btn.click()
+    assert proof.isHidden()
