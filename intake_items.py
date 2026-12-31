@@ -333,6 +333,7 @@ def build(doc, r, path='', attached=None) -> Plan:
         if isinstance(got, str):
             unread.append((name, got))
             continue
+        got = [I.tidy(x) for x in got]
         if r.ours:                             # 본문처럼 붙임에서도 다른 기관의 줄은 뺀다
             mine = I.our_rows('\n'.join(got), r.level)
             got = mine[0].split('\n') if len(mine[0].split('\n')) == len(got) else got

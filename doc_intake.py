@@ -827,6 +827,28 @@ def _fits(text, level):
     return None
 
 
+def tidy(t):
+    """모양만 다른 화살표(➡ ⇒ ->)는 '→'로, 시각의 넓은 쌍점(17：00)은 ':'로."""
+    t = re.sub(r' *(?<![<\-=–—―─])[\-=–—―─]{1,3}[>＞]|[➔➜➝➞➡⇒⟶⟹⇨]\ufe0f?', '→', t)
+    return re.sub(r'(?<=\d)\s?[：∶]\s?(?=[0-5]\d)', ':', t)
+
+
+def _elsewhere(view, dest):
+    """표의 「제출처」 칸에 보낸 곳이 아닌 곳이 적혀 있는지 (우리 줄을 찾지 못했을 때)."""
+    L = view.split('\n')
+    for i, l in enumerate(L):
+        if '\t' not in l or i and '\t' in L[i - 1]:
+            continue
+        c = next((c for c, h in enumerate(l.split('\t')) if _DEST_COL.search(h) and '대상' not in h), None)
+        for r in L[i + 1:] if c is not None else ():
+            if '\t' not in r:
+                break
+            cells = r.split('\t') + [''] * (c + 1)
+            if any(w not in dest.replace(' ', '') for w in re.findall(_ORG + '|' + _DEPT, cells[c])):
+                return True
+    return False
+
+
 def _to(text):
     """'학교→교육지원청: 1. 5.까지' → '교육지원청' (화살표 뒤의 내는 곳). 없으면 ''."""
     m = re.search(r'→\s*([가-힣○][가-힣○ ]{1,24}?)\s*(?=[:：\t(（,)）]|$)', text)
@@ -904,10 +926,10 @@ def our_rows(body, level):
     i = 0
     while i < len(L):
         end = i
-        while end < len(L) and L[end].strip() and '\t' not in L[end] and _mark_kind(L[end]) and _mark_kind(L[end]) == _mark_kind(L[i]) \
-                and read_dates(L[end]) and len(L[end]) <= 90:
+        same = lambda k: k < len(L) and '\t' not in L[k] and _mark_kind(L[k]) and _mark_kind(L[k]) == _mark_kind(L[i]) and read_dates(L[k]) and len(L[k]) <= 90
+        while same(end) or end > i and end < len(L) and not L[end].strip() and same(end + 1):        # 항목 사이의 빈 줄 하나는 건너뛴다
             end += 1
-        fit = {k: _fits(re.split(r'[:：]|→', L[k])[0], level) for k in range(i, end)}
+        fit = {k: _fits(re.split(r'[:：]|→', L[k])[0], level) for k in range(i, end) if L[k].strip()}
         if True in fit.values() and False in fit.values():
             for k, ok in fit.items():
                 if ok is False:
@@ -923,8 +945,12 @@ def our_rows(body, level):
 # ── 7. 모으기 ──────────────────────────────────────────────────
 def analyze(doc: Official, files=(), school='') -> Result:
     """school: 파일 이름 맨 앞 '○○고등학교-7554' (기관마다 기한이 다를 때 우리 줄을 고르는 데만 쓴다)."""
+    doc = replace(doc, body=tidy(doc.body))
     view, ours, dcell, mine, drop = our_rows(doc.body, level_of(school))
     found, unclear = find_dates(view, doc.issued)
+    for f in found:
+        if f.line in ours and not f.event:     # 기관마다 적은 기한 가운데 우리 줄
+            f.score += 2
     best, sure, ask, options = _choose(found, unclear, bool(_WANTS.search(doc.body) or (re.search(r'제출|회신', doc.title) and not _GIVES.search(doc.body))))
     dest, dsure, dnote, dopts, dline = find_dest(view, doc.doc_no, doc.org)
     labels = []
@@ -936,6 +962,8 @@ def analyze(doc: Official, files=(), school='') -> Result:
         dest, dsure, dnote, dopts, dline = f'{doc.org} {dcell[1]}', True, '표의 우리 학교 줄에 적혀 있어요', [], dcell[0]
     elif dcell and '교육지원청' in dcell[1]:
         dest, dsure, dnote, dopts, dline = re.sub(r'[(（]\s*소속\s*[)）]\s*', '', dcell[1]), False, '소속 교육지원청에 내는 공문이에요', [], dcell[0]
+    elif dline < 0 and dest and not ours and _elsewhere(view, dest):
+        dsure, dnote = False, '기관마다 내는 곳이 달라요. 원문을 봐 주세요'
     elif dline < 0 and dest and any(w not in dest.replace(' ', '') for l in view.split('\n') if l.count('→') == 1      # 화살표가 보낸 곳 아닌 데를 가리킴 (여럿이면 메뉴 경로)
                                        for w in re.findall(r'→\s*(' + _DEPT + '|' + _ORG + ')', l)):
         dsure, dnote = False, '본문에 내는 곳이 따로 적혀 있는 것 같아요. 원문을 봐 주세요'

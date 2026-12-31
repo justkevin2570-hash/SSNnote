@@ -253,3 +253,27 @@ def test_forms_found_by_shared_words():
 def test_gist_reads_the_right_sentence(body, first):
     import doc_gist
     assert first in dict(doc_gist.gist(body, True)[1])['내용']
+
+
+ARROWS = ('2. 명단을 제출하여 주시기 바랍니다.\n  가. 참석자 명단 제출\n    1) 학교{0}교육지원청: 2027. 1. 5.(화) 17{1}00까지{2}\n    2) 교육지원청{0}교육과정과: 2027. 1. 7.(목)까지  끝.')
+
+
+@pytest.mark.parametrize('arrow', ['→', '➡', '➡️', '⇒', '->', ' -> ', '=>', '--> '])
+@pytest.mark.parametrize('colon, gap', [(':', ''), ('：', '\n')])
+def test_other_arrows_colons_and_blank_lines(arrow, colon, gap):
+    r, p = run(ARROWS.format(arrow, colon, gap))
+    assert got(p) == [('2027-01-05 17:00', True)] and r.dest == '교육지원청' and not p.ask
+
+
+@pytest.mark.parametrize('text', ['2026-2027 계획 - 초안', '<-> 양방향', '가 - 나', '비율 2：1', 'a <b> c'])
+def test_tidy_leaves_the_rest(text):
+    assert I.tidy(text) == text
+
+
+def test_place_is_doubted_when_our_row_is_unknown():
+    r, p = run(MERGED, '교무부-31')
+    assert p.ask and not r.dest_sure and p.dest_state == 'ask' and '기관마다' in p.dest_why
+
+
+def test_tidy_keeps_table_cells():
+    assert I.tidy('공립학교\t->\t행정지원과') == '공립학교\t→\t행정지원과'
