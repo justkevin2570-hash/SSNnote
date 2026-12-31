@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
+import doc_gist
 import doc_intake as I
 
 
@@ -56,6 +57,8 @@ class Plan:
     materials: list = field(default_factory=list)
     forms: list = field(default_factory=list)  # 받은 붙임에 있는 서식들 [Submit]
     main_submits: list = field(default_factory=list)  # 본문의 「제출 자료」 [Submit]
+    gist: list = field(default_factory=list)   # 핵심 요약 [(내용 · 할 일 · 대상 …, 글)]. 자신 없으면 빈 목록
+    gist_ev: Evidence = None
 
 
 @dataclass
@@ -403,7 +406,7 @@ def build(doc, r, path='', attached=None) -> Plan:
               for f in r.options if f.event and not any(x.when[:10] == f.when[:10] for x in items)]
     if not any(not x.event for x in items):
         if r.sure:                             # 기한이 없는 안내 공문
-            items.insert(0, Item(main_name, '', True, True, '내야 할 기한이 없는 공문이에요', None, False, main=True))
+            items.insert(0, Item(main_name, '', True, True, '제출할 것이 없는 안내 공문이에요', None, False, main=True))
         else:
             ask = '기한이 날짜로 적혀 있지 않아요. 날짜를 정해 주세요.' if '날짜로' in r.ask else '낼 것이 있는 공문 같은데 기한이 안 보여요. 날짜를 정해 주세요.'
             items.insert(0, Item(main_name, '', False, False, '', _hint(L, path), paper, pick=True, main=True))
@@ -412,6 +415,11 @@ def build(doc, r, path='', attached=None) -> Plan:
     plan = Plan(items, ask, notes, unread, materials=materials(r.body, r.attach_names))
     plan.forms = find_forms(attached or {}, r.attach_names)
     plan.main_submits = [_match_form(n, r.body, r.attach_names, plan.forms, list(attached or {})) for n in plan.materials]
+    _, rows, lines = doc_gist.gist(r.body)
+    if rows and not doc.draft:
+        plan.gist = [(k, mask(v)) for k, v in rows]
+        lines = [mask(x) for x in lines]
+        plan.gist_ev = Evidence('공문 본문', path, [(x, True) for x in lines], marks=[re.sub(r'^(?:\d+|[가-하])[.)]\s*', '', x) for x in lines])
     # 관련번호: 시행 줄의 번호 · 날짜 + 파일 이름(또는 맨 위 기관 이름)
     if r.doc_no:
         dept = r.doc_no.rsplit('-', 1)[0].strip().split(' ')[-1]

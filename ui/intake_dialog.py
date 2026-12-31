@@ -12,7 +12,7 @@ from datetime import date
 
 from PyQt5.QtCore import QDate, QEasingCurve, QLocale, QPoint, QPropertyAnimation, Qt, QTime, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter
-from PyQt5.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QDateEdit, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+from PyQt5.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QDateEdit, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                              QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QTextBrowser, QTimeEdit, QVBoxLayout, QWidget)
 
 from .calendar_view import _DARK, _plain_tip, _ui_font
@@ -274,6 +274,42 @@ class _DateEdit(QDateEdit):
 class _TimeEdit(QTimeEdit):
     def wheelEvent(self, e):
         e.ignore()
+
+
+class _Gist(QFrame):
+    """핵심 요약 상자. [원문 보기]를 누르면 요약에 쓴 문장을 펼친다."""
+
+    def __init__(self, rows, ev):
+        super().__init__()
+        self.ev, self.snip = ev, None
+        self.setObjectName('Gist')
+        self.setStyleSheet(f"QFrame#Gist {{ background: {P.SURFACE}; border: none; border-radius: {px(10)}px; }}")
+        self.v = QVBoxLayout(self)
+        self.v.setContentsMargins(px(16), px(12), px(16), px(12))
+        self.v.setSpacing(px(10))
+        h = QHBoxLayout()
+        h.setSpacing(px(14))
+        g = QGridLayout()
+        g.setHorizontalSpacing(px(14))
+        g.setVerticalSpacing(px(5))
+        g.setColumnStretch(1, 1)
+        for i, (k, t) in enumerate(rows):
+            g.addWidget(_label(k, 11, P.ACCENT, QFont.DemiBold, wrap=False), i, 0, Qt.AlignTop)
+            lb = _label(t, 11.5, P.TEXT, QFont.Medium)
+            lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            g.addWidget(lb, i, 1)
+        h.addLayout(g, 1)
+        self.btn = _link('원문 보기')
+        self.btn.clicked.connect(self.toggle)
+        h.addWidget(self.btn, 0, Qt.AlignTop)
+        self.v.addLayout(h)
+
+    def toggle(self, *_):
+        if self.snip is None:
+            self.snip = Snippet(self.ev)
+            self.v.addWidget(self.snip)
+        else:
+            self.snip.setVisible(self.snip.isHidden())
 
 
 def _line():
@@ -563,16 +599,14 @@ class IntakePane(QWidget):
         head.addLayout(h)
         lv.addSpacing(px(14))
 
+        self.gist = [] if self.entry.own else list(p.gist)
+        if self.gist:
+            lv.addWidget(_Gist(self.gist, p.gist_ev))
+            lv.addSpacing(px(14))
+
         self.lbl_ask = _label(p.ask, 12.5, P.ASK, QFont.DemiBold)
         self.lbl_ask.setVisible(bool(p.ask))
-        self.lbl_info = QWidget()
-        v = QVBoxLayout(self.lbl_info)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(px(3))
-        v.addWidget(_label('제출할 것이 없는 안내 공문이에요', 12.5, P.TEXT, QFont.DemiBold))
-        v.addWidget(_label('업무로 넣지 않고 파일만 「처리된 공문」으로 옮겨요', 10.5, P.MUTED))
-        self.lbl_info.setVisible(self.info)
-        sec = self._row('제출기한', self.lbl_ask, self.lbl_info)
+        sec = self._row('제출기한', self.lbl_ask)
         self._items_box = QVBoxLayout()
         self._items_box.setSpacing(px(14))
         self._items_box.setContentsMargins(0, px(8) if p.ask else 0, 0, 0)
@@ -580,11 +614,11 @@ class IntakePane(QWidget):
         for it in main:
             if it.why == p.ask:
                 it.why = ''                              # 위에서 물은 말을 되풀이하지 않는다
+            if self.info:
+                it.checked = True                        # 안내 공문도 [업무 넣기]를 누르면 「기한 없음」으로 들어간다
             self._add_row(it, solo=solo)
         if solo:
             head.insertWidget(0, self.rows[0].name)
-        for x in self.rows:
-            x.setVisible(not self.info)
         self.sec_files = None
         if solo:
             self.sec_files = self._row('제출할 파일', self.rows[0].files)
@@ -616,7 +650,7 @@ class IntakePane(QWidget):
             sec.box.addWidget(_Proof(p.no_ev))
 
         if events or p.notes:
-            sec = self._row('참고', _label('체크하면 업무로도 넣어요' if events else '날짜가 없어서 업무로 넣지 않아요', 10.5, P.MUTED))
+            sec = self._row('참고', _label(('체크하면 「기한 없음」 대신 이 날짜로 넣어요' if self.info else '체크하면 업무로도 넣어요') if events else '날짜가 없어서 업무로 넣지 않아요', 10.5, P.MUTED))
             for it in events:
                 self._add_row(it, sec.box)
             for text, ev in p.notes[:8]:
@@ -626,7 +660,8 @@ class IntakePane(QWidget):
         lv.addWidget(_line())
         lv.addSpacing(px(10))
         lv.addWidget(_label(('본문의 끝을 찾지 못해 확실한 곳까지만 읽었어요.  ' if not r.end_found else '')
-                            + '이 PC 안에서만 읽어요. 결재자 이름 · 전화 · 주소는 버렸고, 본문과 붙임의 글은 저장하지 않아요.', 9.5, P.MUTED))
+                            + '이 PC 안에서만 읽어요. 결재자 이름 · 전화 · 주소는 버렸고, '
+                            + ('업무로 넣으면 위의 요약만 메모에 남아요.' if self.gist else '본문과 붙임의 글은 저장하지 않아요.'), 9.5, P.MUTED))
         lv.addStretch()
 
     @staticmethod
@@ -662,13 +697,10 @@ class IntakePane(QWidget):
     def _add_own(self):
         from intake_items import Item
         first = self.rows[0]
-        if self.info and not self.lbl_info.isHidden():   # 안내 공문: 숨겨 둔 첫 줄에 날짜를 넣는다
-            self.lbl_info.hide()
-            first.show()
-            first._toggle_editor()
-            first.set_when(date.today().isoformat())
-            if self.sec_files:
-                self.sec_files.show()
+        if self.info and not first.item.when:            # 안내 공문: 「기한 없음」 자리에 날짜를 넣는다
+            if first.box is None or first.box.isHidden():
+                first._toggle_editor()
+            first.set_when(first.ed_date.date().toString('yyyy-MM-dd'))
             return
         main = next((r for r in self.rows if r.item.main), first)
         if first.solo:
@@ -688,7 +720,10 @@ class IntakePane(QWidget):
 
     def chosen(self):
         """업무로 넣을 것들 [ItemRow]."""
-        return [r for r in self.rows if r.ready()]
+        got = [r for r in self.rows if r.ready()]
+        if self.info and any(r.item.event for r in got):  # 행사 날짜를 골랐으면 「기한 없음」 업무는 따로 만들지 않는다
+            got = [r for r in got if r.item.when]
+        return got
 
     def waiting(self):
         """아직 업무로 넣을 수 없으면 그 까닭, 넣을 수 있으면 ''."""
@@ -707,7 +742,7 @@ class IntakePane(QWidget):
 
     def kind(self):
         """목록 차례: 0 날짜 등을 골라야 함 · 1 바로 넣을 수 있음 · 2 업무로 넣지 않음."""
-        return 2 if self.hold else 0 if self.waiting() else 1 if self.chosen() else 2
+        return 2 if self.hold or self.info else 0 if self.waiting() else 1 if self.chosen() else 2
 
     def order(self):
         return self.kind(), min((r.item.when for r in self.chosen() if r.item.when), default='9')
@@ -719,8 +754,10 @@ class IntakePane(QWidget):
         if self.waiting():
             return ('제출할 곳 고르기' if '곳' in self.waiting() else '이름 적기' if '이름' in self.waiting() else '날짜 고르기'), True
         got = self.chosen()
+        if self.info and not any(r.item.when for r in got):
+            return '안내', False
         if not got:
-            return '안내' if self.info else '업무 없음', False
+            return '업무 없음', False
         t = fmt_when(min((r.item.when for r in got if r.item.when), default='')) + (f' 외 {len(got) - 1}' if len(got) > 1 else '')
         return (t + ' · 확인 필요', True) if self.doubts() else (t, False)
 
@@ -763,10 +800,12 @@ class IntakePane(QWidget):
                 it = row.item
                 name, it.name = row.name.text().strip(), row.full_name()
                 note = []
-                if dest and it.when and not it.event:
-                    note.append(f'제출할 곳: {dest}')
+                if dest and (self.info or it.when and not it.event):
+                    note.append(f"{'보낸 곳' if self.info else '제출할 곳'}: {dest}")
                 if self._r.method and i == 0:
                     note.append(f'제출방법: {self._r.method}')
+                if self.gist:
+                    note += ([''] if note else []) + [f'{k}: {v}' for k, v in self.gist]
                 tid = db.add_task(self._window_id, name, it.when, recurrence=it.recurrence if it.when else '',
                                   notes='\n'.join(note), related_no=no)
                 ids.append(tid)

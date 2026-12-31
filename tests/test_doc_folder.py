@@ -138,11 +138,11 @@ def test_button_processes_many(win, tmp_path):  # noqa: F811
     ask, sub, info = d.panes                                          # 골라야 할 것 → 바로 넣을 것 → 안내
     assert [p.entry.prefix[-1] for p in d.panes] == ['2', '1', '3']
     assert d.pane is ask and not d.btn_add.isEnabled() and ask.row.info.text() == '날짜 고르기'
-    assert info.info and info.chosen() == [] and info.row.info.text() == '안내'
+    assert info.info and len(info.chosen()) == 1 and info.row.info.text() == '안내'
     d.show_pane(sub)
     d.btn_add.click()
     assert d.panes == [ask, info] and d.pane is info                  # 한 건만 넣고, 그 자리로 올라온 공문을 보여 준다
-    assert d.btn_add.text() == '파일만 정리하기' and d.btn_skip.isHidden()
+    assert d.btn_add.text() == '업무 넣기' and d.btn_skip.text() == '업무로 넣지 않기'     # 안내 공문도 버튼은 같다
     d.btn_add.click()
     assert d.panes == [ask, info]                                     # 두 번 눌러도 다음 공문까지 처리하지 않는다
     done = sorted(os.listdir(root / F.DONE))
@@ -151,7 +151,7 @@ def test_button_processes_many(win, tmp_path):  # noqa: F811
     assert ts and all('-1(' in t['related_no'] for t in ts)
     assert all(json.loads(t['attachments']) == [] for t in ts)          # 받은 파일은 업무에 늘어놓지 않는다
     assert w.btn_intake.count == 2
-    _click(d)
+    _click(d, skip=True)
     assert len(db.get_tasks(w.window_id)) == len(ts) and d.pane is ask
     d.reject()                                                        # 중간에 닫으면 남은 것은 폴더에
     assert w.btn_intake.count == 1 and '1건은 남겨' in w.findChildren(_Toast)[-1].text()
@@ -188,15 +188,27 @@ def test_seventh_slides_in(win, tmp_path):  # noqa: F811
 
 
 def test_info_can_become_task(win, tmp_path):  # noqa: F811
+    """안내 공문: 그대로 넣으면 「기한 없음」, 행사 날짜를 체크하면 그 날짜 하나만."""
     w, app, db = win
     root = tmp_path / '공문'
     official(root, 51, lines=GUIDE)
     d = _press(w, app)
-    assert d.btn_add.text() == '파일만 정리하기' and d.pane.rows[0].isHidden()
-    d.pane.btn_more.click()
-    assert d.btn_add.text() == '업무 넣기' and not d.pane.rows[0].isHidden()
+    assert d.pane.info and d.btn_add.isEnabled() and '기한 없음' in d.pane.rows[0].lbl.text()
     d.btn_add.click()
-    assert len(db.get_tasks(w.window_id)) == 1
+    t, = db.get_tasks(w.window_id)
+    assert t['deadline'] == '' and t['notes'].startswith('보낸 곳: ') and not t['draft']
+    db.delete_task(t['id'])
+    at = next(i for i, l in enumerate(GUIDE) if '관련' in l) + 1
+    lines = GUIDE[:at] + ['P:2. 교원 연수를 다음과 같이 안내하오니 많이 참여하여 주시기 바랍니다.', 'P:  가. 연수 일시: 2027. 1. 20.(수) 14:00', 'P:  나. 장소: 연수원  끝.'] + GUIDE[-1:]
+    official(root, 52, lines=lines)
+    d = _press(w, app)
+    ev, = [r for r in d.pane.rows if r.item.event]
+    assert d.pane.info and len(d.pane.chosen()) == 1
+    ev.cb.click()
+    assert d.pane.chosen() == [ev] and d.btn_add.text() == '업무 넣기'
+    d.btn_add.click()
+    t, = db.get_tasks(w.window_id)
+    assert t['deadline'] == '2027-01-20 14:00' and '할 일: 많이 참여' in t['notes'] and '장소: 연수원' in t['notes']
 
 
 def test_already_done_is_told(win, tmp_path):  # noqa: F811
@@ -462,3 +474,17 @@ def test_escape_ends_editing_first(win, tmp_path):  # noqa: F811
     assert d.isVisible() and name.text() == '고친 이름' and d.focusWidget() is not name
     QTest.keyClick(d.focusWidget(), Qt.Key_Escape)
     assert not d.isVisible()
+
+
+def test_gist_goes_to_memo_and_shows_source(win, tmp_path):  # noqa: F811
+    from ui.intake_dialog import _Gist
+    w, app, db = win
+    official(tmp_path / '공문', 95)
+    d = _press(w, app)
+    box, = d.pane.findChildren(_Gist)
+    assert dict(d.pane.gist)['할 일'].endswith('제출')
+    box.btn.click()
+    assert '제출하고자' in box.snip.body.text() or '제출' in box.snip.body.text()
+    d.btn_add.click()
+    notes = db.get_tasks(w.window_id)[0]['notes']
+    assert '할 일: ' in notes and '제출할 곳: ' in notes and '바랍니다' not in notes
