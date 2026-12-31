@@ -252,12 +252,15 @@ def test_unclear_must_be_chosen_first(win, tmp_path):
     row = next(r for r in dlg.pane.rows if r.item.when == '2027-01-08')
     row.cb.setChecked(True)
     assert dlg.btn_add.isEnabled() and [r.item.when for r in dlg.pane.chosen()] == ['2027-01-08']
-    row._toggle_editor()
-    row.btn_none.click()
+    row.lbl.click()
+    row.pop.btn_none.click()
     assert dlg.pane.chosen()[0].item.when == ''
     n = len(dlg.pane.rows)
     dlg.pane.btn_more.click()                                         # 날짜 직접 추가
     assert len(dlg.pane.rows) == n + 1 and len(dlg.pane.chosen()) == 2
+    from PyQt5.QtWidgets import QLabel
+    w._intake_drop.dialog.pane.ed_dest.setText('△△과')                    # 추가한 줄의 제출할 곳은 위 칸을 따라간다
+    assert dlg.pane.ed_dest.isVisible() and [x.text() for x in dlg.pane.findChildren(QLabel)].count('△△과') == 1
     dlg.reject()
 
 

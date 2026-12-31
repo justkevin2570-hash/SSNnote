@@ -173,7 +173,7 @@ def test_seventh_slides_in(win, tmp_path):  # noqa: F811
     q = d.queue
     seen = lambda: [r for r in q.rows if not r.isHidden()]
     n = len(seen())
-    assert 1 < n <= q.MOST and q.more.text() == f'아래에 {8 - n}건 더 있어요'
+    assert 1 < n <= q.MOST and q.more.text() == f'외 {8 - n}건'
     second, late = q.rows[1], q.rows[n]
     d.show_pane(d.panes[0])
     _click(d)
@@ -204,7 +204,8 @@ def test_info_can_become_task(win, tmp_path):  # noqa: F811
     d = _press(w, app)
     ev, = [r for r in d.pane.rows if r.item.event]
     app.processEvents()
-    assert ev.height() <= max(ev.heightForWidth(ev.width()), ev.sizeHint().height()) + 2          # 줄 사이가 벌어지지 않는다
+    cell = ev.cb.parentWidget()
+    assert cell.height() <= max(x.sizeHint().height() for x in (ev.when, ev.name.parentWidget().parentWidget())) + 30     # 줄이 벌어지지 않는다
     assert d.pane.info and len(d.pane.chosen()) == 1
     ev.cb.click()
     assert d.pane.chosen() == [ev] and d.btn_add.text() == '업무 넣기'
@@ -398,23 +399,94 @@ def test_single_doubtful_date_can_be_accepted(win, tmp_path):  # noqa: F811
     assert [t['deadline'] for t in db.get_tasks(w.window_id)] == ['2026-12-21']
 
 
-def test_date_editor_today_and_wheel(win, tmp_path):  # noqa: F811
+def test_click_date_opens_calendar(win, tmp_path):  # noqa: F811
+    """날짜를 누르면 달력이 뜨고, [확인]을 눌러야 바뀐다. 휠 · Esc로는 바뀌지 않는다."""
     from PyQt5.QtCore import QPoint, QPointF, Qt
     from PyQt5.QtGui import QWheelEvent
     from PyQt5.QtTest import QTest
     w, app, db = win
-    root = tmp_path / '공문'
-    official(root, 62, lines=[l for l in DOC if '제출기한' not in l and '권한 신청' not in l])
+    official(tmp_path / '공문', 62, lines=[l for l in DOC if '제출기한' not in l and '권한 신청' not in l])
     d = _press(w, app)
     row = d.pane.rows[0]
-    assert row.item.when == '' and not d.btn_add.isEnabled()
-    e = QWheelEvent(QPointF(5, 5), QPointF(row.ed_date.mapToGlobal(QPoint(5, 5))), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
-    app.sendEvent(row.ed_date, e)
-    assert row.item.when == ''                                         # 휠로는 바뀌지 않는다
-    row.ed_date.calendarWidget().clicked.emit(row.ed_date.date())       # 처음 보이던 오늘을 그대로 고름
-    QTest.qWait(20)
-    assert row.item.when == row.ed_date.date().toString('yyyy-MM-dd') and d.btn_add.isEnabled()
+    assert row.item.when == '' and row.lbl.text() == '날짜 고르기' and row.left.isHidden() and not d.btn_add.isEnabled()
+    row.lbl.click()
+    pop = row.pop
+    pop.cb_time.setChecked(True)
+    t = pop.ed_time
+    app.sendEvent(t, QWheelEvent(QPointF(5, 5), QPointF(t.mapToGlobal(QPoint(5, 5))), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+    assert t.time().toString('HH:mm') == '17:00'
+    QTest.keyClick(pop, Qt.Key_Escape)
+    app.processEvents()
+    assert d.isVisible() and row.item.when == '' and not d.btn_add.isEnabled()
+    row.lbl.click()
+    today = row.pop.cal.selectedDate().toString('yyyy-MM-dd')             # 처음 보이던 오늘을 그대로 고름
+    row.pop.btn_ok.click()
+    assert row.item.when == today and row.left.text() == '오늘까지' and d.btn_add.isEnabled()
     d.reject()
+
+
+@pytest.mark.parametrize('days,text,near', [(20, '20일 남음', False), (7, '7일 남음', True), (0, '오늘까지', True), (-3, '이미 3일 지났어요', True)])
+def test_days_left_under_date(win, days, text, near):  # noqa: F811
+    from datetime import date, timedelta
+    from intake_items import Item
+    from ui.intake_design import P
+    from ui.intake_dialog import ItemRow
+    d = date.today() + timedelta(days)
+    row = ItemRow(Item('점검표 제출', d.isoformat() + ' 14:00'), lambda: None)
+    assert row.left.text() == text and (P.ASK in row.left.styleSheet()) == near
+    assert row.lbl.text().endswith(f"{d.month}. {d.day}.({'월화수목금토일'[d.weekday()]}) 14:00")
+
+
+def test_design_menu_changes_colour_and_is_remembered(win, tmp_path):  # noqa: F811
+    from ui import intake_design as D
+    from PyQt5.QtCore import QTimer
+    w, app, db = win
+    for n in (31, 32):
+        official(tmp_path / '공문', n)
+    d = _press(w, app)
+    assert D.P.NAME == 'cream' and D.P.SIDE in d.styleSheet()
+    name = d.pane.rows[0].name
+    name.setPlainText('고친 이름')
+    QTimer.singleShot(0, lambda: d._menu.close())
+    d.btn_menu.click()                                                    # ⋯ → 디자인
+    assert [a.text().split('  (')[0].strip('✓ ') for a in d._design_actions.values()] == list(D.LABELS.values())
+    assert d._design_actions['cream'].text().startswith('✓')
+    old = d.btn_add.styleSheet()
+    for key in D.LABELS:
+        d._design_actions[key].trigger()
+        assert D.P.NAME == key and D.P.SIDE in d.styleSheet() and D.P.GO in d.btn_add.styleSheet()
+    assert d.btn_add.styleSheet() != old and name.text() == '고친 이름'
+    d._design_actions['navy'].trigger()
+    d.reject()
+    D.load('cream')
+    d = _press(w, app)
+    assert D.P.NAME == 'navy'
+    d.reject()
+    D.load('cream')
+
+
+def _contrast(a, b):
+    def lum(c):
+        v = [int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        v = [x / 12.92 if x <= .03928 else ((x + .055) / 1.055) ** 2.4 for x in v]
+        return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]
+    x, y = sorted((lum(a), lum(b)), reverse=True)
+    return (x + .05) / (y + .05)
+
+
+@pytest.mark.parametrize('dark', [False, True])
+def test_every_design_is_readable(monkeypatch, dark):
+    """다섯 디자인 모두 글씨와 바탕의 밝기 차이가 4.5 : 1 이상."""
+    from ui import intake_design as D
+    monkeypatch.setattr(D, '_DARK', dark)
+    P = D.P
+    for key in D.LABELS:
+        D.load(key)
+        for fg, bg in [('TEXT', 'PAPER'), ('MUTED', 'PAPER'), ('LINK', 'PAPER'), ('ASK', 'PAPER'), ('TEXT', 'HEAD'), ('TEXT', 'SIDE'), ('MUTED', 'SIDE'),
+                       ('ASK', 'SIDE'), ('LINK', 'SIDE'), ('MUTED', 'HOVER'), ('ASK', 'HOVER'), ('TEXT', 'HV'), ('ASK', 'HV'), ('MUTED', 'BG'), ('GO_TEXT', 'GO'), ('GO_TEXT', 'GO_HOVER'), ('DK', 'PAPER')]:
+            assert _contrast(getattr(P, fg), getattr(P, bg)) >= 4.5, (key, fg, bg, round(_contrast(getattr(P, fg), getattr(P, bg)), 2))
+    monkeypatch.setattr(D, '_DARK', False)
+    D.load(D.DEFAULT)
 
 
 TWO = [l.replace('나. 제출기한: 2027. 1. 8.(금) 10:00까지', '나. 1차 점검: 2027. 1. 12.(화)까지') for l in DOC if '권한 신청' not in l]
@@ -479,11 +551,10 @@ def test_escape_ends_editing_first(win, tmp_path):  # noqa: F811
 
 
 def test_gist_goes_to_memo_and_shows_source(win, tmp_path):  # noqa: F811
-    from ui.intake_dialog import _Gist
     w, app, db = win
     official(tmp_path / '공문', 95)
     d = _press(w, app)
-    box, = d.pane.findChildren(_Gist)
+    box = d.pane.gist_proof
     assert dict(d.pane.gist)['할 일'].endswith('제출')
     box.btn.click()
     assert '제출하고자' in box.snip.body.text() or '제출' in box.snip.body.text()
@@ -504,7 +575,7 @@ def test_long_file_name_does_not_push_window_sideways(win, tmp_path):  # noqa: F
 
 
 def test_no_needless_words(win, tmp_path):  # noqa: F811
-    """값을 되풀이하는 글은 없고, [원문 보기]를 눌러야 근거가 나온다."""
+    """값을 되풀이하는 글은 없고, [원문]을 눌러야 근거가 나온다."""
     from PyQt5.QtWidgets import QLabel
     from ui.intake_dialog import _Proof
     w, app, db = win
@@ -524,7 +595,8 @@ def test_no_needless_words(win, tmp_path):  # noqa: F811
 
 def _texts(d):
     from PyQt5.QtWidgets import QLabel, QLineEdit, QPushButton
-    return [x.text() for t in (QLabel, QLineEdit, QPushButton) for x in d.pane.findChildren(t) if x.isVisible()]
+    from ui.intake_dialog import _NameEdit
+    return [x.text() for t in (QLabel, QLineEdit, QPushButton, _NameEdit) for x in d.pane.findChildren(t) if x.isVisible()]
 
 
 def _with(lines):
@@ -534,7 +606,7 @@ def _with(lines):
 
 
 def test_each_work_shows_its_own_place_once(win, tmp_path):  # noqa: F811
-    """업무마다 내는 곳이 다르면 업무 안에 한 줄씩, 아래의 「제출할 곳」 칸은 없다."""
+    """업무마다 내는 곳이 다르면 업무 줄의 오른쪽 칸에 하나씩."""
     w, app, db = win
     official(tmp_path / '공문', 98, lines=_with([
         'P:2. 다음과 같이 제출하여 주시기 바랍니다.', 'P:  가. 참석자 명단 제출', 'P:    1) 제출 기한: 2027. 1. 5.(화)', 'P:    2) 제출 방법: 아래 링크 접속 후 신청', 'P:  나. 편성표 제출',
@@ -543,7 +615,7 @@ def test_each_work_shows_its_own_place_once(win, tmp_path):  # noqa: F811
     d = _press(w, app)
     app.processEvents()
     seen = _texts(d)
-    assert '제출할 곳' not in seen and '링크로 신청' in seen and '·  업무메일' in seen and '·  공문' in seen
+    assert seen.count('제출할 곳') == 1 and '링크로 신청' in seen and '업무메일' in seen and '공문' in seen
     a, b, c = d.pane.rows
     assert a.dest is None and b.dest.text() == '담당 컨설턴트' and c.dest.text() == '○○교육지원청 학교교육과'
     b.dest.setText('장학사')

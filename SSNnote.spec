@@ -62,6 +62,7 @@ a = Analysis(
         'xlrd',
         'ui.intake_drop',
         'ui.intake_dialog',
+        'ui.intake_design',
         'ui.intake_folder',
         'ui.native_frame',      # 제목표시줄 숨기기 (공문 작성 · 달력)
         'ui.ai_chat_window',
