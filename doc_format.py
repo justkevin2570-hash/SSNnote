@@ -334,3 +334,20 @@ def apply(text, issues):
         text = text[:start] + after + text[end:]
         last = start
     return text
+
+
+def fix_range(text, start=0, end=None):
+    """본문 [start, end)만 서식에 맞춘다. 반환: (고친 부분, 앱이 고칠 수 없어 알려 줄 말 목록)."""
+    end = len(text) if end is None else end
+    tail = len(text) - end
+
+    def inside():
+        stop = len(text) - tail
+        return [i for i in check(text) if start <= i.where[0] and i.where[1] <= stop
+                and all(start <= a and b <= stop for a, b, _t in i.edits)]
+    for _ in range(3):                                   # 하나를 고치면 드러나는 것까지
+        todo = [i for i in inside() if i.fixable]
+        if not todo:
+            break
+        text = apply(text, todo)
+    return text[start:len(text) - tail], [i.why for i in inside() if not i.fixable and i.why]

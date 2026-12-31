@@ -116,3 +116,20 @@ def prompt_rule(n: int) -> str:
         return '붙임은 1개입니다. 마지막 줄에 「붙임  ○○ 1부.  끝.」 형식으로 쓰세요.\n'
     return (f'붙임은 정확히 {n}개입니다. 「붙임  1. ○○ 1부.」로 시작하고, 둘째 항목부터는 줄 맨 앞에 '
             f'스페이스 6칸을 두어 「      2. ○○ 1부.」처럼 쓰고, 마지막 항목 끝에 「  끝.」을 붙이세요.\n')
+
+
+def items(text: str) -> list:
+    """본문의 붙임 항목 글 목록 (번호 · 끝. · 마침표 뺀 것)."""
+    lines = (text or '').split('\n')
+    found = _find(lines)
+    return _items(lines[found[0]:found[1]]) if found else []
+
+
+def set_items(text: str, names) -> str:
+    """붙임 항목을 names로 바꾼 본문. 붙임이 없으면 새로 단다."""
+    text = set_count(text, len(names), keep_filled=False)[0]
+    lines = text.split('\n')
+    found = _find(lines)
+    if not found or not names:
+        return text
+    return '\n'.join(lines[:found[0]] + build(names).split('\n') + lines[found[1]:])

@@ -1,4 +1,4 @@
-"""공문 작성 창 — 서식 검사 단추 · 오른쪽 칸 · 고치기 · Ctrl+Z."""
+"""공문 작성 창 — [공문 다듬기 N] 단추 · 서식 고치기 · Ctrl+Z."""
 import pytest
 
 pytest.importorskip('PyQt5')
@@ -38,49 +38,22 @@ def test_button_counts_issues(win):
     win._refresh_format_check()
     n = len(win._format_issues)
     assert n >= 5
-    assert win.btn_check.text() == f'서식 검사 {n}'
+    assert win.btn_check.text() == f'공문 다듬기 {n}'
     assert win.btn_check.isVisibleTo(win)
 
 
-def test_panel_toggle_highlights_and_fix_all_undo(win):
+def test_apply_fixes_every_issue_and_undo_once(win, monkeypatch):
+    import document_editor as de
+    monkeypatch.setattr(de.PolishDialog, 'exec_', lambda self: de.QDialog.Accepted)
     win.editor.setPlainText(BAD)
-    win._toggle_format_check()
-    assert win.check_panel.isVisible()
-    assert len(win.check_panel.items) == len(win._format_issues)
-    assert len(win.editor.extraSelections()) >= 4
-    win._format_fix(win._format_issues)
+    win._key_polish()
     text = win.editor.toPlainText()
-    assert '다음과 같이 운영하고자 합니다.' in text
-    assert '2026. 12. 10.(목) 13:00 ~ 16:30' in text
+    assert '다음과 같이 운영하고자 합니다.' in text and '2026. 12. 10.(목) 13:00 ~ 16:30' in text
     assert '  나. 장소: 본교  끝.' in text
-    assert win._format_issues == []
-    assert win.check_panel.lbl_empty.isVisibleTo(win.check_panel)
-    win.editor.undo()                                 # 한 번에 원래대로
+    win._refresh_format_check()
+    assert win._format_issues == [] and win.btn_check.text() == '공문 다듬기'
+    win.editor.undo()
     assert win.editor.toPlainText() == BAD
-    win._toggle_format_check()
-    assert not win.check_panel.isVisible()
-    assert win.editor.extraSelections() == []
-
-
-def test_fix_one_and_jump(win):
-    win.editor.setPlainText(BAD)
-    win._toggle_format_check()
-    first = win._format_issues[0]
-    win._format_jump(first)
-    assert win.editor.textCursor().position() == first.where[0]
-    assert win.check_panel.current == 0
-    win._format_fix([first])
-    assert len(win._format_issues) >= 1
-    assert win.editor.toPlainText() != BAD
-
-
-def test_stale_text_is_rechecked(win):
-    win.editor.setPlainText(BAD)
-    win._toggle_format_check()
-    issues = list(win._format_issues)
-    win.editor.setPlainText('2026.12.10  끝.')
-    win._format_fix(issues)                           # 옛 자리로 고치지 않음
-    assert win.editor.toPlainText() == '2026.12.10  끝.'
 
 
 # ── 항목 기호 자동 입력 (실제 키) ──

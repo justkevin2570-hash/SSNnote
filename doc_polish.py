@@ -76,3 +76,98 @@ def restore_masked(polished: str, original: str, masked: str):
 def leftover_masks(text: str) -> bool:
     """되살린 뒤에도 가린 표시가 남아 있는지 (AI가 새로 가린 경우)."""
     return bool(_MASK_MARK.search(text or ''))
+
+
+# ── 값이 달라졌는지 (날짜 · 시간 · 관련번호 · 금액 · 수 · 붙임 이름) ──
+_DATE = re.compile(r'(?<!\d)(\d{4})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})(?!\d)\s*(?:\.|일)?'
+                   r'|(?<!\d)(\d{1,2})월\s*(\d{1,2})일'
+                   r'|(?<![\d.])(\d{1,2})\.\s*(\d{1,2})\.(?!\d)')
+_CLOCK = re.compile(r'(?:(오전|오후)\s*)?(?<!\d)(\d{1,2})\s*(?::\s*(\d{2})(?!\d)|시(?!간)(?:\s*(\d{1,2})분|\s*(반))?)')
+_DOC_NO = re.compile(r'[가-힣][가-힣·()]*\s*-\s*\d+')
+_MONEY = re.compile(r'(\d[\d,]*)\s*(억|만|천)?\s*원')
+_COUNT = re.compile(r'(\d[\d,]*)\s*(명|부|종|교|개|건|회|매|학급)(?![가-힣]*월)')
+_UNIT = {'억': 10 ** 8, '만': 10 ** 4, '천': 1000, None: 1}
+
+
+def _dates(text):
+    out = []
+    for m in _DATE.finditer(text):
+        g = m.groups()
+        y, mo, d = (g[0], g[1], g[2]) if g[0] else (None, g[3], g[4]) if g[3] else (None, g[5], g[6])
+        if 1 <= int(mo) <= 12 and 1 <= int(d) <= 31:
+            out.append(((int(y) if y else None, int(mo), int(d)), m.start(), m.end()))
+    return out
+
+
+def _clocks(text):
+    out = []
+    for m in _CLOCK.finditer(text):
+        h, mi = int(m.group(2)), int(m.group(3) or m.group(4) or (30 if m.group(5) else 0))
+        if h > 24 or mi > 59:
+            continue
+        known = bool(m.group(1) or m.group(3) or h > 12)            # 오전 · 오후를 아는 시각인지
+        if m.group(1) == '오후' and h < 12:
+            h += 12
+        elif m.group(1) == '오전' and h == 12:
+            h = 0
+        out.append(((h, mi, known), m.start(), m.end()))
+    return out
+
+
+def _attach_names(text):
+    import doc_attach
+    out, pos = [], 0
+    for name in doc_attach.items(text):
+        at = text.find(name, pos if out else max(text.rfind('\n붙임'), 0)) if doc_attach.is_filled(name) else -1
+        if at >= 0:
+            pos = at + len(name)
+            out.append((re.sub(r'\s', '', name), at, pos))
+    return out
+
+
+def _same_date(a, b):
+    return a[1:] == b[1:] and (a[0] is None or b[0] is None or a[0] == b[0])
+
+
+def _same_clock(a, b):
+    return a[1] == b[1] and (a[0] == b[0] or (not (a[2] and b[2]) and a[0] % 12 == b[0] % 12))
+
+
+def _equal(a, b):
+    return a == b
+
+
+_FACTS = (
+    ('날짜', '가', _dates, _same_date),
+    ('시각', '이', _clocks, _same_clock),
+    ('공문번호', '가', lambda t: [(re.sub(r'\s', '', m.group()), m.start(), m.end()) for m in _DOC_NO.finditer(t)], _equal),
+    ('금액', '이', lambda t: [(int(m.group(1).replace(',', '') or 0) * _UNIT[m.group(2)], m.start(), m.end())
+                           for m in _MONEY.finditer(t)], _equal),
+    ('붙임 이름', '이', _attach_names, _equal),
+    ('수', '가', lambda t: [((int(m.group(1).replace(',', '')), m.group(2)), m.start(), m.end()) for m in _COUNT.finditer(t)], _equal),
+)
+
+
+def changed_facts(original: str, polished: str):
+    """다듬으면서 달라진 값. 쓰는 모양만 바뀐 것(1월 8일 → 2027. 1. 8.)은 뺀다.
+    반환: [(안내 글, 원문 범위 또는 None, 다듬은 글 범위 또는 None)]."""
+    out = []
+    for label, josa, find, same in _FACTS:
+        left, right = find(original), []
+        for r in find(polished):
+            hit = next((x for x in left if same(x[0], r[0])), None)
+            if hit:
+                left.remove(hit)
+            else:
+                right.append(r)
+        for i in range(max(len(left), len(right))):
+            a = left[i][1:] if i < len(left) else None
+            b = right[i][1:] if i < len(right) else None
+            covers = [x for x in out if (a and x[1] and x[1][0] <= a[0] and a[1] <= x[1][1])
+                      or (b and x[2] and x[2][0] <= b[0] and b[1] <= x[2][1])]
+            if covers:
+                continue                                 # 이미 알린 값 속의 수
+            old, new = original[slice(*a)].strip() if a else '', polished[slice(*b)].strip() if b else ''
+            out.append((f'{label}{josa} 달라졌어요: {old} → {new}' if a and b else f'{label}{josa} 빠졌어요: {old}' if a
+                        else f'없던 {label}{josa} 들어갔어요: {new}', a, b))
+    return out

@@ -53,7 +53,7 @@ _SUB_SPECS = {
         'path_hint': '예: C:\\Users\\내이름\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe'},
 }
 from school_profile import mask_for_ai
-from doc_polish import (POLISH_SYSTEM, build_polish_prompt, diff_spans, restore_masked, leftover_masks)
+from doc_polish import POLISH_SYSTEM, build_polish_prompt, restore_masked
 from db import save_official_document, get_official_documents
 from html import escape as html_escape  # noqa: E402
 import doc_attach  # 붙임 줄을 붙임 개수에 맞춤
@@ -1100,94 +1100,7 @@ class ClaudeCodeDialog(QDialog):
         self.accept()
 
 
-class PolishDialog(QDialog):
-    """선택 부분 다듬기 비교: 왼쪽 원문 · 오른쪽 다듬은 글(고칠 수 있음). 바뀐 단어는 색으로 표시."""
-    _DEL = QColor('#FDE2E2')      # 원문에서 빠진 단어
-    _INS = QColor('#DCFCE7')      # 다듬은 글에서 새로 들어간 단어
-
-    def __init__(self, original: str, polished: str, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle('선택 부분 다듬기')
-        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
-        self.setStyleSheet(_style())
-        self.setMinimumSize(px(780), px(440))
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 18)
-        layout.setSpacing(10)
-        head = QLabel('선택 부분 다듬기')
-        head.setObjectName('DialogTitle')
-        layout.addWidget(head)
-        hint = QLabel('왼쪽은 원래 글, 오른쪽은 다듬은 글입니다. 오른쪽 글은 직접 고칠 수 있어요. '
-                      '바뀐 단어는 색으로 표시됩니다.')
-        hint.setObjectName('Hint')
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-
-        cols = QHBoxLayout()
-        cols.setSpacing(12)
-        left = QVBoxLayout()
-        lbl_l = QLabel('원문')
-        lbl_l.setObjectName('FieldLabel')
-        left.addWidget(lbl_l)
-        self._left = QTextEdit()
-        self._left.setReadOnly(True)
-        self._left.setPlainText(original)
-        left.addWidget(self._left, 1)
-        right = QVBoxLayout()
-        lbl_r = QLabel('다듬은 글 (고칠 수 있어요)')
-        lbl_r.setObjectName('FieldLabel')
-        right.addWidget(lbl_r)
-        self._right = QTextEdit()
-        self._right.setPlainText(polished)
-        self._right.textChanged.connect(self._highlight)
-        right.addWidget(self._right, 1)
-        cols.addLayout(left, 1)
-        cols.addLayout(right, 1)
-        layout.addLayout(cols, 1)
-
-        self._warn = QLabel('⚠ 가린 표시(○○·***)가 남아 있어요. 원래 값으로 고친 뒤 적용하세요.')
-        self._warn.setStyleSheet(f'color: {C.WARN}; font-weight: 600;')
-        layout.addWidget(self._warn)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        self._btn_apply = QPushButton('적용')
-        self._btn_apply.setObjectName('Primary')
-        self._btn_apply.setMinimumHeight(px(34))
-        self._btn_apply.setDefault(True)
-        self._btn_apply.clicked.connect(self.accept)
-        btn_cancel = QPushButton('취소')
-        btn_cancel.setMinimumHeight(px(34))
-        btn_cancel.clicked.connect(self.reject)
-        btn_row.addWidget(self._btn_apply)
-        btn_row.addWidget(btn_cancel)
-        layout.addLayout(btn_row)
-        keep_light(self)
-        self._highlight()
-
-    def result_text(self) -> str:
-        return self._right.toPlainText().strip()
-
-    def _highlight(self):
-        left_spans, right_spans = diff_spans(self._left.toPlainText(), self._right.toPlainText())
-        self._left.setExtraSelections(self._selections(self._left, left_spans, self._DEL))
-        self._right.setExtraSelections(self._selections(self._right, right_spans, self._INS))
-        self._warn.setVisible(leftover_masks(self._right.toPlainText()))
-
-    @staticmethod
-    def _selections(edit, spans, color):
-        out = []
-        for s, e in spans:
-            cur = QTextCursor(edit.document())
-            cur.setPosition(s)
-            cur.setPosition(e, QTextCursor.KeepAnchor)
-            sel = QTextEdit.ExtraSelection()
-            sel.cursor = cur
-            sel.format.setBackground(color)
-            out.append(sel)
-        return out
-
+from ui.polish_dialog import PolishDialog  # noqa: E402
 
 # AI 제공자별 설정 정보 (예산 관리 창과 함께 씀)
 from ui.ai_connect import PROVIDERS as _PROVIDERS  # noqa: E402,F401 (테스트·예전 코드가 여기서 찾음)
@@ -1443,7 +1356,7 @@ def _doc_steps(title, ref, body, issues, saved):
     steps = ((bool(title), '다음은 공문 제목이에요'),
              (bool(ref or body), '다음은 관련 번호예요 (없으면 넘어가요)'),
              (bool(body), '다음은 본문이에요'),
-             (bool(body) and not issues, f'다음은 서식 검사예요 — 고칠 곳 {issues}곳' if issues else '다음은 서식 검사예요'),
+             (bool(body) and not issues, f'다음은 공문 다듬기예요 — 고칠 곳 {issues}곳' if issues else '다음은 공문 다듬기예요'),
              (bool(title and body and saved), '저장하면 끝이에요'))
     done = sum(ok for ok, _ in steps)
     return done, next((text for ok, text in steps if not ok), '저장까지 다 했어요!')
@@ -1469,7 +1382,6 @@ class DocumentEditorWindow(QMainWindow):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.ai_thread = None
-        self._polish = None            # 다듬기 중인 글 정보 (None = 다듬는 중 아님)
         self._polish_undo = None       # 마지막 다듬기 적용 (되돌리기용)
         self._capturing = False
         DocumentEditorWindow._instance = self
@@ -1779,11 +1691,11 @@ class DocumentEditorWindow(QMainWindow):
         self.btn_copy.setToolTip('본문 복사 (Ctrl+3)')
         self.btn_copy.setCursor(Qt.PointingHandCursor)
         self.btn_copy.clicked.connect(self._copy_body)
-        self.btn_check = QPushButton("서식 검사")       # 공문 서식 검사 — 고칠 곳 수를 함께 보임
+        self.btn_check = QPushButton("공문 다듬기")     # 서식 + 문장 다듬기 — 서식 고칠 곳 수를 함께 보임
         self.btn_check.setObjectName('StartChip')
-        self.btn_check.setToolTip('서식 검사 (Ctrl+E) — 날짜 · 시간 · 항목 기호 · 붙임 · 끝. 등을 살펴요')
+        self.btn_check.setToolTip('공문 다듬기 (Ctrl+E) — 선택한 글, 없으면 본문 전체')
         self.btn_check.setCursor(Qt.PointingHandCursor)
-        self.btn_check.clicked.connect(self._toggle_format_check)
+        self.btn_check.clicked.connect(lambda: self.polish())
         self.btn_save_exit = QPushButton("저장 후 나가기")
         self.btn_save_exit.setObjectName("SaveButton")
         self.btn_save_exit.setMinimumHeight(px(36))
@@ -1810,7 +1722,7 @@ class DocumentEditorWindow(QMainWindow):
         self.editor.textChanged.connect(self._update_count)
         self._update_count()
         self._format_issues = []
-        self._format_timer = QTimer(self)               # 쓰는 동안 잠깐 멈추면 서식 검사 수를 새로
+        self._format_timer = QTimer(self)               # 쓰는 동안 잠깐 멈추면 고칠 곳 수를 새로
         self._format_timer.setSingleShot(True)
         self._format_timer.setInterval(400)
         self._format_timer.timeout.connect(self._refresh_format_check)
@@ -1902,7 +1814,7 @@ class DocumentEditorWindow(QMainWindow):
         for w in (sep, self.btn_past):
             bar.addWidget(w)
         bar.addStretch(1)
-        bar.addWidget(self.btn_check)                 # 서식 검사 — 펼친 뒤에만 보임
+        bar.addWidget(self.btn_check)                 # 공문 다듬기 — 펼친 뒤에만 보임
         bar.addWidget(self.btn_copy)                  # 본문 복사 — 펼친 뒤에만 보임
         bar.addWidget(self.btn_start_go)
         v.addLayout(bar)
@@ -1969,18 +1881,7 @@ class DocumentEditorWindow(QMainWindow):
         self.panel.hide()
         for w in (self.editor, self.ai_answer, self.ai_confirm, self.ai_frame):
             w.setParent(None)
-        from ui.format_check import FormatCheckPanel
-        self.check_panel = FormatCheckPanel()
-        self.check_panel.jump.connect(self._format_jump)
-        self.check_panel.fix.connect(lambda iss: self._format_fix([iss]))
-        self.check_panel.fix_all.connect(lambda: self._format_fix(self._format_issues))
-        self.check_panel.closed.connect(self._toggle_format_check)
-        self.check_panel.hide()
-        body = QHBoxLayout()
-        body.setSpacing(8)
-        body.addWidget(self.editor, 1)
-        body.addWidget(self.check_panel)
-        v.addLayout(body, 1)
+        v.addWidget(self.editor, 1)
         v.addWidget(self.ai_answer)
         v.addWidget(self.ai_confirm)
         # 맨 아래 한 줄: AI 요청 칸 · [저장 후 나가기]
@@ -2081,7 +1982,7 @@ class DocumentEditorWindow(QMainWindow):
         bar = self._start_bar
         need = sum(b.sizeHint().width() for b in (self.btn_past, self.btn_check, self.btn_copy, self.btn_start_go))
         need += self.btn_doc_type.width() + self.btn_attach.width() + self._start_sep.width()
-        need += bar.spacing() * 7 + 12 + 12 + 8 + 20  # 창 안쪽 여백 · 다시 초안(Ctrl+R) · 서식 검사 수 글자 여유
+        need += bar.spacing() * 7 + 12 + 12 + 8 + 20  # 창 안쪽 여백 · 다시 초안(Ctrl+R) · 고칠 곳 수 글자 여유
         self.start_page.setMinimumWidth(need)
         extra = (sum(b._kbd.sizeHint().width() + 13 for b in (self.btn_past, self.btn_check, self.btn_copy))
                  if C.SHOW_KEYS else 0)
@@ -2113,7 +2014,7 @@ class DocumentEditorWindow(QMainWindow):
         for key, fn in (('Ctrl+1', self._copy_title), ('Ctrl+2', self._copy_ref), ('Ctrl+3', self._copy_body),
                         ('Ctrl+N', self._new_document), ('Ctrl+O', self._open_past_documents),
                         ('Ctrl+R', self._key_redraft), ('Ctrl+L', self._key_focus_ask),
-                        ('Ctrl+S', self._key_save), ('Ctrl+E', self._key_format_check)):
+                        ('Ctrl+S', self._key_save), ('Ctrl+E', self._key_polish)):
             sc = QShortcut(QKeySequence(key), self)
             sc.activated.connect(fn)
             self._shortcuts.append(sc)
@@ -2126,9 +2027,9 @@ class DocumentEditorWindow(QMainWindow):
         if self._mode == 'edit' and self.ai_input.isEnabled():
             self.ai_input.setFocus()
 
-    def _key_format_check(self):
+    def _key_polish(self):
         if self._mode == 'edit':
-            self._toggle_format_check()
+            self.polish()
 
     def _key_save(self):
         if self._mode == 'edit':
@@ -2188,117 +2089,23 @@ class DocumentEditorWindow(QMainWindow):
         self.editor.setTextCursor(cur)
         self.editor.ensureCursorVisible()
 
-    # ── 서식 검사 (Ctrl+E) ──
+    # ── 서식 고칠 곳 수 ──
     def _schedule_format_check(self):
         if self.isVisible() and self._mode == 'edit':     # 닫힌 창 · 접힌 창은 살피지 않음
             self._format_timer.start()
 
     def _refresh_format_check(self):
-        """고칠 곳을 다시 찾아 [서식 검사 N] · 오른쪽 칸 · 본문 칠하기를 맞춘다."""
+        """고칠 곳을 다시 세어 [공문 다듬기 N]을 맞춘다."""
         import doc_format
         text = self.editor.toPlainText()
         self._format_issues = doc_format.check(text) if text.strip() else []
-        self._format_text = text
         n = len(self._format_issues)
-        self.btn_check.setText(f'서식 검사 {n}' if n else '서식 검사')
-        if self.check_panel.isVisible():
-            self.check_panel.set_issues(self._format_issues)
-        self._paint_format_issues()
+        self.btn_check.setText(f'공문 다듬기 {n}' if n else '공문 다듬기')
         self._update_progress()
-
-    def _paint_format_issues(self, current=None):
-        """검사 칸이 열려 있을 때만 본문의 고칠 곳을 주황으로 칠한다 (고르면 더 진하게)."""
-        sels = []
-        if self.check_panel.isVisible():
-            doc_len = self.editor.document().characterCount() - 1
-            for k, iss in enumerate(self._format_issues):
-                a, b = iss.where
-                a, b = max(0, min(a, doc_len)), max(0, min(b, doc_len))
-                if a == b:
-                    continue
-                sel = QTextEdit.ExtraSelection()
-                cur = QTextCursor(self.editor.document())
-                cur.setPosition(a)
-                cur.setPosition(b, QTextCursor.KeepAnchor)
-                sel.cursor = cur
-                fmt = QTextCharFormat()
-                fmt.setBackground(QColor('#FBBF24' if k == current else '#FFE7B3'))
-                fmt.setUnderlineStyle(QTextCharFormat.WaveUnderline)
-                fmt.setUnderlineColor(QColor('#F59E0B'))
-                sel.format = fmt
-                sels.append(sel)
-        self.editor.setExtraSelections(sels)
-
-    def _toggle_format_check(self):
-        """[서식 검사] · Ctrl+E: 오른쪽 검사 칸을 열고 닫는다."""
-        panel = self.check_panel
-        if panel.isVisible():
-            panel.hide()
-            self._paint_format_issues()
-            return
-        self._refresh_format_check()
-        panel.set_issues(self._format_issues)
-        panel.show()
-        # 창이 좁으면 검사 칸만큼 넓힌다 (화면 안에서)
-        screen = QApplication.desktop().availableGeometry(self)
-        want = self.editor.width() < 420 and self.width() + panel.width() + 8
-        if want and not self.isMaximized():
-            g = self.geometry()
-            w = min(want, screen.width())
-            x = min(g.x(), screen.right() - w + 1)
-            self.setGeometry(max(screen.x(), x), g.y(), w, g.height())
-        self._paint_format_issues()
-        if self._format_issues:
-            self.statusBar().showMessage(f'서식 검사: 고칠 곳 {len(self._format_issues)}곳 — 항목을 누르면 본문 그 자리로 가요.')
-        else:
-            self.statusBar().showMessage('✓ 서식에 맞아요')
-
-    def _format_jump(self, iss):
-        """검사 칸 항목을 누르면 본문 그 자리로 간다."""
-        if iss not in self._format_issues:
-            return
-        k = self._format_issues.index(iss)
-        self.check_panel.set_current(k)
-        self._paint_format_issues(current=k)
-        cur = self.editor.textCursor()
-        cur.setPosition(min(iss.where[0], self.editor.document().characterCount() - 1))
-        self.editor.setTextCursor(cur)
-        self.editor.ensureCursorVisible()
-        self.editor.setFocus()
-
-    def _format_fix(self, issues):
-        """고칠 곳을 본문에 한 번의 편집으로 반영 — Ctrl+Z 한 번이면 원래대로."""
-        if self.editor.toPlainText() != getattr(self, '_format_text', None):
-            self._refresh_format_check()              # 그새 글이 바뀌었으면 다시 살펴본 뒤 고르게
-            self.statusBar().showMessage('글이 바뀌어서 다시 살펴봤어요. 한 번 더 눌러 주세요.')
-            return
-        edits = sorted({e for iss in issues for e in iss.edits}, key=lambda e: (e[0], e[1]), reverse=True)
-        if not edits:
-            return
-        cur = QTextCursor(self.editor.document())
-        last = None
-        self._bulk_edit = True
-        try:
-            cur.beginEditBlock()
-            for start, end, after in edits:
-                if last is not None and end > last:
-                    continue                          # 겹치는 곳은 건너뜀
-                cur.setPosition(start)
-                cur.setPosition(end, QTextCursor.KeepAnchor)
-                cur.insertText(after)
-                last = start
-            cur.endEditBlock()
-        finally:
-            self._bulk_edit = False
-        self._format_timer.stop()
-        self._refresh_format_check()
-        n = len(self._format_issues)
-        done = '고쳤어요' + (f' — 남은 곳 {n}곳' if n else ' — ✓ 서식에 맞아요')
-        self.statusBar().showMessage(done + ' (Ctrl+Z: 되돌리기)')
 
     # ── 진행 막대 (하늘하늘 디자인) ──
     def _ai_busy(self):
-        return bool(self._polish is not None or (self.ai_thread and self.ai_thread.isRunning()))
+        return bool(self.ai_thread and self.ai_thread.isRunning())
 
     def _on_message(self, text):
         self.step_box.setVisible(C.PROGRESS and not text)
@@ -2441,7 +2248,7 @@ class DocumentEditorWindow(QMainWindow):
         self.btn_copy.show()
         self.btn_check.show()
         self.lbl_recall.hide()
-        self._format_timer.start()                    # 펼치면 서식 검사 수를 새로
+        self._format_timer.start()                    # 펼치면 고칠 곳 수를 새로
         self._update_field_copy()
         self.btn_start_go.setText('다시 초안')
         self.btn_start_go.setToolTip('제목 · 종류에 맞춰 초안을 다시 넣어요 (Ctrl+R)')
@@ -2743,40 +2550,44 @@ class DocumentEditorWindow(QMainWindow):
         else:
             self.statusBar().showMessage('저장한 공문을 불러왔어요. 고쳐 쓴 뒤 저장하면 새 공문으로 남아요.')
 
-    # ── 선택 부분 다듬기 ──
+    # ── 공문 다듬기 (서식 + 문장, Ctrl+E) ──
     def _show_editor_menu(self, pos):
         from PyQt5.QtWidgets import QMenu, QAction
         menu = self.editor.createStandardContextMenu()
         first = menu.actions()[0] if menu.actions() else None
         act = QAction('선택 부분 다듬기  (선택이 없으면 본문 전체)', menu)
-        act.setEnabled(bool(self.editor.toPlainText().strip()) and self._polish is None)
-        act.triggered.connect(self.polish_selection)
+        act.setEnabled(bool(self.editor.toPlainText().strip()))
+        act.triggered.connect(lambda: self.polish(sentences=True))
         menu.insertAction(first, act)
         menu.insertSeparator(first)
         menu.exec_(self.editor.mapToGlobal(pos))
 
-    def polish_selection(self):
-        """선택한 글(없으면 본문 전체)을 AI가 공문 문체로 다듬는다. 결과는 비교 창에서 확인한 뒤 적용."""
-        if self._polish is not None or (self.ai_thread and self.ai_thread.isRunning()):
+    def polish(self, sentences=False):
+        """선택한 글(없으면 본문 전체)의 서식을 고치고, 창에서 [문장까지]를 누르면 AI가 문장도 다듬는다. [적용]해야 바뀐다."""
+        if self._ai_busy():
             return
-        if load_ai_mode() == 'none':
-            self.statusBar().showMessage('AI가 꺼져 있어요 — 위의 [AI 꺼짐 · 연결하기]에서 연결하면 다듬을 수 있어요.')
-            return
+        import doc_format
+        body = self.editor.toPlainText()
         cursor = self.editor.textCursor()
-        if cursor.hasSelection():
-            start, end = cursor.selectionStart(), cursor.selectionEnd()
-            text = cursor.selectedText().replace('\u2029', '\n')
-        else:
-            start, end = 0, self.editor.document().characterCount() - 1
-            text = self.editor.toPlainText()
+        start, end = (cursor.selectionStart(), cursor.selectionEnd()) if cursor.hasSelection() else (0, len(body))
+        text = body[start:end]
         if not text.strip():
-            self.statusBar().showMessage('다듬을 글이 없습니다. 글을 선택하거나 본문을 써 주세요.')
+            self.statusBar().showMessage('다듬을 글이 없어요. 본문을 먼저 써 주세요.')
             return
+        dlg = PolishDialog(text, self, fix=lambda t: doc_format.fix_range(body[:start] + t + body[end:], start, start + len(t)),
+                           ask=self._ask_polish, sentences=sentences)
+        if dlg.exec_() == QDialog.Accepted and dlg.result_text() != text:
+            self._apply_polish(start, end, text, dlg.result_text())
+        dlg.deleteLater()
 
-        counts = {}
+    def _ask_polish(self, text, done, failed):
+        """AI에게 문장 다듬기를 맡긴다. 끝나면 done(글), 안 되면 failed(까닭). 멈추는 함수를 돌려준다."""
+        if load_ai_mode() == 'none':
+            failed('AI가 꺼져 있어요. 공문창 위쪽 [AI 꺼짐 · 연결하기]에서 연결해 주세요.')
+            return None
         masked = text
         if masking_required():
-            masked, counts = mask_for_ai(text)      # 가린 채로 보내고, 답이 오면 되살린다 (doc_polish)
+            masked, _ = mask_for_ai(text)               # 가린 채로 보내고, 답이 오면 되살린다 (doc_polish)
         title = self.title_input.text().strip()
         examples = []
         try:
@@ -2786,56 +2597,26 @@ class DocumentEditorWindow(QMainWindow):
             examples = doc_style.search_similar(title, docs, doc_type=self._current_doc_type(), top_k=2) if title else []
         except Exception:
             pass
-        prompt = build_polish_prompt(masked, doc_style.style_notes_prompt(), doc_style.examples_prompt(examples))
 
-        self._polish = {'start': start, 'end': end, 'original': text, 'masked': masked, 'counts': counts}
-        self._set_polish_busy(True)
-        self.statusBar().showMessage('선택한 글을 AI가 다듬는 중… (Esc: 멈추기)')
-        self.ai_thread = AiStreamThread(prompt, system=POLISH_SYSTEM, structured=False)
-        self.ai_thread.finished_signal.connect(self._on_polish_done)
-        self.ai_thread.error_signal.connect(self._on_polish_error)
-        self.ai_thread.start()
+        def finished(result):
+            got = (result or '').strip()
+            if not got:
+                return failed('AI가 빈 답을 보냈어요. 다시 눌러 주세요.')
+            got, ok = restore_masked(got, text, masked)
+            if not ok:
+                return failed('가린 개인정보를 되살릴 수 없어 문장은 다듬지 못했어요.')
+            lead, tail = text[:len(text) - len(text.lstrip())], text[len(text.rstrip()):]
+            done(lead + got + tail)                      # 선택한 글 앞뒤의 빈칸 · 줄바꿈은 그대로
 
-    def _set_polish_busy(self, busy: bool):
-        self.editor.setReadOnly(busy)           # 다듬는 동안 본문은 고정 (선택 위치가 어긋나지 않게)
-        self._set_controls_enabled(not busy)
-        if busy:
-            self._hide_polish_link()
-
-    def _cancel_polish(self):
-        if self.ai_thread and self.ai_thread.isRunning():
-            self.ai_thread.stop()
-        self._polish = None
-        self._set_polish_busy(False)
-        self.statusBar().showMessage('다듬기를 멈췄어요. 원래 글 그대로예요.')
-
-    def _on_polish_error(self, msg):
-        if self._polish is None:
-            return
-        self._polish = None
-        self._set_polish_busy(False)
-        self.statusBar().showMessage(f'다듬기 오류: {msg}')
-
-    def _on_polish_done(self, result):
-        ctx, self._polish = self._polish, None
-        self._set_polish_busy(False)
-        if ctx is None:
-            return
-        polished = (result or '').strip()
-        if not polished:
-            self.statusBar().showMessage('AI가 빈 답을 보냈어요. 원래 글 그대로예요. 다시 시도해 주세요.')
-            return
-        if ctx['counts']:
-            polished, restored = restore_masked(polished, ctx['original'], ctx['masked'])
-            if not restored:
-                self.statusBar().showMessage('가린 개인정보를 되살릴 수 없어 적용하지 않았어요. '
-                                             '개인정보가 든 부분을 빼고 다시 다듬어 주세요.')
-                return
-        dlg = PolishDialog(ctx['original'], polished, self)
-        if dlg.exec_() != QDialog.Accepted:
-            self.statusBar().showMessage('다듬기를 취소했어요. 원래 글 그대로예요.')
-            return
-        self._apply_polish(ctx['start'], ctx['end'], ctx['original'], dlg.result_text())
+        thread = AiStreamThread(
+            build_polish_prompt(masked, doc_style.style_notes_prompt(), doc_style.examples_prompt(examples)),
+            system=POLISH_SYSTEM, structured=False)
+        # 초안 쓰는 AI(self.ai_thread)와 따로 둔다 — 멈춘 뒤 정리되는 동안에도 붙들고 있도록
+        self._polish_threads = [t for t in getattr(self, '_polish_threads', []) if t.isRunning()] + [thread]
+        thread.finished_signal.connect(finished)
+        thread.error_signal.connect(lambda msg: failed(f'문장을 다듬지 못했어요: {msg}'))
+        thread.start()
+        return thread.stop
 
     def _apply_polish(self, start, end, original, new_text) -> bool:
         if self.editor.toPlainText()[start:end] != original:
@@ -2887,6 +2668,14 @@ class DocumentEditorWindow(QMainWindow):
         self.editor.setTextCursor(cursor)
 
     # ── AI 초안 생성 ──
+    def _own_attach(self):
+        """초안을 다시 만들어도 지킬 붙임 이름: 받은 공문에서 찾았거나 직접 적은 것. 없으면 []."""
+        names = doc_attach.items(self.editor.toPlainText())
+        if self._task_id is None and names == doc_attach.items(getattr(self, '_last_draft', None) or ''):
+            return []                                    # 앱이 넣은 뼈대 그대로
+        ok = len(names) == self.spin_attach.value() and all(doc_attach.is_filled(n) and '○○' not in n for n in names)
+        return names if ok else []
+
     def generate_draft(self):
         title = self.title_input.text().strip()
         if not title:
@@ -2898,6 +2687,9 @@ class DocumentEditorWindow(QMainWindow):
         ref        = self.ref_input.text().strip()
         template   = _get_template(title, doc_type, ref, self.spin_attach.value())
         mode       = load_ai_mode()
+        names      = self._own_attach()
+        if names:
+            template = doc_attach.set_items(template, names)
 
         # 본문에 직접 쓴 글이 있으면 바꾸기 전에 물어본다 (방금 만든 초안 그대로면 묻지 않음)
         current = self.editor.toPlainText()
@@ -2955,7 +2747,7 @@ class DocumentEditorWindow(QMainWindow):
         if notes:
             used.append('작성 규칙')
         self._start_ai(prompt, system=system, structured=True, fallback=template,
-                       note=(' · '.join(used) + ' 참고') if used else '', attach=self.spin_attach.value())
+                       note=(' · '.join(used) + ' 참고') if used else '', attach=self.spin_attach.value(), names=names)
 
     # ── AI 입력창 Enter 키 → 전송 ──
     def eventFilter(self, obj, event):
@@ -3078,13 +2870,14 @@ class DocumentEditorWindow(QMainWindow):
     # ── 공통 AI 실행 ──
     # AI가 쓰는 동안 원래 내용을 보관한다. 오류·빈 답·취소면 원래 내용으로 되돌리고,
     # 성공하면 결과를 '되돌리기(Ctrl+Z) 한 번'으로 원래 내용에 돌아갈 수 있게 넣는다.
-    def _start_ai(self, prompt, system=None, structured=False, fallback=None, note='', attach=None):
+    def _start_ai(self, prompt, system=None, structured=False, fallback=None, note='', attach=None, names=()):
         """fallback: AI가 실패·취소되면 원래 내용 대신 넣을 글 (자동 초안의 뼈대). Ctrl+Z로 원래 내용.
         note: 상태줄에 함께 보일 참고 내용 (예: '내 공문 2개 · 작성 규칙 참고')."""
         if self.ai_thread and self.ai_thread.isRunning():
             return
         self._ai_fallback = fallback
         self._ai_note = note
+        self._ai_names = list(names)      # 자동 초안: 이 붙임 이름을 그대로
         self._ai_attach = attach          # 자동 초안: 붙임을 이 개수로 맞춤 (None = 그대로)
 
         msg = "AI가 생각 중..." if not structured else "AI가 공문을 작성 중..."
@@ -3167,6 +2960,8 @@ class DocumentEditorWindow(QMainWindow):
         corrected = _correct_document_format(raw)
         if getattr(self, '_ai_attach', None) is not None:     # AI가 붙임 개수를 틀려도 고른 개수로
             corrected = doc_attach.set_count(corrected, self._ai_attach, keep_filled=False)[0]
+        if getattr(self, '_ai_names', None):
+            corrected = doc_attach.set_items(corrected, self._ai_names)
         # 원래 내용 → (한 번의 편집으로) 새 내용: Ctrl+Z 한 번이면 원래 내용으로 돌아감
         self._ai_fallback = None
         self._restore_before_ai()
@@ -3333,9 +3128,7 @@ class DocumentEditorWindow(QMainWindow):
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
-            if self._polish is not None:
-                self._cancel_polish()          # 다듬기 중이면 본문은 건드리지 않고 멈추기만
-            elif self.ai_thread and self.ai_thread.isRunning():
+            if self.ai_thread and self.ai_thread.isRunning():
                 self._cancel_ai()          # AI가 쓰는 중이면 먼저 멈추기만
             elif self.has_text() and self._task_id is None:
                 self.showMinimized()       # 쓰던 공문은 지우지 않고 작업 표시줄로 내려 둠 (다시 열면 그대로)
@@ -3384,7 +3177,7 @@ class DocumentEditorWindow(QMainWindow):
              '다른 공문을 쓰려면 [새 공문] (Ctrl+N).'),
             ('fa5s.keyboard', '단축키 · 디자인',
              'Ctrl+1 제목 복사 · Ctrl+2 관련 번호 복사 · Ctrl+3 본문 복사 · Ctrl+N 새 공문 · Ctrl+O 저장한 공문 · '
-             'Ctrl+R 다시 초안 · Ctrl+E 서식 검사 · Ctrl+L 요청 칸으로 · Ctrl+S 저장 후 나가기. 번호 줄에서 Enter는 다음 번호, Tab · Shift+Tab은 단계 아래 · 위. '
+             'Ctrl+R 다시 초안 · Ctrl+E 공문 다듬기 · Ctrl+L 요청 칸으로 · Ctrl+S 저장 후 나가기. 번호 줄에서 Enter는 다음 번호, Tab · Shift+Tab은 단계 아래 · 위. '
              '오른쪽 위 ⋯ → 디자인에서 포스트잇 · 하늘하늘 중에 고를 수 있어요 (고른 것은 기억).'),
             ('fa5s.stop-circle', '취소·닫기', 'AI가 쓰는 중에 Esc를 누르면 멈추고 원래 내용으로 되돌립니다. '
              '그 밖에는 Esc로 창을 닫습니다.'),

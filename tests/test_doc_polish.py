@@ -2,7 +2,7 @@
 import json
 import pytest
 
-from doc_polish import (POLISH_SYSTEM, build_polish_prompt, diff_spans, leftover_masks, restore_masked)
+from doc_polish import (POLISH_SYSTEM, build_polish_prompt, changed_facts, diff_spans, leftover_masks, restore_masked)
 
 pytest.importorskip('PyQt5')
 
@@ -74,7 +74,6 @@ def win(tmp_path, monkeypatch):
     monkeypatch.setattr(de.DocumentEditorWindow, '_STATE_FILE', str(tmp_path / 'state.json'))
     w = de.DocumentEditorWindow()
     yield w
-    w._polish = None
     w.close()
 
 
@@ -150,7 +149,7 @@ def test_polish_selection_sends_only_the_selection_and_applies(win, fake_ai, mon
     win.editor.setPlainText('첫 줄\n교무회의를 개최함\n끝.')
     _select(win, '교무회의를 개최함')
     _FakeAI.reply = '교무회의를 개최하고자 함'
-    win.polish_selection()
+    win.polish(sentences=True)
     prompt, system, structured = _FakeAI.seen[-1]
     assert '교무회의를 개최함' in prompt and '첫 줄' not in prompt
     assert system == POLISH_SYSTEM and structured is False
@@ -158,55 +157,151 @@ def test_polish_selection_sends_only_the_selection_and_applies(win, fake_ai, mon
 
 
 def test_no_selection_polishes_whole_body(win, fake_ai):
-    win.editor.setPlainText('본문 전체 글입니다.')
-    _FakeAI.reply = '본문 전체 글임.'
-    win.polish_selection()
-    assert win.editor.toPlainText() == '본문 전체 글임.'
+    win.editor.setPlainText('본문 전체 글입니다.  끝.')
+    _FakeAI.reply = '본문 전체 글임.  끝.'
+    win.polish(sentences=True)
+    assert win.editor.toPlainText() == '본문 전체 글임.  끝.'
 
 
 def test_rejected_in_dialog_keeps_body(win, fake_ai):
     win.editor.setPlainText('원래 글입니다.')
     _FakeAI.reply = '고친 글임.'
     fake_ai['ok'] = False
-    win.polish_selection()
+    win.polish(sentences=True)
     assert win.editor.toPlainText() == '원래 글입니다.' and not win.editor.isReadOnly()
 
 
 def test_privacy_mask_is_sent_hidden_and_restored(win, fake_ai):
     from school_profile import mask_for_ai
-    text = '연락처 010-1234-5678 입니다.'
+    text = '연락처 010-1234-5678 입니다.  끝.'
     win.editor.setPlainText(text)
     masked, _ = mask_for_ai(text)
     _FakeAI.reply = masked.replace('입니다', '임')
-    win.polish_selection()
+    win.polish(sentences=True)
     prompt = _FakeAI.seen[-1][0]
     assert '1234' not in prompt and '010-****-5678' in prompt        # 보낼 때는 가려짐
-    assert win.editor.toPlainText() == '연락처 010-1234-5678 임.'      # 적용할 때 원래 값으로
+    assert win.editor.toPlainText() == '연락처 010-1234-5678 임.  끝.'      # 적용할 때 원래 값으로
 
 
-def test_cancel_during_polish_keeps_body_and_editable(win):
-    win.editor.setPlainText('그대로 둘 글')
-    win._polish = {'start': 0, 'end': 6, 'original': '그대로 둘 글', 'masked': '그대로 둘 글', 'counts': {}}
-    win._set_polish_busy(True)
-    assert win.editor.isReadOnly()
-    win._cancel_polish()
-    assert win.editor.toPlainText() == '그대로 둘 글' and not win.editor.isReadOnly() and win._polish is None
-
-
-def test_ai_off_does_nothing(win, fake_ai, monkeypatch):
+def test_ai_off_keeps_format_result_and_says_so(win, fake_ai):
     import ai_client as ai
     ai.save_ai_mode('none')
-    win.editor.setPlainText('글')
-    win.polish_selection()
-    assert _FakeAI.seen == [] and '꺼져' in win.statusBar().currentMessage()
+    win.editor.setPlainText('일시: 2027.1.8.  끝.')
+    dlg = _open(win, sentences=True)
+    assert _FakeAI.seen == [] and '꺼져' in dlg._note.text()
+    assert dlg.btn_format.isChecked() and dlg.result_text() == '일시: 2027. 1. 8.  끝.'
+    dlg.close()
+
+
+def _open(win, sentences=False):
+    """win.polish가 여는 창을 실행 대신 돌려받는다."""
+    import document_editor as de
+    got = []
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(de.PolishDialog, 'exec_', lambda self: got.append(self) or de.QDialog.Rejected, raising=False)
+        de.PolishDialog.deleteLater = lambda self: None
+        try:
+            win.polish(sentences=sentences)
+        finally:
+            del de.PolishDialog.deleteLater          # 물려받은 원래 것으로
+    return got[0]
+
+
+def test_format_first_then_sentences_only_when_asked(win, fake_ai):
+    win.editor.setPlainText('1. 2027.1.8. 오후 4시 30분까지 보내주면 됩니다.')
+    dlg = _open(win)
+    assert _FakeAI.seen == [] and dlg.btn_format.isChecked()          # 열 때는 AI를 부르지 않음
+    fixed = dlg.result_text()
+    assert '2027. 1. 8.' in fixed and '16:30' in fixed and fixed.endswith('  끝.') and dlg._note.text() == ''
+    _FakeAI.reply = '1. 2027.1.8. 16:30까지 제출하여 주시기 바랍니다.  끝.'
+    dlg.set_mode('sentence')
+    assert fixed in _FakeAI.seen[-1][0]                               # 서식을 고친 글을 보냄
+    assert '2027. 1. 8.' in dlg.result_text() and '바랍니다' in dlg.result_text()     # AI 답도 서식에 맞춤
+    dlg.set_mode('format')
+    assert dlg.result_text() == fixed
+    dlg.set_mode('sentence')
+    assert len(_FakeAI.seen) == 1                                     # 다시 부르지 않음
+    dlg.close()
+
+
+def test_waiting_blocks_apply_and_switching_back_stops(win, fake_ai):
+    win.editor.setPlainText('회의를 개최함  끝.')
+    _FakeAI.reply = None
+    dlg = _open(win, sentences=True)
+    assert dlg.waiting() and not dlg._btn_apply.isEnabled() and dlg._right.isReadOnly()
+    late = win._polish_threads[-1]
+    dlg.set_mode('format')
+    assert not dlg.waiting() and dlg._btn_apply.isEnabled()
+    late.finished_signal.emit('늦게 온 답')
+    assert dlg.result_text() == '회의를 개최함  끝.'
+    dlg.set_mode('sentence')
+    win._polish_threads[-1].error_signal.emit('연결 끊김')
+    assert '연결 끊김' in dlg._note.text() and dlg.btn_format.isChecked()
+    dlg.set_mode('sentence')
+    dlg.reject()
+    assert not dlg.waiting()
+
+
+def test_selection_only_is_fixed_and_edges_kept(win, fake_ai):
+    win.editor.setPlainText('가 2027.1.8. 나\n나 2027.1.9. 다\n마지막 줄')
+    _select(win, '나 2027.1.9. 다\n')
+    dlg = _open(win)
+    assert dlg.result_text() == '나 2027. 1. 9. 다\n'                   # 고르지 않은 곳에 「끝.」을 달지 않음
+    _FakeAI.reply = '나 2027. 1. 9. 라'
+    dlg.set_mode('sentence')
+    assert dlg.result_text() == '나 2027. 1. 9. 라\n'
+    dlg.close()
+
+
+def test_changed_facts_marks_values_not_style():
+    same = [('1월 8일까지', '2027. 1. 8.까지'), ('오후 4시 30분', '16:30'), ('30만원', '300,000원'),
+            ('4시까지', '16:00까지'), ('붙임 계획 1부. 끝.', '붙임  계획 1부.  끝.'), ('교육과-12', '교육과 - 12')]
+    for a, b in same:
+        assert changed_facts(a, b) == [], (a, b)
+    for a, b, word in (('1월 8일까지', '2027. 1. 9.까지', '날짜가'), ('오후 4시', '17:00', '시각이'),
+                       ('관련: 교육과-12', '관련: 교육과-13', '공문번호가'), ('30만원', '200,000원', '금액이'),
+                       ('학생 20명', '학생 30명', '수가'),
+                       ('본문\n\n붙임  운영 계획 1부.  끝.', '본문\n\n붙임  결과 보고 1부.  끝.', '붙임 이름이')):
+        got = changed_facts(a, b)
+        assert len(got) == 1 and got[0][0].startswith(word), (a, b, got)
+        assert got[0][1] and got[0][2]
+    assert changed_facts('1월 8일까지', '기한까지')[0][0] == '날짜가 빠졌어요: 1월 8일'
+
+
+def test_dialog_warns_in_red_when_a_date_changes(win, fake_ai):
+    win.editor.setPlainText('2027. 1. 8.까지 제출함.  끝.')
+    _FakeAI.reply = '2027. 1. 9.까지 제출 바람.  끝.'
+    dlg = _open(win, sentences=True)
+    assert dlg._note.text() == '날짜가 달라졌어요: 2027. 1. 8. → 2027. 1. 9.'
+    dlg._right.setPlainText('2027. 1. 8.까지 제출 바람.  끝.')            # 직접 고치면 사라짐
+    assert dlg._note.text() == ''
+    dlg.close()
 
 
 def test_dialog_defaults_to_apply_and_marks_changes(win):
     import document_editor as de
-    dlg = de.PolishDialog('가 나 다', '가 나 라')
+    dlg = de.PolishDialog('가 나 다', fix=lambda t: (t.replace('다', '라'), []))
     assert dlg._btn_apply.isDefault() and dlg.result_text() == '가 나 라'
     assert len(dlg._left.extraSelections()) == 1 and len(dlg._right.extraSelections()) == 1
     dlg.close()
+
+
+def test_redraft_keeps_attachment_names(win, monkeypatch):
+    """[다시 초안]: 직접 적었거나 받은 공문에서 온 붙임 이름은 AI가 바꿔 써도 그대로."""
+    win._enter_edit(generate=False)
+    win.title_input.setText('실태 조사 결과 제출')
+    win.spin_attach.setValue(2)
+    win.editor.setPlainText('1. 관련: 교육과-1\n2. 제출합니다.\n\n붙임  1. 조사표 1부.\n      2. 명단 1부.  끝.')
+    assert win._own_attach() == ['조사표 1부', '명단 1부']
+    sent = {}
+    monkeypatch.setattr(win, '_start_ai', lambda p, *a, **k: sent.update(k, prompt=p))
+    import document_editor as de
+    monkeypatch.setattr(de.QMessageBox, 'question', lambda *a, **k: de.QMessageBox.Yes)
+    win.generate_draft()
+    assert '조사표' not in sent['prompt'] and sent['names'] == ['조사표 1부', '명단 1부']
+    import doc_attach
+    ai = '1. 제출합니다.\n\n붙임  1. 현황 1부.\n      2. 계획 1부.  끝.'
+    assert doc_attach.items(doc_attach.set_items(ai, sent['names'])) == sent['names']
 
 
 def test_editor_layout_remembered_and_reset(win):
@@ -227,7 +322,6 @@ def test_editor_layout_remembered_and_reset(win):
     w2.reset_layout()
     import os
     assert not os.path.exists(de.DocumentEditorWindow._STATE_FILE) and w2._saved_h == 0
-    w2._polish = None
     w2.close()
 
 

@@ -74,7 +74,7 @@ def test_help_shows_address_when_browser_fails(win):
 
 def test_manual_documents_claude_subscription_and_new_features():
     text = open(MANUAL, encoding='utf-8').read()
-    for heading in ('### 구독 계정으로 AI 쓰기', '### 공문 선택 부분 다듬기',
+    for heading in ('### 구독 계정으로 AI 쓰기', '### 공문 다듬기 (Ctrl+E)',
                     '### 예산 AI에게 지시하기 (잔액 맞추기, 되돌리기)'):
         assert heading in text, heading
     sub = text.split('### 구독 계정으로 AI 쓰기', 1)[1].split('\n## ', 1)[0]
