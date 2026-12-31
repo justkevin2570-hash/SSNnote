@@ -920,7 +920,7 @@ class TaskRow(QWidget):
         if getattr(self, '_drag_hover', False):
             style = f'QWidget#TaskRow {{ background: {rgba(self._accent, 0.16)}; border-radius: 6px; }}'
         elif self._selected:
-            style = f'QWidget#TaskRow {{ background: {rgba(self._accent, 0.22)}; border-radius: 6px; }}'
+            style = f'QWidget#TaskRow {{ background: {rgba(self._accent, 0.05)}; border-radius: 6px; }}'
         elif self._hovered:
             style = f'QWidget#TaskRow {{ background: {tc("rgba(0,0,0,12)")}; border-radius: 6px; }}'
         else:
