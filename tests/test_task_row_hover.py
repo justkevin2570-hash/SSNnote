@@ -23,6 +23,11 @@ def win(tmp_path, monkeypatch):
     w.resize(320, 400)
     w.show()
     app.processEvents()
+    from PyQt5.QtCore import QEvent
+    for row in _rows(w):                             # 진짜 마우스 포인터가 마침 창 위에 있어도(빌드 PC) 검사에 끼지 않게
+        for name in ('enterEvent', 'leaveEvent'):
+            monkeypatch.setattr(row, name, lambda e: None)
+        type(row).leaveEvent(row, QEvent(QEvent.Leave))
     yield w
     w.close()
 
@@ -41,7 +46,7 @@ def _state(w):
 
 def _hover(row, on):
     from PyQt5.QtCore import QEvent
-    row.enterEvent(QEvent(QEvent.Enter)) if on else row.leaveEvent(QEvent(QEvent.Leave))
+    type(row).enterEvent(row, QEvent(QEvent.Enter)) if on else type(row).leaveEvent(row, QEvent(QEvent.Leave))
 
 
 def test_hover_lowers_only_that_rows_text(win):
