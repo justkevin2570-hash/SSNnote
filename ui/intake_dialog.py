@@ -342,8 +342,8 @@ class ItemRow(QWidget):
         g.setSpacing(px(11))
         self.cb = _check()
         self.cb.setChecked(item.checked)
+        g.addWidget(self.cb, 0, Qt.AlignTop)             # 창에 붙인 다음에 보이게 (먼저 보이면 따로 뜬 창이 된다)
         self.cb.setVisible(not solo or bool(item.when) and not item.checked)     # 하나뿐이어도 확실하지 않은 날짜면 맞는지 체크하게
-        g.addWidget(self.cb, 0, Qt.AlignTop)
         self._v = v = QVBoxLayout()
         v.setSpacing(px(4))
         g.addLayout(v, 1)
@@ -387,7 +387,7 @@ class ItemRow(QWidget):
             v.addLayout(h)
         elif how and how != '공문':
             v.addWidget(_label(how, 11.5, P.TEXT, QFont.Medium))
-        self.files = QWidget()                           # 제출할 파일: 받은 서식은 눌러서 바로 연다
+        self.files = QWidget(self)                       # 제출할 파일: 받은 서식은 눌러서 바로 연다
         fv = QVBoxLayout(self.files)
         fv.setContentsMargins(0, 0 if solo else px(4), 0, 0)
         fv.setSpacing(px(6))
@@ -623,8 +623,8 @@ class IntakePane(QWidget):
             lv.addSpacing(px(14))
 
         self.lbl_ask = _label(p.ask, 12.5, P.ASK, QFont.DemiBold)
-        self.lbl_ask.setVisible(bool(p.ask))
         sec = self._row('제출기한', self.lbl_ask)
+        self.lbl_ask.setVisible(bool(p.ask))
         self._items_box = QVBoxLayout()
         self._items_box.setSpacing(px(14))
         self._items_box.setContentsMargins(0, px(8) if p.ask else 0, 0, 0)
@@ -653,8 +653,8 @@ class IntakePane(QWidget):
         sec = self._row('제출할 곳' if need else '보낸 곳', value)
         sec.setVisible(not self._split)
         self.dest_why = _label(p.dest_why, 10.5, P.ASK)
-        self.dest_why.setVisible(need and p.dest_state == 'ask' and not self._choose and bool(p.dest_why))
         sec.box.addWidget(self.dest_why)
+        self.dest_why.setVisible(need and p.dest_state == 'ask' and not self._choose and bool(p.dest_why))
         self._pick_box, self._dest_box = None, value
         if self._choose:                                 # 고르기 전에는 버튼만, 고른 뒤에는 고른 곳만
             self._pick_box = QWidget()
@@ -1112,8 +1112,8 @@ class IntakeDialog(QDialog):
             lb.setContentsMargins(px(12), 0, 0, 0)
             lb.setToolTip(_plain_tip('\n'.join(f'{n}: {why}' for n, why in self.left[:12]) + (f'\n외 {len(self.left) - 12}개' if len(self.left) > 12 else '')))
             sv.addWidget(lb)
-        self.side.setVisible(self.many)
         body.addWidget(self.side, 10)
+        self.side.setVisible(self.many)
         self.stack = QStackedWidget()
         body.addWidget(self.stack, 29)
         for p in self.panes:
@@ -1132,16 +1132,16 @@ class IntakeDialog(QDialog):
         row.setSpacing(px(10))
         self.btn_folder = _link('공문 폴더 열기', 11)
         self.btn_folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self._root)))
-        self.btn_folder.setVisible(bool(self._root))
         row.addWidget(self.btn_folder)
+        self.btn_folder.setVisible(bool(self._root))
         row.addSpacing(px(10))
         self.cb_no_year = _check('업무 제목에 연도 빼기')
         self.cb_no_year.setToolTip('업무 목록에서만 빠져요. [공문 작성]의 제목에는 연도가 그대로 들어가요')
         self.cb_no_year.setChecked(db.get_setting(NO_YEAR) == '1')
         self.has_year = any(intake_items.without_year(r.item.name) != r.item.name for p in self.panes for r in p.rows)
-        self.cb_no_year.setVisible(self.has_year)
         self.cb_no_year.toggled.connect(lambda on: (db.set_setting(NO_YEAR, '1' if on else '0'), self._set_no_year(on)))   # 다음 공문에도 그대로
         row.addWidget(self.cb_no_year)
+        self.cb_no_year.setVisible(self.has_year)
         self.lbl_wait = _label('', 11, P.ASK, QFont.DemiBold, wrap=False)
         self.lbl_wait.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         row.addWidget(self.lbl_wait, 1)

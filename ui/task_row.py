@@ -648,7 +648,7 @@ class TaskRow(QWidget):
         self.btn_note.set_row_hover(False)
 
         # ── 붙임파일 버튼 (클립 아이콘) ─────────────────────────
-        self.btn_attach = QPushButton()
+        self.btn_attach = QPushButton(self)
         self.btn_attach.setCursor(Qt.PointingHandCursor)
         self.btn_attach.setToolTip('붙임파일 · 관련번호 · 메모 (펼치기/접기)')
         self.btn_attach.setFlat(True)

@@ -4078,7 +4078,7 @@ class _DescCell(QWidget):
             self.row_buttons[key] = b
         self.btn_spend = self.row_buttons.get('spend')   # 완료한 줄은 None
 
-        self.detail = QWidget()                    # 항목 줄 아래의 숨은 줄에 들어간다 (_fill_row)
+        self.detail = QWidget(self)                 # 항목 줄 아래의 숨은 줄에 들어간다 (_fill_row)
         self.detail.setStyleSheet('background: transparent;')
         self._dv = QVBoxLayout(self.detail)
         self._dv.setContentsMargins(px(2), px(2), 0, px(6))
