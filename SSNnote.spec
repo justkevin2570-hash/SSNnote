@@ -17,6 +17,7 @@ a = Analysis(
         ('assets/popup_images', 'assets/popup_images'),
         ('assets/yuju', 'assets/yuju'),
         ('assets/calendar', 'assets/calendar'),
+        ('assets/intro', 'assets/intro'),       # 공문 처리 소개 영상 · 첫 장면
         ('assets/tray.ico', 'assets'),
         ('assets/icon_doc.ico', 'assets'),
         ('assets/icon_budget.ico', 'assets'),
@@ -50,6 +51,7 @@ a = Analysis(
         'ui.ai_settings_window',
         'ui.bottom_bar',
         'ui.onboarding',        # 첫 사용 안내 (main.py 함수 안에서 불러옴)
+        'ui.intro_video',       # 공문 처리 소개 영상 (main.py · window.py 함수 안에서 불러옴)
         'ui.popup_toggle',      # 메뉴 단추 다시 누르면 닫기 (main.py 함수 안에서 불러옴)
         'doc_intake',           # 공문 정리 (함수 안에서 불러옴)
         'intake_items',

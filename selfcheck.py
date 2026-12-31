@@ -62,6 +62,11 @@ def run(result_path: str) -> int:
         def dialogs_ok():
             from ui.dashboard_dialog import DashboardDialog
             DashboardDialog().close()
+            from ui import intro_video
+            assert os.path.getsize(intro_video.VIDEO) > 1_000_000, '소개 영상이 빠졌음'
+            c = intro_video.AskCard()
+            assert not c.picture._pix.isNull(), '소개 영상 첫 장면을 못 읽음'
+            c.close()
 
         def capture_panel_ok():
             import document_editor

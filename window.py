@@ -1226,6 +1226,7 @@ class MemoWindow(QMainWindow):
             Command('🔑 AI 연결', self._open_ai_settings, '', 'ai api key opencode 오픈코드 claude 클로드 chatgpt 챗지피티 openai 설정'),
             Command('💡 사용 설명서', self.show_help, '', 'help 도움말'),
             Command('👆 사용법 다시 보기', self.start_tour, '', 'tour guide onboarding 안내 도움말 처음'),
+            Command('🎬 공문 처리 소개 영상', self.play_intro_video, '', 'video 동영상 안내 도움말'),
             Command('⬇️ 업데이트 확인', lambda: updater.check_for_update_manual(self), '', 'update 버전 도움말'),
         ]
 
@@ -1298,6 +1299,12 @@ class MemoWindow(QMainWindow):
         target.raise_()
         target.activateWindow()
         onboarding.start(target)
+
+    def play_intro_video(self):
+        """공문 처리 소개 영상 (ui/intro_video.py). 여기서 보면 시작할 때 다시 묻지 않는다."""
+        from ui import intro_video
+        if intro_video.play(self):
+            intro_video.mark_asked()
 
     def focus_add_task(self):
         """Alt+N · 빠른 찾기: 업무 목록 창을 앞으로 띄우고 「＋ 업무 추가」 칸에 커서를 둔다."""
@@ -1449,6 +1456,7 @@ class MemoWindow(QMainWindow):
         help_menu = self._submenu(menu, '도움말', 150, icon='ph.question')
         add(help_menu, '사용 설명서', self.show_help, icon='ph.book-open')
         add(help_menu, '사용법 다시 보기', self.start_tour, icon='ph.hand-pointing')
+        add(help_menu, '공문 처리 소개 영상', self.play_intro_video, icon='ph.play-circle')
         add(help_menu, '업데이트 확인', lambda: updater.check_for_update_manual(self), icon='ph.arrow-clockwise')
 
         # ── 업무창 삭제 (첫 업무창 제외) ──

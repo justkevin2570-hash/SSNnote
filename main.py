@@ -597,6 +597,17 @@ if __name__ == '__main__':
                 print(f'[onboarding] {e}')
     QTimer.singleShot(900, _start_onboarding)
 
+    # 공문 처리 소개 영상: PC마다 한 번, 다른 안내가 다 끝난 뒤에 물어봄 (ui/intro_video.py)
+    def _ask_intro_video():
+        from ui import intro_video
+        wins = [w for w in _open_windows if not getattr(w, '_memo_mode', True)] or _open_windows
+        if wins:
+            try:
+                intro_video.ask_when_free(wins[0])
+            except Exception as e:
+                print(f'[intro_video] {e}')
+    QTimer.singleShot(1000, _ask_intro_video)
+
     def _open_calendar_on_start():
         """📌 고정 메뉴의 「서서니 노트를 켤 때 달력도 열기」 (컴퓨터를 켜면 자동 실행과 함께)."""
         try:
