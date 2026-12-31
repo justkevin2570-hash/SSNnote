@@ -40,6 +40,9 @@ class Item:
     event: bool = False
     recurrence: str = ''
     main: bool = False
+    dest: str = ''                             # 이것만 따로 내는 곳 (비면 공문의 제출할 곳)
+    how: str = ''                              # 이것의 제출방법
+    submits: list = None                       # 이것에만 딸린 파일 [Submit]. None이면 공문의 것
 
 
 @dataclass
@@ -57,6 +60,7 @@ class Plan:
     materials: list = field(default_factory=list)
     forms: list = field(default_factory=list)  # 받은 붙임에 있는 서식들 [Submit]
     main_submits: list = field(default_factory=list)  # 본문의 「제출 자료」 [Submit]
+    if_needed: list = field(default_factory=list)     # 해당할 때만 내는 서식 (취소원 등) [Submit]
     gist: list = field(default_factory=list)   # 핵심 요약 [(내용 · 할 일 · 대상 …, 글)]. 자신 없으면 빈 목록
     gist_ev: Evidence = None
 
@@ -75,6 +79,9 @@ class Submit:
 # ── 원문 조각 ──────────────────────────────────────────────────
 def mask(t):
     t = re.sub(r'\(?0\d{1,2}\)?\s*[-.)]?\s*\d{3,4}\s*-\s*\d{4}', '(전화번호)', t)
+    t = re.sub(r'(?<![\d-])(?!20\d\d\s*-\s*20\d\d)\d{3,4}-\d{4}(?![\d-])', '(전화번호)', t)
+    t = t.replace('((전화번호))', '(전화번호)')
+    t = re.sub(r'((?:과|팀|센터|실)\s+)[가-힣]{3}(?=\s*[)）])', r'\1○○○', t)                 # '(중등교육과 홍길동)'
     t = re.sub(r'[\w.+-]+@[\w-]+\.[\w.]+', '(전자우편)', t)
     return re.sub(r'(주무관|장학사|장학관|연구사)\s*[:：]?\s*[가-힣]{3}(?=[\s,)(/☎]|$)', r'\1 ○○○', t)
 
@@ -335,13 +342,19 @@ def build(doc, r, path='', attached=None) -> Plan:
     main_name = r.tasks[0].name
     items, ask = [], ''
     due = [f for f in r.options if not f.event]
+    apart = _each(L, due, r) if len(due) > 1 and not r.sure else []
     if r.sure and r.deadline:
-        items.append(Item(main_name, r.deadline.when, ev=bev(r.deadline.line, r.deadline.when), doc=paper, main=True))
+        name, how = _own_name(L, r.deadline.line, r.title, main_name)
+        items.append(Item(name, r.deadline.when, ev=bev(r.deadline.line, r.deadline.when), doc=paper and not _NO_PAPER.search(how), main=True, how=how))
         for t in r.tasks[1:]:
             f = next((o for o in r.options if o.when == t.when), None)
             items.append(Item(t.name, t.when, t.checked, t.checked, ev=bev(t.line, t.when), event=bool(f and f.event),
                               why='' if t.checked else '행사 날짜 같아요' if f and f.event else '낼 것인지 봐 주세요',
                               doc=paper and bool(re.search('제출|회신|보고', t.name + L[t.line] if t.line >= 0 else t.name)) and not (f and f.event)))
+    elif apart:                                # 낼 것마다 이름이 따로 있으면 저마다 업무 하나
+        for f, a in zip(due, apart):
+            items.append(Item(a['name'], f.when, True, not f.warn, f.warn, bev(f.line, f.when), ('공문' in a['how'] or not _NO_PAPER.search(a['how'])) if a['how'] else paper,
+                              main=f is due[0], dest=a['dest'], how=a['how'], submits=[Submit(n) for n in a['mats']]))
     elif not r.sure and due:
         rounds = len(due) > 1 and all(f.score >= 3 and not f.warn and _TIMES.search(_round_text(L, f.line)) for f in due)
         many = len(due) > 1
@@ -418,6 +431,28 @@ def build(doc, r, path='', attached=None) -> Plan:
     plan = Plan(items, ask, notes, unread, materials=materials(r.body, r.attach_names))
     plan.forms = find_forms(attached or {}, r.attach_names)
     plan.main_submits = [_match_form(n, r.body, r.attach_names, plan.forms, list(attached or {})) for n in plan.materials]
+    by_name = materials('', r.attach_names)
+    if plan.materials != by_name and _FROM_CONTENT.search(r.body):      # 「제출 내용」으로 적은 것: 받은 서식과 이어 본다
+        old = [_match_form(n, r.body, r.attach_names, plan.forms, list(attached or {})) for n in by_name]
+        old = [x for x in old if x.path and x.path not in {y.path for y in plan.main_submits}]
+        if len(old) == 1 and len(plan.main_submits) == 1 and not plan.main_submits[0].path:
+            plan.main_submits = [Submit(plan.main_submits[0].name, old[0].path, old[0].where)]
+        else:
+            plan.main_submits += old
+        plan.materials = [x.name for x in plan.main_submits]
+    if any(_MARKED.search(n) for n in r.attach_names) and attached:       # 「(서식)」을 표시한 공문이면 표시 없는 명단 · 계획서는 읽을거리
+        names = {f: n for i, n in enumerate(r.attach_names, 1) if (f := _file_of(i, r.attach_names, list(attached)))}
+        plan.forms = [x for x in plan.forms if x.where or _MARKED.search(names.get(x.path, '(서식)'))]
+    if not _ONLY_IF.search(r.title):           # '수강취소원'은 취소할 때만 낸다
+        extra = [x for x in plan.main_submits + plan.forms if _ONLY_IF.search(x.name)]
+        plan.if_needed = list({(x.path, x.where, '' if x.path else x.name): x for x in extra}.values())
+        plan.main_submits = [x for x in plan.main_submits if not _ONLY_IF.search(x.name)]
+        plan.forms = [x for x in plan.forms if not _ONLY_IF.search(x.name)]
+        plan.materials = [n for n in plan.materials if not _ONLY_IF.search(n)]
+    files = list(attached or {})
+    for it in items:                           # 낼 것마다 딸린 파일도 받은 서식과 잇는다
+        if it.submits:
+            it.submits = [_match_form(x.name, r.body, r.attach_names, plan.forms, files) for x in it.submits]
     if r.form_drop and attached is not None:   # 표의 우리 학교 줄이 「붙임 2」를 가리키면 그 서식만
         files = list(attached)
         no = lambda f: next((n for n in r.form_nos | r.form_drop if _file_of(n, r.attach_names, files) == f), 0)
@@ -457,6 +492,75 @@ def build(doc, r, path='', attached=None) -> Plan:
     else:
         plan.dest_why = '찾지 못했어요. 필요하면 적어 주세요'
     return plan
+
+
+_ONLY_IF = re.compile(r'취소|포기|철회|이의\s*신청|정정\s*(?:신청|요청)')
+_MARKED = re.compile(r'서식|양식|신청서|작성용|제출용')
+_FROM_CONTENT = re.compile(r'제\s*출\s*내\s*용\s*(?:[:：]|\t[^\t\n]*$|$)', re.M)
+_BY = re.compile(r'(업무\s*메일|전자\s*우편|이메일|메일|팩스|온라인|구글\s*(?:폼|설문)|링크)\s*(?:로|으로)?\s*(?:제출|회신|송부)')
+_MAT_COL = re.compile(r'^(?:제출\s*)?(?:내\s*용|자\s*료|서\s*류|물|목\s*록)(?:명)?$')
+_HOW_COL = re.compile(r'^(?:제출\s*)?방\s*법$')
+
+
+def _with_verb(t):
+    return t if re.search(r'(?:제출|신청|회신|보고|응답|등록|입력)$', t) else f'{t} 제출'
+
+
+def _own_name(L, i, title, main_name):
+    """제목이 '강좌 및 대상자 알림'인데 '※ 11. 24.까지 업무메일로 제출'이 딸렸으면 윗항목으로 업무 이름을 짓는다 → (이름, 제출방법)."""
+    m = _BY.search(L[i])
+    how = re.sub(r'\s+', ' ', m.group(1)) if m else ''
+    if re.search(r'제출|신청|회신|보고|조사|설문|응답|등록|추천|모집|공모|참가', title):
+        return main_name, how
+    up = I.above(L, i)
+    up = re.sub(r'(?:을|를)?\s*(?:확인|작성|기재|입력|제출)$', '', up).strip()
+    return (_with_verb(up)[:80] if len(up) > 3 and not re.search(r'기한|방법|사항|업무$|안내$', up) else main_name), how
+
+
+def _split_mats(t):
+    t = re.split(r'\s*[◦○❍●•▪·](?=\s)\s*|(?:(?<=본)|(?<=서)|(?<=표)|(?<=안)|(?<=단)|(?<=황))\s+및\s+', ' ' + t)
+    return [c for c in map(_clean_material, t) if len(c) > 1]
+
+
+def _each(L, due, r):
+    """기한이 여럿인데 저마다 낼 것이 적혀 있으면 → [{'name','dest','how','mats'}]. 하나라도 모르거나 이름이 겹치면 []."""
+    out = []
+    if not r.level or len({f.when for f in due}) < len(due):
+        return []
+    for f in due:
+        i, a = f.line, {'name': '', 'dest': '', 'how': '', 'mats': []}
+        if f.score < 3:
+            return []
+        if '\t' in L[i]:
+            H = [c.strip() for c in L[_block(L, i)].split('\t')]
+            R = [c.strip() for c in L[i].split('\t')] + [''] * len(H)
+            if any(I._fits(R[c], r.level) is False for c, h in enumerate(H) if _WHO_COL.match(h) or re.search(r'대\s*상|기\s*관|구\s*분', h)):
+                return []
+            cell = next((R[c] for c, h in enumerate(H) if _MAT_COL.match(h)), '')
+            a['mats'] = _split_mats(cell)
+            a['how'] = next((R[c] for c, h in enumerate(H) if _HOW_COL.match(h)), '')
+            m = re.search(r'→\s*([가-힣○ ]{2,20}?)\s*[)）]', L[i])
+            a['dest'] = next((R[c] for c, h in enumerate(H) if I._DEST_COL.search(h) and '대상' not in h), '') or (m.group(1) if m else '')
+            if a['mats']:
+                a['name'] = _with_verb(a['mats'][0] + (' 등' if len(a['mats']) > 1 else ''))
+        else:
+            up = I.above(L, i)
+            if re.search(I._DO, up):
+                a['name'] = _with_verb(up)
+                a['mats'] = _split_mats(re.sub(r'\s*(?:제출|회신|보고)$', '', up)) if re.search(r'(?:제출|회신|보고)$', up) else []
+            for k in range(i + 1, min(i + 4, len(L))):
+                m = re.search(r'제\s*출\s*방\s*법\s*[:：]\s*(.{2,60})$', L[k])
+                if m and I._mark_kind(L[k]) == I._mark_kind(L[i]):
+                    a['how'] = m.group(1).strip()
+        a['how'] = re.sub(r'\s*제출$', '', a['how'])
+        if re.search(r'링크|QR|온라인|구글|설문', a['how']) and '공문' not in a['how']:
+            a['mats'] = []                     # 화면에서 바로 적어 내는 것
+        if not a['name'] or len(a['name']) > 80:
+            return []
+        if a['dest'] and a['dest'] in r.dest:
+            a['dest'] = ''
+        out.append(a)
+    return out if len({a['name'] for a in out}) == len(out) else []
 
 
 def _tell_apart(items, rounds):
@@ -519,18 +623,19 @@ def materials(body, attach_names=()):
     mark = lambda l: re.sub(r'\d+', '1', re.sub(r'[가-하](?=[.)])', '가', (re.match(r'\s*([(（]?(?:\d{1,2}|[가-하])[.)）]|[①-⑳]|[○❍●•·*▪□■◦※–\-])', l) or [''])[0].strip()))
     out = []
     for i, l in enumerate(L):
-        m = re.search(r'제\s*출\s*(?:할\s*)?(?:자\s*료|서\s*류|물|서\s*식)\s*(?:[:：\t]\s*(.*))?$', l)
-        if not m:
+        m = re.search(r'제\s*출\s*(?:할\s*)?(자\s*료|서\s*류|물|서\s*식|내\s*용)\s*(?:[:：\t]\s*(.*))?$', l)
+        if not m or l.count('\t') > 1:
             continue
-        if (m.group(1) or '').strip():
-            out = [p for p in re.split(r',|\s\d\)\s*|(?<=부)\s*[.및]\s*', m.group(1))]
+        if (m.group(2) or '').strip():
+            out = [m.group(2)] if '용' in m.group(1) else re.split(r',|\s\d\)\s*|(?<=부)\s*[.및]\s*', m.group(2))
         else:
             for k in L[i + 1:]:
                 if not k.strip() or mark(k) == mark(l) or re.match(r'\s*붙\s*임', k) or not mark(k):
                     break
-                out.append(k)
+                if not re.match(r'\s*※', k):
+                    out.append(k)
         break
-    out = [c for c in map(_clean_material, out) if 1 < len(c) <= 70 and not re.match(r'붙\s*임|별첨|서식\s*\d*$|공문|파일$', c) and not re.search('참조|참고', c)]
+    out = [c for c in map(_clean_material, out) if 1 < len(c) <= 70 and not re.match(r'붙\s*임|별첨|서식\s*\d*$|공문|파일$', c) and not re.search('참조|참고|(?:다|요|제출|작성|입력)$', c)]
     if not out:
         out = [c for c in (re.sub(r'\s*[(（<]?(?:서식|양식|작성\s*서식)\s*\d*[)）>]?\s*$', '', _clean_material(n)).strip() for n in attach_names
                            if re.search(r'서식|양식|신청서|보고서|제출', n) and not re.search('요령|예시|방법|매뉴얼', n)) if c]
@@ -655,6 +760,8 @@ def submits_for(item, plan):
     """이 업무로 낼 파일들 [Submit]. 첫 제출은 본문의 「제출 자료」, 나중 것은 이름이 맞는 서식."""
     if item.event or not (item.when or item.pick):
         return []
+    if item.submits is not None:
+        return list(item.submits)
     stage = set(_STAGE.findall(item.name))
     if _is_first(item):
         if plan.main_submits:
@@ -693,5 +800,5 @@ def draft_for(item, plan, doc_no) -> str:
     """업무에 함께 저장할 초안 (JSON). 「제출 자료」는 이 공문이 처음 내라는 것에만 붙인다."""
     if not item.doc:
         return ''
-    mats = plan.materials if _is_first(item) else ()
+    mats = [x.name for x in item.submits] if item.submits else plan.materials if _is_first(item) else ()
     return json.dumps(make_draft(item.name, doc_no, mats or [x.name for x in submits_for(item, plan)]), ensure_ascii=False)

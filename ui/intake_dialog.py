@@ -322,6 +322,11 @@ def _line():
 NO_YEAR = 'intake_no_year'
 
 
+def _breakable(name):
+    """띄어쓰기 없는 긴 파일 이름도 줄이 바뀌게 (안 그러면 창이 옆으로 밀려 오른쪽 단추가 잘린다)."""
+    return re.sub(r'([_.\-])', '\\1\u200b', name)
+
+
 class ItemRow(QWidget):
     """낼 것 하나. solo(하나뿐)면 이름은 창 제목 자리에, 제출할 파일은 정리표의 제 칸에 놓인다."""
 
@@ -361,13 +366,16 @@ class ItemRow(QWidget):
         v.addWidget(self.why)
         if item.ev:
             v.addWidget(_Proof(item.ev))
+        via = [f'{k}: {t}' for k, t in (('제출할 곳', item.dest), ('제출방법', item.how)) if t and t != '공문']
+        if via:                                          # 이것만 따로 내는 곳 · 방법
+            v.addWidget(_label('  ·  '.join(via), 10.5, P.TEXT2))
         self.files = QWidget()                           # 제출할 파일: 받은 서식은 눌러서 바로 연다
         fv = QVBoxLayout(self.files)
         fv.setContentsMargins(0, 0 if solo else px(4), 0, 0)
         fv.setSpacing(px(6))
         if self.submits and not solo:
             fv.addWidget(_label(f'제출할 파일 {len(self.submits)}개', 10.5, P.MUTED))
-        elif not self.submits and not item.event:
+        elif not self.submits and not item.event and (solo or not item.how):
             fv.addWidget(_label('정해진 서식을 찾지 못했어요' if solo else '제출할 파일: 정해진 서식을 찾지 못했어요', 10.5, P.MUTED))
         for x in self.submits:
             fv.addWidget(self._file_row(x))
@@ -562,7 +570,7 @@ class IntakePane(QWidget):
         if p.unread or not r.attach_ok:                  # 붙임은 문제가 있을 때만 알린다
             c = _Card('붙임을 확인해 주세요', ask=True)
             for name, why in p.unread[:12]:
-                c.v.addWidget(_label(f'·  {name}   (읽지 못했어요: {why})', 10, P.TEXT))
+                c.v.addWidget(_label(f'·  {_breakable(name)}   (읽지 못했어요: {why})', 10, P.TEXT))
             if not r.attach_ok:
                 c.note(r.attach_note)
             if p.unread:
@@ -619,6 +627,8 @@ class IntakePane(QWidget):
             self.sec_files = self._row('제출할 파일', self.rows[0].files)
             self.sec_files.setVisible(not self.info)
 
+        if p.if_needed:
+            sec = self._row('해당할 때만', *(ItemRow._file_row(x) for x in p.if_needed[:4]))
         need = not self.info
         self.ed_dest = _edit(r.dest)
         self.ed_dest.setPlaceholderText('없으면 비워 두세요')
@@ -795,10 +805,12 @@ class IntakePane(QWidget):
                 it = row.item
                 name, it.name = row.name.text().strip(), row.full_name()
                 note = []
-                if dest and (self.info or it.when and not it.event):
-                    note.append(f"{'보낸 곳' if self.info else '제출할 곳'}: {dest}")
-                if self._r.method and i == 0:
-                    note.append(f'제출방법: {self._r.method}')
+                to = it.dest or dest
+                if to and (self.info or it.when and not it.event):
+                    note.append(f"{'보낸 곳' if self.info else '제출할 곳'}: {to}")
+                how = it.how or (self._r.method if i == 0 and it.submits is None else '')
+                if how:
+                    note.append(f'제출방법: {how}')
                 if self.gist:
                     note += ([''] if note else []) + [f'{k}: {v}' for k, v in self.gist]
                 tid = db.add_task(self._window_id, name, it.when, recurrence=it.recurrence if it.when else '',
@@ -828,7 +840,7 @@ class _ErrorPane(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(px(32), px(22), px(32), px(12))
         c = _Card('읽지 못한 공문이에요', ask=True)
-        c.v.addWidget(_label(self.title, 12, P.TEXT, QFont.DemiBold))
+        c.v.addWidget(_label(_breakable(self.title), 12, P.TEXT, QFont.DemiBold))
         c.note(entry.error)
         c.note('파일은 그 자리에 그대로 둘게요.')
         b = _link('원본 열기')

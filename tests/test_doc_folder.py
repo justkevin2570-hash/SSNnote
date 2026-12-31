@@ -488,3 +488,14 @@ def test_gist_goes_to_memo_and_shows_source(win, tmp_path):  # noqa: F811
     d.btn_add.click()
     notes = db.get_tasks(w.window_id)[0]['notes']
     assert '할 일: ' in notes and '제출할 곳: ' in notes and '바랍니다' not in notes
+
+
+def test_long_file_name_does_not_push_window_sideways(win, tmp_path):  # noqa: F811
+    w, app, db = win
+    root = tmp_path / '공문'
+    official(root, 96)
+    (root / f'{S}-96_첨부_{"아주긴기관이름_" * 8}계획.pdf').write_bytes(b'%PDF')
+    d = _press(w, app)
+    assert d.pane._plan.unread
+    app.processEvents()
+    assert d.pane._scroll.horizontalScrollBar().maximum() == 0 and d.pane._inner.minimumSizeHint().width() <= d.pane._scroll.viewport().width()

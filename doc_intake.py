@@ -408,6 +408,21 @@ def _mark_kind(line):
     return re.sub(r'\d+', '1', re.sub('[가-하]', '가', m.group(1))) if m else ''
 
 
+def above(L, i):
+    """항목 i의 윗항목 글 ('1) 제출 기한: …' → '참석자 명단 제출'). 없거나 문장이면 ''."""
+    kind = _mark_kind(L[i])
+    if not kind or '\t' in L[i]:
+        return ''
+    for k in range(i - 1, max(-1, i - 8), -1):
+        if '\t' in L[k]:
+            return ''
+        up = _mark_kind(L[k])
+        if up and up != kind:
+            t = re.sub(r'\s*[(（][^)）]*[)）]\s*$', '', _MARK.sub('', L[k], count=1).strip()).strip(' :：')
+            return re.sub(r'\s+', ' ', t) if 3 < len(t) <= 45 and not re.search(r'[:：]|다\.?$', t) and not read_dates(t) else ''
+    return ''
+
+
 def _parent(L, i):
     """'1) 공립 고등학교 → ○○과: 11. 18.까지'의 윗항목이 「나. 제출 기한 및 제출처」면 그 글."""
     kind = _mark_kind(L[i])
@@ -823,6 +838,9 @@ def analyze(doc: Official, files=(), school='') -> Result:
             continue
         used.add(f.when[:10])
         label = f.label if len(f.label) <= 40 else f.label[:40]
+        if re.search(r'(?:에서는|께서는)|(?:[을를]|으로|하여)$', label):       # 문장 조각은 이름이 못 된다 → 윗항목 이름으로
+            day = f'({int(f.when[5:7])}월 {int(f.when[8:10])}일)'
+            label = f"{_TAIL.sub('', above(view.split(chr(10)), f.line)) or name} {day}"
         generic = len(re.sub(r'\s', '', label)) <= 6 or f.event or _SUBMIT.search(label + '\t')
         tasks.append(Task(f'{name} ({label})'[:80] if generic else label, f.when,
                           sure and not f.event and f.score >= 4 and not f.warn, f.line))
