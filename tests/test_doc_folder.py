@@ -137,8 +137,16 @@ def test_button_processes_many(win, tmp_path):  # noqa: F811
     assert len(d.panes) == 3 and not d.side.isHidden() and d.lbl_count.text() == '남은 공문 3건'
     ask, sub, info = d.panes                                          # 골라야 할 것 → 바로 넣을 것 → 안내
     assert [p.entry.prefix[-1] for p in d.panes] == ['2', '1', '3']
-    assert d.pane is ask and not d.btn_add.isEnabled() and ask.row.info.text() == '날짜 고르기'
-    assert info.info and len(info.chosen()) == 1 and info.row.info.text() == '안내'
+    assert d.pane is ask and not d.btn_add.isEnabled()
+    assert info.info and len(info.chosen()) == 1
+    from PyQt5.QtWidgets import QLabel                                    # 왼쪽 목록에는 제목만, 두 줄까지
+    assert all([x.text() for x in p.row.findChildren(QLabel)] == [p.title] for p in d.panes)
+    t = ask.row.title
+    t.setFixedWidth(t.fontMetrics().horizontalAdvance('2026년 겸임·복식수업교사 수당 및 여비 재'))
+    t.setText('2026년 겸임·복식수업교사 수당 및 여비 재배정(교부) 신청서 제출')
+    assert len(t.lines()) == 2 and ' '.join(t.lines()) == t.text()
+    t.setText('아주 긴 제목 ' * 20)
+    assert len(t.lines()) == 2 and t.lines()[1].endswith('…')
     d.show_pane(sub)
     d.btn_add.click()
     assert d.panes == [ask, info] and d.pane is info                  # 한 건만 넣고, 그 자리로 올라온 공문을 보여 준다
@@ -529,7 +537,7 @@ def test_twin_becomes_done(win, tmp_path):  # noqa: F811
     _click(d)
     twin = next(p for p in d.panes if p.entry.prefix.endswith('82'))
     other = next(p for p in d.panes if p.entry.prefix.endswith('83'))
-    assert twin.dup and twin.row.info.text() == '이미 처리함' and not other.dup
+    assert twin.dup and not other.dup
     d.show_pane(twin)
     assert d.btn_add.text() == '파일만 정리하기'
     d.reject()

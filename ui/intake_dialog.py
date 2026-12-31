@@ -10,8 +10,8 @@ import re
 import time
 from datetime import date
 
-from PyQt5.QtCore import QDate, QEasingCurve, QObject, QPoint, QPropertyAnimation, QSize, Qt, QTime, QTimer, QUrl, pyqtSignal
-from PyQt5.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QTextOption
+from PyQt5.QtCore import QDate, QEasingCurve, QObject, QPoint, QPropertyAnimation, QRect, QSize, Qt, QTime, QTimer, QUrl, pyqtSignal
+from PyQt5.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QTextLayout, QTextOption
 from PyQt5.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu,
                              QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QStyle, QTextBrowser, QTimeEdit, QVBoxLayout, QWidget)
 
@@ -23,15 +23,6 @@ from .native_frame import CAPTION_HIDDEN
 
 
 _W = '월화수목금토일'
-
-
-def fmt_when(when: str) -> str:
-    """'2027-01-08 10:00' → '1월 8일(금) 10:00' (올해 · 내년 초가 아니면 연도도)."""
-    if not when:
-        return '기한 없음'
-    d = date.fromisoformat(when[:10])
-    y = '' if abs((d - date.today()).days) < 300 else f'{d.year}년 '
-    return f'{y}{d.month}월 {d.day}일({_W[d.weekday()]})' + (f' {when[11:16]}' if len(when) > 10 else '')
 
 
 def fmt_cell(when: str) -> str:
@@ -901,30 +892,12 @@ class IntakePane(QWidget):
             return '날짜가 맞으면 체크해 주세요' if one else '날짜를 골라 주세요' if not known or all(r.name.text().strip() for r in self.rows) else '업무 이름을 적어 주세요'
         return '제출할 곳을 골라 주세요' if got and not self._dest_known else ''
 
-    def doubts(self):
-        """넣을 것 가운데 앱이 확신하지 못하는 것의 수."""
-        return sum(not (r.item.sure or r.touched or r.item.event or r.item.pick) for r in self.chosen())
-
     def kind(self):
         """목록 차례: 0 날짜 등을 골라야 함 · 1 바로 넣을 수 있음 · 2 업무로 넣지 않음."""
         return 2 if self.hold or self.info else 0 if self.waiting() else 1 if self.chosen() else 2
 
     def order(self):
         return self.kind(), min((r.item.when for r in self.chosen() if r.item.when), default='9')
-
-    def state(self):
-        """목록의 둘째 줄 (글자, 눈에 띄게 할지)."""
-        if self.hold:
-            return '이미 처리함' if self.dup else '우리 학교 공문', False
-        if self.waiting():
-            return ('제출할 곳 고르기' if '곳' in self.waiting() else '이름 적기' if '이름' in self.waiting() else '날짜 고르기'), True
-        got = self.chosen()
-        if self.info and not any(r.item.when for r in got):
-            return '안내', False
-        if not got:
-            return '업무 없음', False
-        t = fmt_when(min((r.item.when for r in got if r.item.when), default='')) + (f' 외 {len(got) - 1}건' if len(got) > 1 else '')
-        return (t + ' · 확인 필요', True) if self.doubts() else (t, False)
 
     def _sync(self, *_):
         if self._built:
@@ -1011,36 +984,50 @@ class _ErrorPane(QWidget):
     def order(self):
         return 3, ''
 
-    def state(self):
-        return '읽지 못함', True
-
     def waiting(self):
         return ''
 
 
-class _Elided(QLabel):
-    """한 줄에 다 안 들어가면 끝을 …로. text()는 온전한 글자."""
+class _Title(QLabel):
+    """두 줄까지 보이고, 더 길면 끝을 …로. text()는 온전한 글자."""
 
-    def __init__(self, text, size, color, weight):
-        super().__init__(text)
+    def __init__(self):
+        super().__init__()
         self.setTextFormat(Qt.PlainText)
-        self.setFont(_ui_font(size, weight))
         self.setMinimumWidth(1)
-        self.color(color)
 
-    def color(self, c):
-        self._c = c
-        self.update()
+    def sizeHint(self):
+        return QSize(px(200), self.fontMetrics().lineSpacing() * 2)
+
+    def minimumSizeHint(self):
+        return QSize(1, self.sizeHint().height())
+
+    def lines(self):
+        t, w, fm = self.text(), self.contentsRect().width(), self.fontMetrics()
+        lay = QTextLayout(t, self.font())
+        opt = QTextOption()
+        opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        lay.setTextOption(opt)
+        lay.beginLayout()
+        first = lay.createLine()
+        if first.isValid():
+            first.setLineWidth(w)
+        lay.endLayout()
+        n = first.textLength() if first.isValid() else len(t)
+        rest = t[n:].strip()
+        return [t[:n].strip()] + ([fm.elidedText(rest, Qt.ElideRight, w)] if rest else [])
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setPen(QColor(_c(self._c)))
-        r = self.contentsRect()
-        p.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, self.fontMetrics().elidedText(self.text(), Qt.ElideRight, r.width()))
+        p.setPen(QColor(P.TEXT))
+        r, h, ls = self.contentsRect(), self.fontMetrics().lineSpacing(), self.lines()
+        y = r.top() + (r.height() - h * len(ls)) // 2
+        for i, t in enumerate(ls):
+            p.drawText(QRect(r.left(), y + i * h, r.width(), h), Qt.AlignLeft | Qt.AlignVCenter, t)
 
 
 class _ListRow(QFrame):
-    """왼쪽 목록의 공문 하나."""
+    """왼쪽 목록의 공문 하나. 제목만 보인다."""
     clicked = pyqtSignal()
 
     def __init__(self, title, parent):
@@ -1050,11 +1037,8 @@ class _ListRow(QFrame):
         self.setFocusPolicy(Qt.StrongFocus)
         v = QVBoxLayout(self)
         v.setContentsMargins(px(20), px(11), px(12), px(12))
-        v.setSpacing(px(3))
-        self.title = _Elided('', 11.5, 'TEXT', QFont.Medium)
+        self.title = _Title()
         v.addWidget(self.title)
-        self.info = _Elided('', 10.5, 'MUTED', QFont.Medium)
-        v.addWidget(self.info)
         self.set_title(title)
         self.set_on(False)
 
@@ -1062,11 +1046,6 @@ class _ListRow(QFrame):
         self.title.setText(t)
         self.setToolTip(_plain_tip(t))
         self.setAccessibleName(t)
-
-    def set_info(self, text, hot):
-        self.info.setText(text)
-        self.info.setFont(_ui_font(10.5, QFont.DemiBold if hot else QFont.Medium))
-        self.info.color('ASK' if hot else 'MUTED')
 
     def set_on(self, on, ring=False):
         self.on = on
@@ -1434,8 +1413,6 @@ class IntakeDialog(QDialog):
 
     def _sync(self, *_):
         self.lbl_count.setText(f'남은 공문 {len(self.panes)}건' if self.panes else '모두 처리했어요')
-        for p in self.panes:
-            p.row.set_info(*p.state())
         p = self.pane
         self.cb_no_year.setVisible(self.has_year and bool(p))
         main, skip, wait = '닫기', '', ''
