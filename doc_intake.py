@@ -1,7 +1,7 @@
 """doc_intake.py — 받은 공문(.odt)에서 필요한 것만 읽어 업무로 정리한다 (UI · DB · 인터넷 없음).
 
   읽는 것  : 제목, 본문(「끝.」까지), 시행 번호(회신할 때 쓰는 관련번호), 맨 위 기관 이름
-  버리는 것: 수신자, 발신명의, 결재 · 협조자 이름, 접수 번호(파일 이름과 같은지만 봄), 주소, 전화, 전자우편, 문서 속성(작성자 등)
+  버리는 것: 수신자, 발신명의, 결재 · 협조자 이름, 접수 번호(적혀 있는지만 봄), 주소, 전화, 전자우편, 문서 속성(작성자 등)
             → read_official()이 끝나는 순간 사라진다. 돌려주는 값 · 오류 글 · 기록 어디에도 넣지 않는다.
   붙임의 글은 attach_read.py가 읽고 intake_items.py가 「낼 것」 줄만 남긴 뒤 버린다.
 
@@ -37,7 +37,7 @@ class Official:
     end_found: bool = True                     # 본문 끝(「끝.」 또는 시행 줄)을 찾았는지
     no_quote: str = ''                         # 관련번호의 근거: 시행 줄에서 번호 · 날짜까지만 (접수번호 앞에서 끊음)
     draft: bool = False                        # 시행일이 비어 있음 = 받은 공문이 아니라 우리 학교 기안
-    receipt_ok: object = None                  # 접수번호가 파일 이름 앞과 같은지 (True · False · 접수번호가 없으면 None). 번호 자체는 버린다
+    received: bool = False                     # 접수번호가 적혀 있는지 (받은 공문). 번호 자체는 버린다
 
 
 _SKIP = {'annotation', 'annotation-end', 'tracked-changes', 'note', 'sequence-decls', 'forms', 'title', 'desc'}
@@ -234,17 +234,14 @@ def cut_official(lines, extra=()) -> Official:
                     draft=issued is None and any(re.match(r'\s*시\s*행\s.*-', l) for l in tail))
 
 
-def _receipt_ok(lines, path):
-    """접수 줄의 「학교-번호」가 파일 이름 맨 앞과 같은지."""
-    from doc_folder import prefix_of
-    want = prefix_of(path)
-    m = re.search(r'접\s*수\s+([^\n\d(]{2,40}?)\s*-\s*([A-Za-z]?\d+)', '\n'.join(lines).replace('\t', ' '))
-    return re.sub(r'\s', '', m.group(1)) + '-' + m.group(2) == want if want and m else None
+def _received(lines):
+    """접수번호가 적혀 있는지 (받은 공문). 파일 이름의 번호와는 견주지 않는다."""
+    return bool(re.search(r'접\s*수\s+[^\n\d(]{2,40}?\s*-\s*[A-Za-z]?\d', '\n'.join(lines).replace('\t', ' ')))
 
 
 def read_official(path) -> Official:
     lines, extra = _odt_lines(path)
-    return replace(cut_official(lines, extra), receipt_ok=_receipt_ok(list(lines) + list(extra), path))
+    return replace(cut_official(lines, extra), received=_received(list(lines) + list(extra)))
 
 
 # ── 2. 날짜 읽기 ───────────────────────────────────────────────

@@ -65,12 +65,12 @@ def test_load_checks_number_and_own(tmp_path):
     form = make_odt(tmp_path / f'{S}-10_붙임 서식.odt', ['P:신청서'])
     none = lambda fs: {}
     e, = F.load(F.Group(S + '-10', [form, ok]), none)
-    assert e.path == ok and e.files == [form] and e.doc.receipt_ok is True and not e.own
+    assert e.path == ok and e.files == [form] and e.doc.received and not e.own
     e, = F.load(F.Group(S + '-11', [bad]), none)
-    assert e.doc.receipt_ok is False and '99' not in repr(e.doc)      # 접수번호 자체는 남기지 않는다
+    assert e.doc.received and not e.own and '99' not in repr(e.doc)      # 번호가 달라도 괜찮고, 접수번호 자체는 남기지 않는다
     mine = make_odt(tmp_path / f'{S}-12_본문.odt', [l.replace('학교교육과-1234', f'{S}-12').split(' 접수 ')[0] for l in DOC])
     e, = F.load(F.Group(S + '-12', [mine]), none)
-    assert e.own and e.doc.receipt_ok is None
+    assert e.own and not e.doc.received
     e, = F.load(F.Group(S + '-13', [put(tmp_path, S + '-13.odt')]), none)
     assert e.error
 

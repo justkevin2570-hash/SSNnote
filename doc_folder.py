@@ -192,7 +192,7 @@ def load(g: Group, read_all, done_dir='') -> list:
         for it in plan.items:                  # 낼 기한이 없는 안내 공문은 업무로 넣지 않는 것이 기본
             if not it.when and not it.pick:
                 it.checked = False
-        own = doc.draft or bool(pre) and doc.receipt_ok is None and re.sub(r'\s|\(.*', '', doc.doc_no) == pre
+        own = doc.draft or bool(pre) and not doc.received and re.sub(r'\s|\(.*', '', doc.doc_no) == pre
         out.append(Entry(pre, path, files, doc, r, plan, own=own, loose=loose if i == 0 else []))
     if done_dir:
         old = {prefix_of(p) for p in _listdir(done_dir)}

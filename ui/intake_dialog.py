@@ -547,7 +547,6 @@ class IntakePane(QWidget):
         dup = db.tasks_with_related_no(r.doc_no)
         self.dup = bool(dup) or self.entry.done_before
         self.hold = self.dup or self.entry.own           # 업무로 넣지 않는 것이 기본
-        self.receipt_bad = self.entry.doc.receipt_ok is False
         main = [it for it in p.items if not it.event]
         events = [it for it in p.items if it.event]
         solo = len(main) == 1
@@ -559,10 +558,6 @@ class IntakePane(QWidget):
         if self.entry.own:
             c = _Card('우리 학교에서 쓴 공문 같아요', ask=True)
             c.note('받은 공문이 아니어서 파일만 정리하면 돼요')
-            cards.append(c)
-        if self.receipt_bad:
-            c = _Card('파일 이름의 번호를 확인해 주세요', ask=True)
-            c.note('파일 이름 맨 앞의 번호와 공문에 적힌 접수번호가 달라요. 다른 공문의 파일이 섞였을 수 있어요')
             cards.append(c)
         if p.unread or not r.attach_ok:                  # 붙임은 문제가 있을 때만 알린다
             c = _Card('붙임을 확인해 주세요', ask=True)
@@ -738,7 +733,7 @@ class IntakePane(QWidget):
 
     def doubts(self):
         """넣을 것 가운데 앱이 확신하지 못하는 것의 수."""
-        return sum(not (r.item.sure or r.touched or r.item.event or r.item.pick) for r in self.chosen()) + self.receipt_bad
+        return sum(not (r.item.sure or r.touched or r.item.event or r.item.pick) for r in self.chosen())
 
     def kind(self):
         """목록 차례: 0 날짜 등을 골라야 함 · 1 바로 넣을 수 있음 · 2 업무로 넣지 않음."""
