@@ -520,3 +520,66 @@ def test_no_needless_words(win, tmp_path):  # noqa: F811
     assert proof.isVisible() and proof.snip.body.text()
     proof.btn.click()
     assert proof.isHidden()
+
+
+def _texts(d):
+    from PyQt5.QtWidgets import QLabel, QLineEdit, QPushButton
+    return [x.text() for t in (QLabel, QLineEdit, QPushButton) for x in d.pane.findChildren(t) if x.isVisible()]
+
+
+def _with(lines):
+    at = next(i for i, l in enumerate(DOC) if l.startswith('P:2. '))
+    end = next(i for i, l in enumerate(DOC) if '교육지원청교육장' in l)
+    return DOC[:at] + lines + DOC[end:]
+
+
+def test_each_work_shows_its_own_place_once(win, tmp_path):  # noqa: F811
+    """업무마다 내는 곳이 다르면 업무 안에 한 줄씩, 아래의 「제출할 곳」 칸은 없다."""
+    w, app, db = win
+    official(tmp_path / '공문', 98, lines=_with([
+        'P:2. 다음과 같이 제출하여 주시기 바랍니다.', 'P:  가. 참석자 명단 제출', 'P:    1) 제출 기한: 2027. 1. 5.(화)', 'P:    2) 제출 방법: 아래 링크 접속 후 신청', 'P:  나. 편성표 제출',
+        'R:구분|제출 대상 (→ 제출처)|제출 내용|제출방법|제출 기한', 'R:2차 제출|고등학교 (→담당 컨설턴트)|◦ 편성표 수정본|업무메일 제출|2027. 1. 8.(금)',
+        'R:최종 제출|고등학교 (→학교교육과)|◦ 편성표 최종본|공문 제출|2027. 1. 29.(금)', 'P:끝.']))
+    d = _press(w, app)
+    app.processEvents()
+    seen = _texts(d)
+    assert '제출할 곳' not in seen and '링크로 신청' in seen and '·  업무메일' in seen and '·  공문' in seen
+    a, b, c = d.pane.rows
+    assert a.dest is None and b.dest.text() == '담당 컨설턴트' and c.dest.text() == '○○교육지원청 학교교육과'
+    b.dest.setText('장학사')
+    d.btn_add.click()
+    app.processEvents()
+    notes = {t['name']: t['notes'] for t in db.get_tasks(w.window_id)}
+    pick = lambda k: next(v for n, v in notes.items() if k in n)
+    assert '제출할 곳' not in pick('명단') and '제출할 곳: 장학사\n제출방법: 업무메일' in pick('수정본') and '제출할 곳: ○○교육지원청 학교교육과' in pick('최종본')
+
+
+def test_choose_between_two_departments(win, tmp_path):  # noqa: F811
+    """고르기 전에는 버튼만, 고른 뒤에는 고른 곳만. [바꾸기]로 다시 고른다. 고른 것을 기억하지 않는다."""
+    from PyQt5.QtWidgets import QPushButton
+    w, app, db = win
+    for n in (98, 99):
+        official(tmp_path / '공문', n, lines=_with([
+            'P:2. 현황을 제출하여 주시기 바랍니다.', 'P:  나. 제출 기한 및 제출처', 'P:    1) 공립 고등학교 → 교육과정과: 2027. 1. 8.(금)까지', 'P:    2) 사립 고등학교 → 행정과: 2027. 1. 8.(금)까지  끝.']))
+    d = _press(w, app)
+    app.processEvents()
+    btn = lambda t: next(b for b in d.pane.findChildren(QPushButton) if b.text() == t)
+    seen = _texts(d)
+    assert '공립 → 교육과정과' in seen and '사립 → 행정과' in seen and not any('○○교육지원청 교육과정과' in t for t in seen) and not d.btn_add.isEnabled()
+    btn('공립 → 교육과정과').click()
+    app.processEvents()
+    seen = _texts(d)
+    assert '○○교육지원청 교육과정과' in seen and not any('→' in t for t in seen) and d.btn_add.isEnabled()
+    btn('바꾸기').click()
+    assert not d.btn_add.isEnabled() and btn('사립 → 행정과').isVisible()
+    btn('사립 → 행정과').click()
+    first = d.pane
+    d.btn_add.click()
+    for _ in range(60):
+        app.processEvents()
+        if d.pane is not first:
+            break
+        import time
+        time.sleep(.02)
+    assert any('제출할 곳: ○○교육지원청 행정과' in t['notes'] for t in db.get_tasks(w.window_id))
+    assert d.pane is not first and not d.btn_add.isEnabled()

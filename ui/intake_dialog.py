@@ -126,6 +126,16 @@ class _NameEdit(QPlainTextEdit):
         e.ignore()
 
 
+def _online(how):
+    """링크 등에서 바로 적어 내는 것 (따로 보낼 곳이 없다)."""
+    return bool(re.search(r'링크|QR|구글|설문', how)) and '공문' not in how
+
+
+def _how(how):
+    """'아래 링크 접속 또는 QR 코드 스캔 후 신청' → '링크로 신청'."""
+    return ('링크로 신청' if '신청' in how else '링크로 제출') if _online(how) and re.search('링크|QR', how) else how
+
+
 def _link(text, size=10.5, color=None):
     b = QPushButton(text)
     b.setAutoDefault(False)
@@ -322,7 +332,7 @@ def _breakable(name):
 class ItemRow(QWidget):
     """낼 것 하나. solo(하나뿐)면 이름은 창 제목 자리에, 제출할 파일은 정리표의 제 칸에 놓인다."""
 
-    def __init__(self, item, changed, editing=False, submits=(), solo=False):
+    def __init__(self, item, changed, editing=False, submits=(), solo=False, place=None):
         super().__init__()
         self.item, self._changed, self.solo = item, changed, solo
         self.submits = list(submits)
@@ -361,9 +371,22 @@ class ItemRow(QWidget):
         v.addWidget(self.why)
         if self.proof:
             v.addWidget(self.proof)
-        via = [f'{k}: {t}' for k, t in (('제출할 곳', item.dest), ('제출방법', item.how)) if t and t != '공문']
-        if via:                                          # 이것만 따로 내는 곳 · 방법
-            v.addWidget(_label('  ·  '.join(via), 10.5, P.TEXT2))
+        self.dest = None                                 # 업무마다 내는 곳이 다를 때만: 내는 곳 · 방법 한 줄 (눌러서 고친다)
+        how = _how(item.how)
+        if place:
+            self.dest = _edit(place, 11.5, QFont.Medium)
+            fit = lambda *_: self.dest.setFixedWidth(min(px(380), max(px(60), QFontMetrics(self.dest.font()).horizontalAdvance(self.dest.text()) + px(6))))
+            self.dest.textChanged.connect(fit)
+            fit()
+            h = QHBoxLayout()
+            h.setSpacing(0)
+            h.addWidget(self.dest)
+            if how:
+                h.addWidget(_label('·  ' + how, 11.5, P.TEXT, QFont.Medium, wrap=False))
+            h.addStretch()
+            v.addLayout(h)
+        elif how and how != '공문':
+            v.addWidget(_label(how, 11.5, P.TEXT, QFont.Medium))
         self.files = QWidget()                           # 제출할 파일: 받은 서식은 눌러서 바로 연다
         fv = QVBoxLayout(self.files)
         fv.setContentsMargins(0, 0 if solo else px(4), 0, 0)
@@ -489,7 +512,7 @@ class IntakePane(QWidget):
         super().__init__()
         self.entry, self._window_id = entry, window_id
         self._r, self._path, self._files, self._plan = entry.result, entry.path, list(entry.files), entry.plan
-        self._dest_known = not (self._plan.dest_state == 'ask' and self._r.dest_options and any(i.when for i in self._plan.items))
+        self._dest_known = True
         self.title = self._r.tasks[0].name               # 연도를 빼기 전 이름
         self.rows = []
         self._built = False
@@ -550,6 +573,10 @@ class IntakePane(QWidget):
         events = [it for it in p.items if it.event]
         solo = len(main) == 1
         self.info = not any(it.when or it.pick for it in main)       # 낼 것이 없는 안내 공문
+
+        self._choose = p.dest_state == 'ask' and len(r.dest_options) > 1 and not self.info      # 보기 가운데 하나를 골라야 함
+        self._dest_known = not self._choose
+        self._split = not solo and not self._choose and any(it.dest for it in main)             # 업무마다 내는 곳이 다름
 
         cards = []
         if self.dup:
@@ -621,15 +648,33 @@ class IntakePane(QWidget):
         self.ed_dest = _edit(r.dest)
         self.ed_dest.setPlaceholderText('없으면 비워 두세요')
         self.ed_dest.textEdited.connect(lambda *_: self._set_dest(None))
-        sec = self._row('제출할 곳' if need else '보낸 곳', _beside(self.ed_dest, proof := _Proof(p.dest_ev) if p.dest_ev else None))
-        self.dest_why = _label(p.dest_why, 10.5, P.ASK if p.dest_state == 'ask' else P.MUTED)
-        self.dest_why.setVisible(need and p.dest_state == 'ask' and bool(p.dest_why))
+        proof = _Proof(p.dest_ev) if p.dest_ev else None
+        value = _beside(self.ed_dest, None if self._choose else proof)
+        sec = self._row('제출할 곳' if need else '보낸 곳', value)
+        sec.setVisible(not self._split)
+        self.dest_why = _label(p.dest_why, 10.5, P.ASK)
+        self.dest_why.setVisible(need and p.dest_state == 'ask' and not self._choose and bool(p.dest_why))
         sec.box.addWidget(self.dest_why)
-        for name in r.dest_options:
-            b = _button(name)
-            b.setFont(_ui_font(10.5, QFont.DemiBold))
-            b.clicked.connect(lambda _, n=name: self._set_dest(n))
-            sec.box.addWidget(b, 0, Qt.AlignLeft)
+        self._pick_box, self._dest_box = None, value
+        if self._choose:                                 # 고르기 전에는 버튼만, 고른 뒤에는 고른 곳만
+            self._pick_box = QWidget()
+            g = QGridLayout(self._pick_box)
+            g.setContentsMargins(0, 0, 0, 0)
+            g.setSpacing(px(8))
+            tall = sum(map(len, r.dest_labels)) > 30     # 이름이 길면 아래로 놓는다
+            for i, (name, text) in enumerate(zip(r.dest_options, r.dest_labels)):
+                b = _button(text)
+                b.setFont(_ui_font(10.5, QFont.DemiBold))
+                b.clicked.connect(lambda _, n=name: self._set_dest(n))
+                g.addWidget(b, i if tall else 0, 0 if tall else i, Qt.AlignLeft)
+            g.setColumnStretch(len(r.dest_options), 1)
+            if proof:
+                g.addWidget(proof.btn, 0, len(r.dest_options) + 1, Qt.AlignRight | Qt.AlignVCenter)
+            sec.box.addWidget(self._pick_box)
+            b = _link('바꾸기')
+            b.clicked.connect(self._again)
+            value.layout().addWidget(b, 0, Qt.AlignVCenter)
+            value.hide()
         if proof:
             sec.box.addWidget(proof)
 
@@ -676,7 +721,8 @@ class IntakePane(QWidget):
 
     def _add_row(self, item, box=None, editing=False, solo=False):
         import intake_items
-        row = ItemRow(item, self._sync, editing, intake_items.submits_for(item, self._plan), solo)
+        place = item.dest or ('' if _online(item.how) else self._r.dest) if self._split and not item.event else None
+        row = ItemRow(item, self._sync, editing, intake_items.submits_for(item, self._plan), solo, place)
         self.rows.append(row)
         (box if box is not None else self._items_box).addWidget(row)
         return row
@@ -710,6 +756,16 @@ class IntakePane(QWidget):
             self.ed_dest.setText(name)
         self._dest_known = True
         self.dest_why.hide()
+        if self._pick_box:
+            self._pick_box.hide()
+            self._dest_box.show()
+        self._sync()
+
+    def _again(self):
+        """[바꾸기]: 제출할 곳을 다시 고른다."""
+        self._dest_known = False
+        self._dest_box.hide()
+        self._pick_box.show()
         self._sync()
 
     def chosen(self):
@@ -794,7 +850,7 @@ class IntakePane(QWidget):
                 it = row.item
                 name, it.name = row.name.text().strip(), row.full_name()
                 note = []
-                to = it.dest or dest
+                to = row.dest.text().strip() if row.dest else '' if self._split and not it.event or _online(it.how) else dest
                 if to and (self.info or it.when and not it.event):
                     note.append(f"{'보낸 곳' if self.info else '제출할 곳'}: {to}")
                 how = it.how or (self._r.method if i == 0 and it.submits is None else '')

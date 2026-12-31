@@ -588,6 +588,7 @@ class Result:
     dest_note: str = ''                        # 어디를 보고 정했는지
     dest_sure: bool = False
     dest_options: list = field(default_factory=list)
+    dest_labels: list = field(default_factory=list)      # 보기마다 버튼에 적을 말 ('공립 → 중등교육과')
     dest_line: int = -1
     method: str = ''
     tasks: list = field(default_factory=list)
@@ -894,6 +895,7 @@ def analyze(doc: Official, files=(), school='') -> Result:
         dest, dsure, dnote, dopts, dline = f'{doc.org} {dcell[1]}', True, '표의 우리 학교 줄에 적혀 있어요', [], dcell[0]
     elif dcell and '교육지원청' in dcell[1]:
         dest, dsure, dnote, dopts, dline = re.sub(r'[(（]\s*소속\s*[)）]\s*', '', dcell[1]), False, '소속 교육지원청에 내는 공문이에요', [], dcell[0]
+    labels = []
     arrows = []                                # '1) 공립 고등학교 → 중등교육과: 11. 18.까지'
     for f in found:
         m = None if f.event else _ARROW.match(_MARK.sub('', view.split('\n')[f.line], count=1))
@@ -902,6 +904,7 @@ def analyze(doc: Official, files=(), school='') -> Result:
     if doc.org and len({a[1] for a in arrows}) > 1:
         dest, dsure, dnote, dline = f'{doc.org} {arrows[0][1]}', False, ' · '.join(f'{a} → {b}' for a, b, _ in arrows), arrows[0][2]
         dopts = [f'{doc.org} {b}' for _, b, _ in arrows]
+        labels = [f"{re.sub(r'(?<=[가-힣]) *(?:고등|중|초등)?학교$', '', a) or a} → {b}" for a, b, _ in arrows]
     m = re.search(r'(?:제\s*출|회\s*신|신\s*청|접\s*수|참\s*여)\s*방\s*법\s*[:：\t]\s*([^\n\t·]{2,90})', doc.body)
     name = task_name(doc.title)
     tasks = [Task(name, best.when if best else '', bool(best) or not sure, best.line if best else -1)]
@@ -920,7 +923,7 @@ def analyze(doc: Official, files=(), school='') -> Result:
     names = attachment_names(doc.body)
     aok, anote = check_attachments(names, list(files))
     return Result(title=doc.title, doc_no=doc.doc_no, body=doc.body, deadline=best, sure=sure, ask=ask, options=options,
-                  dest=dest, dest_note=dnote, dest_sure=dsure, dest_options=dopts, dest_line=dline,
+                  dest=dest, dest_note=dnote, dest_sure=dsure, dest_options=dopts, dest_labels=labels or list(dopts), dest_line=dline,
                   method=re.sub(r'\s+', ' ', m.group(1)).strip() if m else '', tasks=tasks,
                   attach_names=names, attach_note=anote, attach_ok=aok, end_found=doc.end_found, draft=doc.draft,
                   view=view, level=level_of(school), school=school if level_of(school) else '', ours=ours, form_nos=mine if drop else set(), form_drop=drop)
