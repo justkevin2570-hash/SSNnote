@@ -1304,7 +1304,7 @@ class MemoWindow(QMainWindow):
         """공문 처리 소개 영상 (ui/intro_video.py). 여기서 보면 시작할 때 다시 묻지 않는다."""
         from ui import intro_video
         if intro_video.play(self):
-            intro_video.mark_asked()
+            intro_video.dismiss(self._task_list_window())
 
     def focus_add_task(self):
         """Alt+N · 빠른 찾기: 업무 목록 창을 앞으로 띄우고 「＋ 업무 추가」 칸에 커서를 둔다."""

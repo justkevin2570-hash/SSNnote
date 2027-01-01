@@ -1,21 +1,19 @@
-"""ui/intro_video.py — 공문 처리 소개 영상: 한 번만 물어보는 카드 · 영상 열기.
+"""ui/intro_video.py — 공문 처리 소개 영상: 업무 목록 위 한 줄로 물어보기 · 영상 열기.
 
-- PC마다 한 번 (db 설정 'intro_video_asked'). 보든 안 보든 다시 묻지 않는다.
+- PC마다 한 번 (db 설정 'intro_video_asked'). [영상 보기]나 ✕를 누를 때까지 한 줄이 남아 있고, 누르면 다시 묻지 않는다.
   다시 보기: 「…」 → 도움말 → 공문 처리 소개 영상.
 - 환영 인사 · 첫 사용 안내 · 오늘 한눈에 보기가 떠 있으면 닫힐 때까지 기다린다.
 - 영상은 앱에 들어 있고 (인터넷 없이) Windows의 영상 재생기로 연다.
 """
 import os
 
-from PyQt5.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl
-from PyQt5.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPixmap, QPolygonF
-from PyQt5.QtWidgets import (QAbstractButton, QApplication, QDialog, QHBoxLayout, QLabel, QMessageBox,
-                             QSizePolicy, QVBoxLayout)
+from PyQt5.QtCore import QSize, Qt, QTimer, QUrl
+from PyQt5.QtGui import QDesktopServices, QFont, QPixmap
+from PyQt5.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton
 
 from .common import _base_path, px
 
 ASKED_KEY = 'intro_video_asked'
-LENGTH = '1분 10초'
 _DIR = os.path.join(_base_path(), 'assets', 'intro')
 VIDEO = os.path.join(_DIR, '공문처리_소개.mp4')
 PICTURE = os.path.join(_DIR, '첫장면.jpg')
@@ -45,128 +43,86 @@ def play(parent=None) -> bool:
     return False
 
 
-class _Picture(QAbstractButton):
-    """영상 첫 장면 + ▶ + 길이. 누르면 영상을 연다."""
+class AskBar(QFrame):
+    """업무 목록 위 한 줄: [그림] 공문 처리, 영상으로 볼까요?  [영상 보기] ✕"""
 
-    def __init__(self, radius, parent=None):
-        super().__init__(parent)
-        self._pix, self._radius = QPixmap(PICTURE), radius
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.NoFocus)
-        self.setAccessibleName('영상 보기')
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+    def __init__(self, win):
+        super().__init__(win.content)
+        from .calendar_view import _primary_button, _ui_font
+        self._win = win
+        self.setObjectName('IntroBar')
+        self.setStyleSheet('#IntroBar { background: rgba(255, 255, 255, 190); border: none;'
+                           f' border-bottom: 1px solid {getattr(win, "_sep_color", "rgba(0, 0, 0, 40)")}; }}')
+        h = QHBoxLayout(self)
+        h.setContentsMargins(px(12), px(8), px(8), px(8))
+        h.setSpacing(px(10))
+        self.text = QLabel('공문 처리, 영상으로 볼까요?', self)
+        self.text.setFont(_ui_font(10.5, QFont.DemiBold))
+        self.text.setWordWrap(True)                          # 좁은 창에서는 두 줄로
+        self.text.setStyleSheet('color: #2b2925; background: transparent;')
+        self.btn_yes = _primary_button('영상 보기')
+        self.btn_yes.setStyleSheet(self.btn_yes.styleSheet() + 'QPushButton:focus { outline: none; }')
+        self.btn_yes.clicked.connect(self._yes)
+        self.btn_no = QPushButton('✕', self)
+        self.btn_no.setFont(_ui_font(10))
+        self.btn_no.setToolTip('안 볼래요')
+        self.btn_no.setAccessibleName('안 볼래요')
+        self.btn_no.setCursor(Qt.PointingHandCursor)
+        side = round(self.btn_no.fontMetrics().height() * 1.6)
+        self.btn_no.setFixedSize(side, side)
+        self.btn_no.setStyleSheet('QPushButton { border: none; background: transparent; color: #6b6558; padding: 0; outline: none;'
+                                  f' border-radius: {side // 4}px; }}'
+                                  'QPushButton:hover { background: rgba(0, 0, 0, 24); }')
+        self.btn_no.clicked.connect(self._no)
+        self.picture = QLabel(self)
+        high = round(self.btn_yes.sizeHint().height() * 1.1)
+        ratio = self.devicePixelRatioF()
+        pix = QPixmap(PICTURE).scaledToHeight(round(high * ratio), Qt.SmoothTransformation)
+        pix.setDevicePixelRatio(ratio)
+        self.picture.setPixmap(pix)
+        self.picture.setFixedSize(round(high * 16 / 9), high)
+        self.picture.setCursor(Qt.PointingHandCursor)
+        self.picture.mousePressEvent = lambda e: self._yes()
+        for w in (self.picture, self.text, self.btn_yes, self.btn_no):
+            h.addWidget(w, 1 if w is self.text else 0)
+        for b in (self.btn_yes, self.btn_no):
+            b.setFocusPolicy(Qt.NoFocus)                     # 업무를 쓰던 커서를 빼앗지 않는다
 
-    def sizeHint(self):
-        w = self.window().picture_width() if hasattr(self.window(), 'picture_width') else px(400)
-        return QSize(w, round(w * 9 / 16))
+    def minimumSizeHint(self):
+        return QSize(0, super().minimumSizeHint().height())  # 업무창을 좁히는 것을 막지 않는다
 
-    def paintEvent(self, _e):
-        from .calendar_view import P, _ui_font
-        w, h, r = self.width(), self.height(), self._radius
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        top = QPainterPath()                                 # 위쪽 모서리만 둥글게
-        top.setFillRule(Qt.WindingFill)
-        top.addRoundedRect(QRectF(0, 0, w, h), r, r)
-        top.addRect(QRectF(0, h / 2, w, h / 2))
-        p.setClipPath(top)
-        if not self._pix.isNull():
-            ratio = self.devicePixelRatioF()
-            pix = self._pix.scaled(round(w * ratio), round(h * ratio), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-            pix.setDevicePixelRatio(ratio)
-            p.drawPixmap(0, 0, pix)
-        dark = QColor(P.TEXT)
-        dark.setAlphaF(.95 if self.underMouse() else .85)
-        p.setPen(Qt.NoPen)
-        p.setBrush(dark)
-        c, d = QPointF(w / 2, h / 2), h * .15                 # ▶ 동그라미
-        p.drawEllipse(c, d, d)
-        f = _ui_font(9, QFont.DemiBold)
-        p.setFont(f)
-        fm = p.fontMetrics()
-        gap = fm.height() * .4
-        tag = QRectF(0, 0, fm.horizontalAdvance(LENGTH) + gap * 2, fm.height() + gap)
-        tag.moveBottomRight(QPointF(w - gap * 1.5, h - gap * 1.5))
-        p.drawRoundedRect(tag, gap * .7, gap * .7)
-        p.setBrush(Qt.white)
-        p.drawPolygon(QPolygonF([c + QPointF(-d * .28, -d * .42), c + QPointF(d * .46, 0), c + QPointF(-d * .28, d * .42)]))
-        p.setPen(Qt.white)
-        p.drawText(tag, Qt.AlignCenter, LENGTH)
-        p.end()
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        need = (self.picture.width() + self.btn_yes.sizeHint().width() + self.btn_no.width()
+                + self.text.fontMetrics().horizontalAdvance(self.text.text()) + px(54))
+        self.picture.setVisible(self.width() >= need)        # 좁으면 글이 먼저
 
-    def enterEvent(self, e):
-        self.update()
-        super().enterEvent(e)
+    def _yes(self):
+        win = self._win
+        dismiss(win)
+        play(win)
 
-    leaveEvent = enterEvent
+    def _no(self):
+        dismiss(self._win)
 
 
-class AskCard(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
-        from .calendar_view import _ghost_button, _primary_button, _ui_font
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setAttribute(Qt.WA_DeleteOnClose)
-        self.setWindowTitle('공문 처리 소개 영상')
-        self._radius = px(12)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(1, 1, 1, 1)                     # 테두리 자리
-        v.setSpacing(0)
-        v.setSizeConstraint(QVBoxLayout.SetFixedSize)
-        self.picture = _Picture(self._radius, self)
-        self.picture.clicked.connect(self.accept)
-        v.addWidget(self.picture)
-        body = QVBoxLayout()
-        body.setContentsMargins(px(22), px(20), px(22), px(22))
-        body.setSpacing(px(18))
-        title = QLabel('공문 처리, 영상으로 볼까요?', self)
-        title.setFont(_ui_font(13, QFont.Bold))
-        title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet('background: transparent;')
-        body.addWidget(title)
-        row = QHBoxLayout()
-        row.setSpacing(px(10))
-        self.btn_no, self.btn_yes = _ghost_button('안 볼래요'), _primary_button('영상 보기')
-        for b, slot in ((self.btn_no, self.reject), (self.btn_yes, self.accept)):
-            b.setFont(_ui_font(10.5, QFont.DemiBold))
-            b.setMinimumHeight(round(b.fontMetrics().height() * 2.3))
-            b.setStyleSheet(b.styleSheet() + 'QPushButton:focus { outline: none; }')
-            b.clicked.connect(slot)
-            row.addWidget(b, 1)
-        self.btn_yes.setDefault(True)
-        body.addLayout(row)
-        v.addLayout(body)
+def show_bar(win):
+    """업무 추가 칸 바로 아래, 업무 목록 위에 끼워 넣는다."""
+    bar = AskBar(win)
+    lay = win._sep_date.parentWidget().layout()
+    lay.insertWidget(lay.indexOf(win._sep_date) + 1, bar)
+    bar.show()
+    win._intro_bar = bar
+    return bar
 
-    def picture_width(self) -> int:
-        """업무창 크기와 상관없이 읽기 좋은 너비. 작은 화면에서는 화면에 맞춰 줄인다."""
-        scr = (self.parentWidget() or self).screen().availableGeometry()
-        return min(px(400), int(scr.width() * .6), int(scr.height() * .6))
 
-    def paintEvent(self, _e):
-        from .calendar_view import P
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QColor(P.LINE))
-        p.setBrush(QColor(P.SURFACE))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), self._radius, self._radius)
-        p.end()
-
-    def showEvent(self, e):
-        super().showEvent(e)
-        win = self.parentWidget()
-        if win is None:
-            return
-        self.adjustSize()
-        scr = win.screen().availableGeometry()
-        at = win.frameGeometry().center() - self.rect().center()
-        self.move(max(scr.left(), min(at.x(), scr.right() - self.width())),
-                  max(scr.top(), min(at.y(), scr.bottom() - self.height())))
-
-    def done(self, result):
-        mark_asked()
-        super().done(result)
-        if result == QDialog.Accepted:
-            play(self.parentWidget())
+def dismiss(win):
+    """대답했거나 도움말에서 이미 봤으면 한 줄을 치우고 다시 묻지 않는다."""
+    mark_asked()
+    bar, win._intro_bar = getattr(win, '_intro_bar', None), None
+    if bar is not None:
+        bar.hide()
+        bar.deleteLater()
 
 
 def _busy(win) -> bool:
@@ -175,7 +131,7 @@ def _busy(win) -> bool:
     from .dashboard_dialog import DashboardDialog
     if onboarding._ACTIVE or QApplication.activeModalWidget() or QApplication.activePopupWidget():
         return True
-    if not win.isVisible() or win.isMinimized():
+    if not win.isVisible() or win.isMinimized() or getattr(win, 'collapsed', False):
         return True
     return any(isinstance(w, DashboardDialog) and w.isVisible() for w in QApplication.topLevelWidgets())
 
@@ -194,8 +150,7 @@ def ask_when_free(win, first_ms=4000, every_ms=2000):
                 timer.stop()
             elif not _busy(win):
                 timer.stop()
-                win._intro_card = AskCard(win)
-                win._intro_card.show()
+                show_bar(win)
         except Exception as e:                               # 타이머에서 난 예외로 앱이 꺼지지 않게
             timer.stop()
             print(f'[intro_video] {e}')

@@ -179,6 +179,7 @@ def test_long_task_names_wrap_two_lines_when_big(env):
     ds = date.today().isoformat()
     db.add_task(wid, '방과후 강사 계약서 품의 및 예산 확인', ds)
     cal = _cal(app)
+    cal.resize(cal.width(), round(cal.height() * 1.25))                      # 여섯 줄짜리 달에도 두 줄이 들어갈 높이
 
     def btn():
         app.sendPostedEvents(None, QEvent.DeferredDelete)

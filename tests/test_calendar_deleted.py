@@ -49,7 +49,7 @@ def test_deleted_task_stays_gray_in_calendar(env):
     w._delete_task(next(t for t in db.get_tasks(w.window_id) if t['id'] == gone))   # 업무 목록에서 지우기
     cal = NativeCalendarDialog([w], None)
     from ui.common import px
-    cal.resize(px(900), px(700))
+    cal.resize(px(900), px(900))                                         # 여섯 줄짜리 달에도 두 개가 다 보이게
     cal.show()
     _APP.processEvents()
     cell = _cell(cal, ds)
