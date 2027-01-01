@@ -39,7 +39,6 @@ a = Analysis(
         ('assets/font/Jua-OFL.txt', 'assets/font'),
         ('assets/ic_fluent_star_emphasis_20_filled.svg', 'assets'),
         ('assets/icons.png', 'assets'),
-        ('assets/clip.png', 'assets'),
     ],
     hiddenimports=[
         'ui.motion',            # 함수 안에서 불러오는 화면 모듈도 빠짐없이 (급함 표시·메뉴 모양·받은 공문 칸)

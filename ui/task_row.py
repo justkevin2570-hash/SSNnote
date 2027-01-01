@@ -16,7 +16,7 @@ from db import (update_task,
                 set_task_priority, set_task_recurrence, get_task_notes, set_task_notes,
                 get_task_related_no, set_task_related_no,
                 get_task_attachments, set_task_attachments, get_task_submits, set_task_submits)
-from .common import _base_path, _svg_icon, MAT, mat_font, MI, mi_font, pr_font, note_font, note_scale, set_note_bold, themed_pixmap, px
+from .common import _base_path, _svg_icon, MAT, mat_font, MI, mi_font, pr_font, note_font, note_scale, set_note_bold, px
 from .dates import calc_dday
 from .widgets import AddDateButton, CustomCalendarWidget, DdayLabel, RotatedMenuButton
 from .dialogs import CustomRecurrenceDialog
@@ -219,19 +219,19 @@ class _NoteButton(QPushButton):
     업무 줄에 마우스를 올렸을 때만 옅은 연필 아이콘(메모 쓰기)으로 보인다.
     """
 
-    def __init__(self, scale=1.0, glyph_offset=4):
-        super().__init__()
+    ICON = 0.84                  # 업무 이름 한 줄 높이에 대한 아이콘 크기 (메모·붙임 공통)
+
+    def __init__(self, line_h: int, parent=None):
+        super().__init__(parent)
         self._accent       = current_accent()
         self._hovered      = False
         self._has_note     = False
         self._overdue      = False
         self._expanded     = False
         self._row_hover    = True     # 업무 줄에서는 TaskRow가 켜고 끈다 (그 밖의 곳에서는 늘 보임)
-        self._glyph_offset = glyph_offset
         self.setFlat(True)
-        sz = int(24 * scale)
-        self._icon_px = max(14, int(18 * scale))
-        self.setFixedSize(sz, sz)
+        self._icon_px = round(line_h * self.ICON)
+        self.setFixedSize(round(line_h * 1.05), line_h)
         self.setCursor(Qt.PointingHandCursor)
         self.setStyleSheet('QPushButton { border: none; background: transparent; padding: 0; }')
 
@@ -268,20 +268,45 @@ class _NoteButton(QPushButton):
             name, alpha = 'ph.note-pencil', 110
         else:
             return
-        if self._hovered:
-            color = QColor(self._accent)
-        else:
-            color = qcolor('#000000', alpha)
+        self._draw_icon(name, QColor(self._accent) if self._hovered else qcolor('#000000', alpha))
+
+    def _draw_icon(self, name, color, rotated=0):
         try:
             import qtawesome as qta
-            pm = qta.icon(name, color=color).pixmap(self._icon_px, self._icon_px)
+            pm = qta.icon(name, color=color, rotated=rotated).pixmap(self._icon_px, self._icon_px)
         except Exception:
             return
         p = QPainter(self)
-        x = (self.width() - self._icon_px) // 2
-        y = (self.height() - self._icon_px) // 2
-        p.drawPixmap(x, y, pm)
+        p.drawPixmap((self.height() - self._icon_px) // 2, (self.height() - self._icon_px) // 2, pm)
         p.end()
+
+
+class _AttachButton(_NoteButton):
+    """붙임파일 버튼: 메모 버튼과 같은 크기의 클립 아이콘 (둘 이상이면 옆에 개수)."""
+
+    def __init__(self, line_h: int, font: QFont, parent=None):
+        super().__init__(line_h, parent)
+        self._count = 0
+        self.setFont(font)
+
+    def set_count(self, n: int):
+        self._count = n
+        extra = self.fontMetrics().horizontalAdvance(f'{n} ') if n > 1 else 0
+        self.setFixedWidth(self.height() + extra)
+        self.update()
+
+    def paintEvent(self, e):
+        if self._hovered or self._expanded:
+            color = QColor(self._accent)
+        else:
+            color = qcolor('#000000', 140 if self._overdue else 215)
+        self._draw_icon('ph.paperclip-bold', color, rotated=-45)
+        if self._count > 1:
+            p = QPainter(self)
+            p.setPen(color)
+            p.drawText(self.rect().adjusted((self.height() + self._icon_px) // 2, 0, 0, 0),
+                       int(Qt.AlignVCenter | Qt.AlignLeft), str(self._count))
+            p.end()
 
 
 class _ElideButton(QPushButton):
@@ -640,7 +665,7 @@ class TaskRow(QWidget):
         self._dday_lbl = dday_lbl
         _has_note = bool(task.get('notes', '') or task.get('related_no', ''))
         self._overdue = overdue
-        self.btn_note = _NoteButton(scale=scale)
+        self.btn_note = _NoteButton(self._line1_h)
         self.btn_note.set_note_color(_has_note, overdue)
         self.btn_note.setToolTip('업무 메모 (펼치기/접기)')
         self.btn_note.clicked.connect(self._toggle_note)
@@ -648,23 +673,9 @@ class TaskRow(QWidget):
         self.btn_note.set_row_hover(False)
 
         # ── 붙임파일 버튼 (클립 아이콘) ─────────────────────────
-        self.btn_attach = QPushButton(self)
-        self.btn_attach.setCursor(Qt.PointingHandCursor)
+        self.btn_attach = _AttachButton(self._line1_h, pr_font(round(11 * scale)), self)
+        self.btn_attach.set_note_color(False, overdue)
         self.btn_attach.setToolTip('붙임파일 · 관련번호 · 메모 (펼치기/접기)')
-        self.btn_attach.setFlat(True)
-        self.btn_attach.setFixedSize(round(19 * scale), round(19 * scale))
-        self.btn_attach.setFont(pr_font(round(11 * scale)))
-        self.btn_attach.setStyleSheet(
-            f'QPushButton {{ border: none; color: {tct("#555555")}; background: transparent; padding: 0; }}'
-            f'QPushButton:pressed {{ color: {self._accent}; }}'
-        )
-        _att_icon = os.path.join(_base_path(), 'assets', 'clip.png')
-        self._attach_icon_ok = os.path.exists(_att_icon)
-        if self._attach_icon_ok:
-            self.btn_attach.setIcon(QIcon(themed_pixmap(_att_icon)))
-            self.btn_attach.setIconSize(QSize(round(15 * scale), round(15 * scale)))
-        else:
-            self.btn_attach.setText('📎')
         self.btn_attach.clicked.connect(self._toggle_note)     # ▼와 똑같이 전체를 펼치고 접는다
         self.btn_attach.hide()
 
@@ -1385,22 +1396,8 @@ class TaskRow(QWidget):
         if n == 0:
             self.btn_attach.hide()
         else:
-            if getattr(self, '_attach_icon_ok', False):
-                # 아이콘 모드: 개수는 숫자 텍스트로, 버튼 폭을 숫자만큼 넓힘
-                self.btn_attach.setText(str(n) if n > 1 else '')
-                if n > 1:
-                    fm = self.btn_attach.fontMetrics()
-                    w = fm.horizontalAdvance(str(n)) + round(19 * self._scale)
-                    self.btn_attach.setFixedSize(max(round(19 * self._scale), w),
-                                                 round(19 * self._scale))
-            else:
-                self.btn_attach.setText('📎' if n == 1 else f'📎{n}')
-                self.btn_attach.setFixedSize(round(19 * self._scale), round(19 * self._scale))
-            accent = f'QPushButton {{ border: none; color: {self._accent}; background: transparent; padding: 0; }}' \
-                     f'QPushButton:pressed {{ color: {self._accent}; }}' if self._attach_expanded else \
-                     f'QPushButton {{ border: none; color: {tct("#555555")}; background: transparent; padding: 0; }}' \
-                     f'QPushButton:pressed {{ color: {self._accent}; }}'
-            self.btn_attach.setStyleSheet(accent)
+            self.btn_attach.set_count(n)
+            self.btn_attach.set_expanded(self._attach_expanded)
             self.btn_attach.show()
 
     def _attach_area_height(self) -> int:
