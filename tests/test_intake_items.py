@@ -115,9 +115,9 @@ def test_mask_contacts():
 def test_draft_text():
     import doc_format
     d = M.make_draft('2027년 동아리 운영 신청', '체육과-1(2027. 4. 1.)', ['신청서', '계획서'])
-    assert d['body'] == ('1. 관련: 체육과-1(2027. 4. 1.)\n2. 2027년 동아리 운영을 붙임과 같이 신청하고자 합니다.\n\n'
+    assert d['body'] == ('1. 관련: 체육과-1(2027. 4. 1.)\n2. 2027년 동아리 운영을 붙임과 같이 신청합니다.\n\n'
                          '붙임  1. 신청서 1부.\n      2. 계획서 1부.  끝.') and not doc_format.check(d['body'])
-    assert M.make_draft('강사 채용 및 채용 결과 보고')['body'].count('채용 결과를 붙임과 같이 보고하고자') == 1
+    assert M.make_draft('강사 채용 및 채용 결과 보고')['body'].count('채용 결과를 붙임과 같이 보고합니다') == 1
     assert M.make_draft('교원 현황 (1차)')['title'] == '교원 현황 제출 (1차)'
 
 

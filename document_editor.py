@@ -522,7 +522,7 @@ def _base_template(title: str, doc_type: str, ref: str = '', attach_count: int =
         attach_block = _make_attach_block(f"{attach} 가정통신문 1부", attach_count)
         body = (
             f"{ref_line}"
-            f"2. {title}{josa} 붙임과 같이 발송하고자 합니다.\n"
+            f"2. {title}{josa} 붙임과 같이 발송합니다.\n"
         )
         return body + ("\n" + attach_block if attach_block else "")
     elif doc_type == 'submit':
@@ -531,14 +531,14 @@ def _base_template(title: str, doc_type: str, ref: str = '', attach_count: int =
         attach_block = _make_attach_block(f"{attach_word} 1부", attach_count)
         body = (
             f"{ref_line}"
-            f"2. {attach_word}{josa_submit} 붙임과 같이 제출하고자 합니다.\n"
+            f"2. {attach_word}{josa_submit} 붙임과 같이 제출합니다.\n"
         )
         return body + ("\n" + attach_block if attach_block else "")
     elif doc_type == 'recruit_announce':
         attach = re.sub(r'\s*(채용\s*계획\s*(재)?공고(\(.+?\))?|공고(\(.+?\))?)$', '', subject).strip()
         return (
             f"{ref_line}"
-            f"2. {title}{josa} 다음과 같이 공고하고자 합니다.\n"
+            f"2. {title}{josa} 다음과 같이 공고합니다.\n"
             "  가. 채용예정인원 및 과목:\n"
             "      구분 | 채용 과목 | 선발예정 인원 | 채용기간 | 비고\n\n"
             "  나. 접수기간: \n"
@@ -552,7 +552,7 @@ def _base_template(title: str, doc_type: str, ref: str = '', attach_count: int =
     elif doc_type == 'recruit_result':
         return (
             f"{ref_line}"
-            f"2. {title}{josa} 다음과 같이 채용하고자 합니다.\n"
+            f"2. {title}{josa} 다음과 같이 채용합니다.\n"
             "  가. 채용 대상자:\n"
             "      연번 | 학교명 | 성명 | 생년월일 | 자격증 | 운용요일 | 비고\n\n"
             "  나. 강사 채용 기간: \n"
@@ -566,7 +566,7 @@ def _base_template(title: str, doc_type: str, ref: str = '', attach_count: int =
     elif doc_type == 'purchase':
         return (
             f"{ref_line}"
-            f"2. {title}{josa} 다음과 같이 지출하고자 합니다.\n"
+            f"2. {title}{josa} 다음과 같이 지출합니다.\n"
             "  가. 일시: \n"
             "  나. 장소: \n"
             "  다. 대상: \n"
@@ -579,7 +579,7 @@ def _base_template(title: str, doc_type: str, ref: str = '', attach_count: int =
         attach_block = _make_attach_block(f"{attach} 계획 1부", attach_count)
         body = (
             f"{ref_line}"
-            f"2. {title}{josa} 다음과 같이 운영하고자 합니다.\n"
+            f"2. {title}{josa} 다음과 같이 운영합니다.\n"
             "  가. 일시: \n"
             "  나. 장소: \n"
             "  다. 대상: \n"
@@ -590,8 +590,14 @@ def _base_template(title: str, doc_type: str, ref: str = '', attach_count: int =
 
 # ── 공문 규정 자동 보정 ──────────────────────────────────────────
 
+def plain_ending(text: str) -> str:
+    """'~하고자 합니다' → '~합니다', '~하고자 함' → '~함'. '~하고자 하오니'처럼 뒤로 이어지는 말은 그대로."""
+    text = re.sub(r'(?<=[가-힣])하고자\s*합니다', '합니다', text)
+    return re.sub(r'(?<=[가-힣])하고자\s*함(?![가-힣])', '함', text)
+
+
 def _correct_document_format(body: str) -> str:
-    """공문 규정에 따라 본문 자동 보정 (날짜·들여쓰기·끝.·빈필드)."""
+    """공문 규정에 따라 본문 자동 보정 (날짜·들여쓰기·끝.·빈필드·말투)."""
     if not body.strip():
         return body
 
@@ -619,7 +625,10 @@ def _correct_document_format(body: str) -> str:
     body = re.sub(r':\s*\n', ': [미입력]\n', body)
     body = re.sub(r':\s*$', ': [미입력]', body)
 
-    # 4. 끝. 보장: 마지막이 "끝."으로 끝나지 않으면 추가
+    # 4. 짧은 말투: "운영하고자 합니다" → "운영합니다" (예전 공문을 따라 쓴 AI 답도)
+    body = plain_ending(body)
+
+    # 5. 끝. 보장: 마지막이 "끝."으로 끝나지 않으면 추가
     stripped = body.rstrip()
     if not stripped.endswith('끝.'):
         body = stripped + '\n\n끝.'

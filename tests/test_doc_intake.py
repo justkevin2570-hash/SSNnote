@@ -233,7 +233,7 @@ def test_drop_review_and_add(win, tmp_path):
     t = ts['2027년 정보공시 자료 제출']
     assert t['deadline'] == '2027-01-08 10:00' and t['related_no'] == '학교교육과-1234(2026. 12. 29.)'
     assert '○○교육지원청 학교교육과' in t['notes']
-    assert '정보공시 자료를 붙임과 같이 제출하고자' in json.loads(t['draft'])['body']
+    assert '정보공시 자료를 붙임과 같이 제출합니다.' in json.loads(t['draft'])['body']
     raw = open(db.DB_PATH, 'rb').read()
     assert not [s for s in SECRET if s.encode() in raw] and '다음과 같이'.encode() not in raw     # 개인정보 · 본문은 저장 안 함
     assert db.tasks_with_related_no(t['related_no'])

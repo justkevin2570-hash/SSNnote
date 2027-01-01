@@ -153,7 +153,7 @@ def examples_prompt(examples: list) -> str:
     others = [d for d in examples if d.get('sample')]
     lines = []
     if mine:
-        lines.append('\n[작성자가 예전에 쓴 공문 — 문체·표현·항목 구성·띄어쓰기를 그대로 따르세요. '
+        lines.append('\n[작성자가 예전에 쓴 공문 — 문체·표현·항목 구성·띄어쓰기를 그대로 따르세요. 다만 \'~하고자 합니다\'는 \'~합니다\'로 쓰세요. '
                      '날짜·장소·수치 같은 내용은 베끼지 말고 이번 제목에 맞게 쓰세요.]')
     if others:
         lines.append('\n[다른 학교의 공문 예시 — 공문 형식(관련 · 항목 기호 · 날짜 표기 · 붙임 · 끝)과 문장 투만 참고하세요. '

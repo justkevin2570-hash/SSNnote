@@ -44,7 +44,7 @@ def play(parent=None) -> bool:
 
 
 class AskBar(QFrame):
-    """업무 목록 위 한 줄: [그림] 공문 처리, 영상으로 볼까요?  [영상 보기] ✕"""
+    """업무 목록 위 한 줄: [그림] 공문 처리 기능, 영상으로 볼까요?  [영상 보기] ✕"""
 
     def __init__(self, win):
         super().__init__(win.content)
@@ -56,7 +56,7 @@ class AskBar(QFrame):
         h = QHBoxLayout(self)
         h.setContentsMargins(px(12), px(8), px(8), px(8))
         h.setSpacing(px(10))
-        self.text = QLabel('공문 처리, 영상으로 볼까요?', self)
+        self.text = QLabel('공문 처리 기능, 영상으로 볼까요?', self)
         self.text.setFont(_ui_font(10.5, QFont.DemiBold))
         self.text.setWordWrap(True)                          # 좁은 창에서는 두 줄로
         self.text.setStyleSheet('color: #2b2925; background: transparent;')

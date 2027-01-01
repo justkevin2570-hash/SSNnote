@@ -927,7 +927,7 @@ def make_draft(name, doc_no='', mats=()) -> dict:
     what = re.sub(r'\s*(?:신청서|보고서)?$', lambda x: x.group(0), what) or core
     mats = list(mats) or [what if verb != '신청' else f'{what} 신청서']
     rows = [f'붙임  {mats[0]} 1부.'] if len(mats) == 1 else [f'붙임  1. {mats[0]} 1부.'] + [f'      {i}. {x} 1부.' for i, x in enumerate(mats[1:], 2)]
-    body = f'1. 관련: {doc_no}\n2. {what}{_josa(what)} 붙임과 같이 {verb}하고자 합니다.\n\n' + '\n'.join(rows) + '  끝.'
+    body = f'1. 관련: {doc_no}\n2. {what}{_josa(what)} 붙임과 같이 {verb}합니다.\n\n' + '\n'.join(rows) + '  끝.'
     return {'title': title, 'ref': doc_no, 'body': body, 'type': 'submit'}
 
 
