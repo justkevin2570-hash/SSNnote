@@ -365,15 +365,16 @@ def _xlsx(path, until):
 
 def _xls(path, until):
     import xlrd
-    try:
-        wb = xlrd.open_workbook(path, on_demand=True)
+    try:                                       # mmap으로 열면 읽은 뒤에도 파일이 잠겨 있어 Windows에서 옮길 수 없다
+        wb = xlrd.open_workbook(path, on_demand=True, use_mmap=False)
     except xlrd.XLRDError as e:
         raise CantRead('암호가 걸린 파일이에요' if 'encrypt' in str(e).lower() else '파일 내용을 읽을 수 없어요') from None
     out = []
-    for ws in list(wb.sheets())[:20]:
-        def rows(ws=ws):
-            for i in range(ws.nrows):
-                yield [xlrd.xldate_as_datetime(c.value, wb.datemode) if c.ctype == 3 and c.value >= 1 else c.value if c.ctype in (1, 2) else None
-                       for c in ws.row(i)]
-        out += _sheet(rows(), until) + ['']
+    with wb:
+        for ws in list(wb.sheets())[:20]:
+            def rows(ws=ws):
+                for i in range(ws.nrows):
+                    yield [xlrd.xldate_as_datetime(c.value, wb.datemode) if c.ctype == 3 and c.value >= 1 else c.value if c.ctype in (1, 2) else None
+                           for c in ws.row(i)]
+            out += _sheet(rows(), until) + ['']
     return out
