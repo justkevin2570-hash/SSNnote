@@ -404,6 +404,7 @@ class Found:
     group: str = ''                            # 표에서 지역 · 조마다 날짜가 다를 때 그 이름 ('동부권')
     place: str = ''
     cell: str = ''                             # 표의 그 칸에 적힌 글자
+    step: str = ''                             # 내는 것은 아니지만 그날까지 학교가 마칠 일 ('후속 점검 받기')
 
 
 def _blank(m):
@@ -594,6 +595,30 @@ def _old_cells(L, i, s, base):
     return s
 
 
+_STEP = re.compile(r'^\s*[)）]?\s*까지\s*(?P<what>[^.\t]{2,70}?)(?:을|를)?\s*(?:(?P<get>거[친진쳐치]|받(?:은|아|고|으시|도록))|(?P<end>완료|마[친쳐치]|끝[내마])|(?P<do>실시|이수|진행|수행|시행)\s*(?:하|한|해|후|바|요망))')
+_STEP_WHO = re.compile(r'(?:학교|교사|담당자|업무\s*담당|교직원|교원)(?:\s*(?:에서는|에서|께서는|는|은))(?=[\s,])')
+_STEP_ASK = re.compile(r'(?:주시기|하시기)\s*바랍|바랍니다|바람(?![가-힣])|주십시오|주세요|요망|할\s*것|하여야|해야')
+_STEP_NOT = re.compile(r'(?:교육지원청|교육청|지원청|본청|컨설턴트|위원회?|지원단|업체|연수원|센터|대학교?)(?:에서는|에서|은|는|이|가)(?=[\s,])|희망|경우|해당\s*(?:시|자|교)(?![가-힣])|예정|계획입니다|완료\s*(?:하였|했|됨|되었)|실시\s*(?:하였|했|됨|되었)')
+
+
+def step_name(s, w, head=''):
+    """'학교에서는 … 11. 30.까지 … 후속 점검을 거친 후 …' → '후속 점검 받기'. 학교가 그날까지 마칠 일이 아니면 ''. head: 윗항목 이름 ('점검'만으로는 모자랄 때)"""
+    a = max(s.rfind('. ', 0, w.first) + 2 if re.search(r'다\. ', s[:w.first]) else 0, 0)
+    b = s.find('다.', w.end)
+    said = s[a:b + 2 if b >= 0 else len(s)]
+    m = _STEP.match(s[w.end:])
+    if '\t' in s or not m or _STEP_NOT.search(said) or not _STEP_WHO.search(s[a:w.first]) or not _STEP_ASK.search(said):
+        return ''
+    what = re.split(r'(?:통한|위한|따른|대한|의한|관한|통해|통하여|하여|하고|으로|에서|에게|의|등|및)\s+|[,·]\s*', m.group('what'))[-1]
+    what = ' '.join(what.split()[-3:]).strip()
+    what = re.sub(r'(?:을|를)$', '', what)
+    if ' ' not in what and what in head and len(head) <= 24:
+        what = head
+    if not 2 <= len(what) <= 24 or not re.search(r'[가-힣]{2}', what):
+        return ''
+    return f"{what} {'받기' if m.group('get') else '완료' if m.group('end') else m.group('do')}"
+
+
 def find_dates(body, issued=None, level=''):
     """본문에서 기한 · 행사 날짜 후보와, 날짜로 적히지 않은 마감(open)을 찾는다."""
     found, unclear, L = [], [], body.split('\n')
@@ -649,7 +674,7 @@ def find_dates(body, issued=None, level=''):
             elif issued and (w.day - issued).days > (400 if w.year_given else 200):
                 warn = '한참 뒤의 날짜예요. 연도가 맞는지 봐 주세요'
             if score >= 2:
-                found.append(Found(w.iso, _label(name) or '기한', quote, i, score, False, warn))
+                found.append(Found(w.iso, _label(name) or '기한', quote, i, score, False, warn, step=step_name(s, w, _TAIL.sub('', above(L, i))) if score < 4 else ''))
             elif event and not (issued and w.day < issued):       # 이미 지난 날짜(기준일 등)는 할 일이 아님
                 start = w.begin if w.begin and not (issued and w.begin[:10] < issued.isoformat()) else w.iso      # 이미 시작한 기간이면 끝나는 날
                 found.append(Found(start, _label(name) or '행사', quote, i, score, True, warn, until=w.iso if w.iso != start else '',
@@ -740,7 +765,7 @@ def _clash(found, best, title):
     """「제출기한: 1. 11.」인데 본문 글에는 같은 것을 '1. 8.까지 제출'이라고 적었으면 그 줄."""
     norm = lambda t: re.sub(r'[^가-힣A-Za-z0-9]', '', t)
     for f in found:
-        if f.event or f.when[:10] == best.when[:10] or f.line == best.line or not re.search(r'까지[^.\t]{0,40}(?:제출|회신|보고)', f.quote):
+        if f.event or f.step or f.when[:10] == best.when[:10] or f.line == best.line or not re.search(r'까지[^.\t]{0,40}(?:제출|회신|보고)', f.quote):
             continue
         rest = norm(_PLAIN.sub('', '' if f.label == '기한' else f.label))
         if len(rest) < 2 or rest in norm(title) or norm(re.sub(r'(?:을|를)$', '', rest)) in norm(title):
@@ -1142,6 +1167,9 @@ def analyze(doc: Official, files=(), school='') -> Result:
         if re.search(r'(?:에서는|께서는)|(?:[을를]|으로|하여)$', label):       # 문장 조각은 이름이 못 된다 → 윗항목 이름으로
             day = f'({int(f.when[5:7])}월 {int(f.when[8:10])}일)'
             label = f"{_TAIL.sub('', above(view.split(chr(10)), f.line)) or name} {day}"
+        if f.step and sure:
+            tasks.append(Task(f.step, f.when, not f.warn, f.line))
+            continue
         generic = len(re.sub(r'\s', '', label)) <= 6 or f.event or _SUBMIT.search(label + '\t')
         tasks.append(Task(f'{name} ({label})'[:80] if generic else label, f.when,
                           sure and not f.event and f.score >= 4 and not f.warn, f.line))

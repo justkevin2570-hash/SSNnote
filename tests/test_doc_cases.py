@@ -188,3 +188,18 @@ def test_late_file_goes_along_and_is_told(win, tmp_path):  # noqa: F811
     d.btn_add.click()
     assert sorted(os.listdir(root)) == [F.DONE] and len(os.listdir(root / F.DONE)) == 2
     assert '늦게 받은 붙임 1개' in d.result_text
+
+
+@pytest.mark.parametrize('line, want', [
+    ('학교에서는 편성표 수정본을 대상으로 2027. 1. 8.(금)까지 담당 컨설턴트의 온라인 등을 통한 후속 점검을 거친 후 최종본을 제출하여 주시기 바랍니다.', '후속 점검 받기'),
+    ('각 학교에서는 2027. 1. 8.(금)까지 시설 안전 점검을 완료하여 주시기 바랍니다.', '시설 안전 점검 완료'),
+    ('해당 학교는 2027. 1. 8.(금)까지 자체 연수를 실시하고 결과를 제출하여 주시기 바랍니다.', '자체 연수 실시'),
+    ('교육청에서는 2027. 1. 8.(금)까지 자료 점검을 완료할 예정입니다.', ''),             # 학교가 할 일이 아님
+    ('학교에서는 2027. 1. 8.(금)까지 컨설팅을 받은 경우 참고하시기 바랍니다.', ''),
+    ('희망하는 학교에서는 2027. 1. 8.(금)까지 컨설팅을 받고 제출하여 주시기 바랍니다.', ''),
+])
+def test_step_before_the_deadline_is_checked(line, want):
+    r, p = read(['  가. 제출기한: 2027. 1. 15.(금)까지', '3. 안내', '  - ' + line])
+    assert p.items[0].when == '2027-01-15' and p.items[0].checked and p.items[0].sure
+    got = [(i.name, i.sure, i.doc) for i in p.items[1:] if i.checked]
+    assert got == ([(want, True, False)] if want else [])

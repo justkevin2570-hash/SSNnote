@@ -134,7 +134,7 @@ def test_submit_contents_become_files(text, names):
 
 def test_sentence_piece_is_not_a_task_name():
     _, p = run('2. 제출하여 주시기 바랍니다.\n  가. 제출기한: 2027. 1. 29.(금)\n3. 후속 점검 안내\n  - 학교에서는 수정본을 대상으로 2027. 1. 15.(금)까지 점검을 거친 후 제출하여 주시기 바랍니다.  끝.')
-    assert p.items[1].name == '후속 점검 (1월 15일)'
+    assert (p.items[1].name, p.items[1].checked) == ('후속 점검 받기', True)
 
 
 @pytest.mark.parametrize('text, out', [('담당 장학사(260-0001) 통화 후', '담당 장학사(전화번호) 통화 후'), ('업무메일로 제출(교육과정과 홍길동)', '업무메일로 제출(교육과정과 ○○○)'),

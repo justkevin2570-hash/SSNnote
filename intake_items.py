@@ -362,7 +362,7 @@ def build(doc, r, path='', attached=None) -> Plan:
             f = next((o for o in r.options if o.when == t.when), None)
             items.append(Item(t.name, t.when, t.checked, t.checked, ev=bev(t.line, t.when), event=bool(f and f.event),
                               why='' if t.checked or f and f.event else '낼 것인지 봐 주세요',
-                              doc=paper and bool(re.search('제출|회신|보고', t.name + L[t.line] if t.line >= 0 else t.name)) and not (f and f.event)))
+                              doc=paper and bool(re.search('제출|회신|보고', t.name + L[t.line] if t.line >= 0 else t.name)) and not (f and (f.event or f.step))))
     elif apart:                                # 낼 것마다 이름이 따로 있으면 저마다 업무 하나
         for f, a in zip(due, apart):
             items.append(Item(a['name'], f.when, True, not f.warn, f.warn, bev(f.line, f.when), ('공문' in a['how'] or not _NO_PAPER.search(a['how'])) if a['how'] else paper,
