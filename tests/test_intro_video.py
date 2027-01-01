@@ -32,7 +32,11 @@ def win(tmp_path, monkeypatch):
 
 def _bar(win):
     V.ask_when_free(win, 1, 1)
-    QTest.qWait(60)
+    for _ in range(250):                                     # 첫 창이 늦게 뜨는 PC에서도 나올 때까지 (많아야 5초)
+        QTest.qWait(20)
+        if getattr(win, '_intro_bar', None) is not None:
+            break
+    QTest.qWait(40)
     return getattr(win, '_intro_bar', None)
 
 
@@ -85,7 +89,7 @@ def test_waits_for_tour_hidden_and_collapsed_window(win):
     QTest.qWait(40)
     assert getattr(win, '_intro_bar', None) is None
     win.show()
-    QTest.qWait(60)
+    QTest.qWait(800)
     assert win._intro_bar.isVisible()
 
 
@@ -95,7 +99,7 @@ def test_waits_for_dashboard(win):
     d.show()
     assert _bar(win) is None
     d.close()
-    QTest.qWait(60)
+    QTest.qWait(800)
     assert win._intro_bar.isVisible()
 
 
