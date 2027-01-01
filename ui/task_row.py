@@ -219,7 +219,7 @@ class _NoteButton(QPushButton):
     업무 줄에 마우스를 올렸을 때만 옅은 연필 아이콘(메모 쓰기)으로 보인다.
     """
 
-    ICON = 0.84                  # 업무 이름 한 줄 높이에 대한 아이콘 크기 (메모·붙임 공통)
+    ICON = 0.84                  # 업무 이름 한 줄 높이에 대한 아이콘 크기
 
     def __init__(self, line_h: int, parent=None):
         super().__init__(parent)
@@ -270,10 +270,10 @@ class _NoteButton(QPushButton):
             return
         self._draw_icon(name, QColor(self._accent) if self._hovered else qcolor('#000000', alpha))
 
-    def _draw_icon(self, name, color, rotated=0):
+    def _draw_icon(self, name, color):
         try:
             import qtawesome as qta
-            pm = qta.icon(name, color=color, rotated=rotated).pixmap(self._icon_px, self._icon_px)
+            pm = qta.icon(name, color=color).pixmap(self._icon_px, self._icon_px)
         except Exception:
             return
         p = QPainter(self)
@@ -282,31 +282,40 @@ class _NoteButton(QPushButton):
 
 
 class _AttachButton(_NoteButton):
-    """붙임파일 버튼: 메모 버튼과 같은 크기의 클립 아이콘 (둘 이상이면 옆에 개수)."""
+    """붙임파일 버튼: 동그라미 안에 붙임 개수 (두 자리부터는 옆으로 길어진다)."""
+    ROUND = 0.72                 # 줄 높이에 대한 동그라미 크기
 
-    def __init__(self, line_h: int, font: QFont, parent=None):
+    def __init__(self, line_h: int, parent=None):
         super().__init__(line_h, parent)
         self._count = 0
+        font = pr_font(10)
+        font.setPixelSize(round(line_h * 0.46))
+        font.setWeight(QFont.DemiBold)
         self.setFont(font)
+
+    def _pill(self) -> QRectF:
+        h = self.height() * self.ROUND
+        w = max(h, self.fontMetrics().horizontalAdvance(str(self._count)) + h * 0.6)
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
 
     def set_count(self, n: int):
         self._count = n
-        extra = self.fontMetrics().horizontalAdvance(f'{n} ') if n > 1 else 0
-        self.setFixedWidth(self.height() + extra)
+        self.setFixedWidth(round(self._pill().width() + self.height() * (1 - self.ROUND)))
+        self.setToolTip(f'붙임파일 {n}개 · 관련번호 · 메모 (펼치기/접기)')
         self.update()
 
     def paintEvent(self, e):
-        if self._hovered or self._expanded:
-            color = QColor(self._accent)
-        else:
-            color = qcolor('#000000', 140 if self._overdue else 215)
-        self._draw_icon('ph.paperclip-bold', color, rotated=-45)
-        if self._count > 1:
-            p = QPainter(self)
-            p.setPen(color)
-            p.drawText(self.rect().adjusted((self.height() + self._icon_px) // 2, 0, 0, 0),
-                       int(Qt.AlignVCenter | Qt.AlignLeft), str(self._count))
-            p.end()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = self._pill()
+        fill = QColor(self._accent)
+        fill.setAlphaF(0.42 if self._hovered or self._expanded else 0.13 if self._overdue else 0.22)
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill)
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.setPen(qcolor('#000000', 140 if self._overdue else 215))
+        p.drawText(r, int(Qt.AlignCenter), str(self._count))
+        p.end()
 
 
 class _ElideButton(QPushButton):
@@ -672,10 +681,9 @@ class TaskRow(QWidget):
         self.btn_note.set_expanded(expanded)
         self.btn_note.set_row_hover(False)
 
-        # ── 붙임파일 버튼 (클립 아이콘) ─────────────────────────
-        self.btn_attach = _AttachButton(self._line1_h, pr_font(round(11 * scale)), self)
+        # ── 붙임파일 버튼 (동그라미 안 개수) ─────────────────────────
+        self.btn_attach = _AttachButton(self._line1_h, self)
         self.btn_attach.set_note_color(False, overdue)
-        self.btn_attach.setToolTip('붙임파일 · 관련번호 · 메모 (펼치기/접기)')
         self.btn_attach.clicked.connect(self._toggle_note)     # ▼와 똑같이 전체를 펼치고 접는다
         self.btn_attach.hide()
 
