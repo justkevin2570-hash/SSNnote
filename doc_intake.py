@@ -556,7 +556,10 @@ def one_of(text, level='', base=None):
                     fits = [_fit(m.group(1), level) for m in behind]
                 for k in range(1, len(fits)):  # 이름이 안 적힌 날짜는 앞의 이름을 잇는다
                     fits[k] = fits[k - 1] if fits[k] is None else fits[k]
-                if True in fits and (False in fits or fits[0] is None and re.search(r'단\s*[,，]|다만', between[fits.index(True)])):
+                but = next((k for k in range(1, len(ds)) if level and re.search(r'단\s*[,，]|다만', between[k]) and re.search(_LEVELS[level], between[k])), None)
+                if but is not None:            # '각급학교는 1. 8.까지 (단, 고등학교는 1. 15.까지)'
+                    drop = set(range(len(ds))) - {but}
+                elif True in fits and False in fits:
                     drop = {k for k, f in enumerate(fits) if f is not True}
                 elif False in fits and True not in fits or sum(bool(_SECTOR.search(b)) for b in between) > 1:
                     split = True
@@ -615,7 +618,7 @@ def find_dates(body, issued=None, level=''):
                 pre = first + ' ' + pre if prev_end else pre
             post = s[w.end:w.end + 40]
             prev_end = w.end
-            until = bool(re.match(r'[\s,]*[)）]?\s*(?:요일\s*)?까지|한\s', post))
+            until = bool(re.match(r'[\s,]*[)）]?\s*(?:요일\s*)?까지|한\s|\s*(?:으로|로)\s*(?:변경|연장)', post))
             col = _column_name(L, i, w.first)
             name = col + '\t' if col else pre.rsplit('.  ', 1)[-1]
             if _BASIS_PRE.search(name) or _BASIS_POST.match(post):
