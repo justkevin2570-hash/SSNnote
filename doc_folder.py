@@ -3,10 +3,12 @@
 화면은 없다. 파일을 지우거나 덮어쓰지 않는다: 옮기기 · 복사만 하고, 이름이 겹치면 「(2)」를 붙인다.
 한 공문의 파일은 모두 옮기거나 하나도 옮기지 않는다 (하나라도 안 되면 옮긴 것을 되돌린다).
 """
+import errno
 import filecmp
 import os
 import re
 import shutil
+import tempfile
 import unicodedata
 from dataclasses import dataclass, field
 
@@ -195,10 +197,20 @@ def load(g: Group, read_all, done_dir='') -> list:
         own = doc.draft or bool(pre) and not doc.received and re.sub(r'\s|\(.*', '', doc.doc_no) == pre
         out.append(Entry(pre, path, files, doc, r, plan, own=own, loose=loose if i == 0 else []))
     if done_dir:
-        old = {prefix_of(p) for p in _listdir(done_dir)}
         for e in out:
-            e.done_before = bool(e.prefix) and e.prefix in old
+            e.done_before = bool(e.prefix) and _handled(e, [p for p in _listdir(done_dir) if prefix_of(p) == e.prefix])
     return out
+
+
+def _handled(e, old):
+    """번호는 해마다 다시 쓰므로, 처리된 공문의 제목 · 시행 번호(날짜까지)도 같아야 이미 처리한 공문이다."""
+    docs = []
+    for p in filter(_is_odt, old):
+        try:
+            docs.append(doc_intake.read_official(p))
+        except Exception:                      # 붙임이거나 깨진 파일
+            continue
+    return any((d.title, d.doc_no) == (e.doc.title, e.doc.doc_no) for d in docs) if docs else bool(old)
 
 
 # ── 옮기기 ─────────────────────────────────────────────────────
@@ -248,15 +260,52 @@ class Moved:
         self._undo.clear()
 
 
-def finish(files, root, prefix='') -> Moved:
-    """처리한 공문의 파일들을 「처리된 공문」으로. 공문 폴더 안의 것은 옮기고, 밖의 것은 복사한다."""
+def late(files, root, prefix) -> list:
+    """읽은 뒤에 공문 폴더에 더 들어온 같은 번호의 파일들. 아직 내려받는 중이면 CantMove."""
+    if not prefix or not root:
+        return []
+    have = {os.path.normcase(_name_in(f, prefix)) for f in files}
+    more = [p for p in _listdir(root) if prefix_of(p) == prefix and os.path.normcase(os.path.basename(p)) not in have]
+    if any(p.lower().endswith(_LOADING) for p in more):
+        raise CantMove('붙임을 아직 내려받는 중이에요. 다 받은 뒤에 다시 눌러 주세요')
+    return more
+
+
+def _why(e, name, src, done):
+    """옮기지 못한 까닭을 사용자에게 보일 말로."""
+    win = getattr(e, 'winerror', None)
+    if not os.path.isdir(done):
+        return f'「{DONE}」 폴더를 만들 수 없어요. 같은 이름의 파일이 있는지, 쓸 수 있는 폴더인지 봐 주세요'
+    if e.errno == errno.ENOSPC or win in (39, 112):
+        return '디스크에 남은 공간이 없어요'
+    if e.errno == errno.ENAMETOOLONG or win == 206 or isinstance(e, FileNotFoundError) and os.path.lexists(src):
+        return f'「{name}」 파일 이름이나 폴더 경로가 너무 길어요'
+    if isinstance(e, FileNotFoundError):
+        return f'「{name}」 파일이 없어졌어요'
+    if win not in (32, 33) and isinstance(e, PermissionError):
+        try:
+            with tempfile.TemporaryFile(dir=done):
+                pass
+        except OSError:
+            return f'「{DONE}」 폴더에 쓸 권한이 없어요'
+    if isinstance(e, PermissionError):
+        return f'「{name}」 파일이 다른 프로그램에서 열려 있어요. 닫고 다시 눌러 주세요'
+    return f'「{name}」 파일을 옮기지 못했어요'
+
+
+def finish(files, root, prefix='', need=True) -> Moved:
+    """처리한 공문의 파일들을 「처리된 공문」으로. 공문 폴더 안의 것은 옮기고, 밖의 것은 복사한다.
+
+    그사이 없어진 붙임은 빼고 진행한다. 맨 앞의 공문 본문이 없어졌으면 need일 때만 멈춘다."""
     done = os.path.join(root, DONE)
     out = Moved()
-    now = ''
+    now, f = '', ''
     try:
         os.makedirs(done, exist_ok=True)
-        for f in files:
+        for i, f in enumerate(files):
             now = os.path.basename(f)
+            if not os.path.lexists(f) and (i or not need):
+                continue
             if _inside(f, done):               # 이미 처리된 폴더에 있는 파일
                 out.paths[f] = f
                 continue
@@ -277,11 +326,7 @@ def finish(files, root, prefix='') -> Moved:
             out.paths[f] = new
     except OSError as e:
         out.undo()
-        if isinstance(e, FileNotFoundError):
-            raise CantMove(f'「{now}」 파일이 없어졌어요') from None
-        if isinstance(e, PermissionError):
-            raise CantMove(f'「{now}」 파일이 다른 프로그램에서 열려 있어요. 닫고 다시 눌러 주세요') from None
-        raise CantMove(f'「{now}」 파일을 옮기지 못했어요') from None
+        raise CantMove(_why(e, now, f, done)) from None
     return out
 
 

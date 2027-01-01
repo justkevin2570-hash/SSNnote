@@ -941,7 +941,7 @@ class IntakePane(QWidget):
         """고른 것을 업무로 넣는다 → [업무 id]. paths: {읽은 파일 경로: 옮긴 뒤의 경로}."""
         import db
         import intake_items
-        at = lambda f: paths.get(f, f)
+        at = lambda f: paths.get(f, f if os.path.exists(f) else '')        # 그사이 없어진 파일은 잇지 않는다
         no, dest = self.ed_no.text().strip(), self.ed_dest.text().strip()
         ids = []
         try:
@@ -1176,6 +1176,7 @@ class IntakeDialog(QDialog):
         self.left = list(left) + [(os.path.basename(f), '어느 공문의 붙임인지 알 수 없어요') for e in self.entries for f in e.loose]
         self.result_text = ''
         self.added, self.docs, self.filed = 0, 0, 0      # 넣은 업무 · 업무로 넣은 공문 · 파일만 정리한 공문
+        self.late = 0                                    # 창을 연 뒤에 더 들어온 붙임 수
         self._ready_at = 0
         design.load(design.current())
         self._grab = None                                # 끌어서 옮기는 중이면 잡은 자리
@@ -1460,9 +1461,10 @@ class IntakeDialog(QDialog):
         p = self.pane
         if not isinstance(p, IntakePane) or time.monotonic() < self._ready_at or (add and (p.waiting() or not p.chosen())):
             return                                       # 두 번 눌러서 다음 공문까지 들어가지 않게
-        e, moved, ids = p.entry, None, []
+        e, moved, ids, more = p.entry, None, [], []
         try:
-            moved = doc_folder.finish(e.all_files, self._root, e.prefix) if self._root else None
+            more = doc_folder.late(e.all_files, self._root, e.prefix)      # 창을 연 뒤에 더 내려받은 붙임도 함께
+            moved = doc_folder.finish(e.all_files + more, self._root, e.prefix, need=add) if self._root else None
             if add:
                 ids = p.save(moved.paths if moved else {})
         except doc_folder.CantMove as why:
@@ -1473,6 +1475,7 @@ class IntakeDialog(QDialog):
                 moved.undo()
             return self._failed('업무로 넣지 못했어요' if add else '파일을 정리하지 못했어요')
         self.added += len(ids)
+        self.late += len(more)
         self.docs += bool(ids)
         self.filed += not ids
         if ids:
@@ -1532,7 +1535,8 @@ class IntakeDialog(QDialog):
 
     def _summary(self):
         got = [f'업무 {self.added}개를 넣었어요'] if self.added else []
-        return ', '.join(got + ([f'공문 {self.filed}건은 파일만 정리했어요'] if self.filed else []))
+        got += [f'공문 {self.filed}건은 파일만 정리했어요'] if self.filed else []
+        return ', '.join(got) + (f'\n늦게 받은 붙임 {self.late}개는 읽지 않고 옮기기만 했어요' if self.late else '')
 
     def _done_page(self):
         w = QWidget()

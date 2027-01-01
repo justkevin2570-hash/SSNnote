@@ -210,7 +210,7 @@ def _short(t, n=60):
     return part or t[:n]
 
 
-def _scan(L, src, path, issued):
+def _scan(L, src, path, issued, level=''):
     """붙임 한 개 → ([_Cand], [(날짜 없는 할 일, Evidence)])."""
     cands, notes, done, i = [], [], set(), 0
     while i < len(L):
@@ -254,7 +254,7 @@ def _scan(L, src, path, issued):
                 ev = evidence(L, k, marks, src + ' · 표', path, header=head, cols=cols)
                 if wc is not None and who and not R[wc]:
                     ev.table[-1][cols.index(wc)] = mask(who)
-                exact = I.read_dates(when_s, issued)
+                exact = I.read_dates(I.one_of(when_s, level, issued)[0], issued)
                 clear = bool(ours or due_col) and not (_NOT_US.search(text) and not re.search('고등학교', text))
                 if exact and not (exact[-1].open_end):
                     w = exact[-1]
@@ -273,7 +273,7 @@ def _scan(L, src, path, issued):
                         notes.append((f'{_short(text)} · 「{when_s[:40]}」', ev))
         i = end
     # 표가 아닌 글: '제출기한: 2027. 5. 14.(금)까지'
-    found, _ = I.find_dates('\n'.join(L), issued)
+    found, _ = I.find_dates('\n'.join(L), issued, level)
     for f in found:
         if f.line in done or f.event or f.score < 4 or (issued and f.when[:10] < issued.isoformat()):
             continue
@@ -322,6 +322,8 @@ def build(doc, r, path='', attached=None) -> Plan:
     paper = not (_NO_PAPER.search(r.method) and '공문' not in r.method) and not re.search(r'설문\s*(?:조사)?\s*참여$', r.tasks[0].name)
 
     def bev(line, when=''):
+        if line < 0 and when and I._TITLE_DUE.search(doc.title):       # 기한이 제목에만 적힌 공문
+            return evidence([doc.title], 0, _date_marks(doc.title, when, issued), '공문 제목', path)
         if not 0 <= line < len(L):
             return None
         who = [r.ours[line]] if line in r.ours and '\t' in L[line] else []
@@ -339,7 +341,7 @@ def build(doc, r, path='', attached=None) -> Plan:
             got = mine[0].split('\n') if len(mine[0].split('\n')) == len(got) else got
         else:
             mine = ()
-        c, n = _scan(got, name, p, issued)
+        c, n = _scan(got, name, p, issued, r.level)
         if mine and r.deadline and any(w.iso[:10] == r.deadline.when[:10] for k in mine[1] for w in I.read_dates(got[k], issued)):
             c = [x for x in c if not x.due_label or x.when[:10] == r.deadline.when[:10]]      # 우리 줄의 기한이 본문과 같으면 모두 모으는 날짜는 묻지 않는다
         if p.lower().endswith('.pdf'):         # PDF는 글자 차례가 섞일 수 있어 늘 확인을 부탁한다
@@ -388,15 +390,17 @@ def build(doc, r, path='', attached=None) -> Plan:
     # 붙임에서 찾은 것 합치기
     base_due = items[0] if len(items) and items[0].checked and items[0].when else None
     fresh = []
+    known = set(re.findall(_AFTER, base_due.name)) if base_due else set()
+    later = lambda name: bool(set(re.findall(_AFTER, name)) - known)       # 이 공문이 낼 것과 다른, 끝난 뒤에 내는 것 (결과 · 정산 …)
     for c in cands:
         if r.ours and not c.checked and I._fits(c.name, r.level) is False:
             continue                           # 본문 표에서 우리 줄을 찾았으면 붙임의 다른 기관 기한은 묻지 않는다
         same = next((x for x in items if x.when and x.when[:10] == c.when[:10] and not c.span), None)
         if same:
             continue
-        if base_due and c.span and c.span[0].isoformat() <= base_due.when[:10] <= c.span[1].isoformat() and not _AFTER.search(c.name):
+        if base_due and c.span and c.span[0].isoformat() <= base_due.when[:10] <= c.span[1].isoformat() and not later(c.name):
             continue                           # 본문의 기한을 흐릿하게 적은 줄
-        if base_due and (c.due_label or _similar(c.name, base_due.name)) and not _AFTER.search(c.name):
+        if base_due and (c.due_label or _similar(c.name, base_due.name)) and not later(c.name):
             base_due.sure = False              # 같은 일인데 날짜가 다르다
             d = date.fromisoformat(c.when[:10])
             base_due.why = f'붙임에는 {d.month}월 {d.day}일로 적혀 있어요. 어느 쪽인지 봐 주세요'
@@ -622,6 +626,8 @@ def _with_verb(t):
 
 def _own_name(L, i, title, main_name):
     """제목이 '강좌 및 대상자 알림'인데 '※ 11. 24.까지 업무메일로 제출'이 딸렸으면 윗항목으로 업무 이름을 짓는다 → (이름, 제출방법)."""
+    if i < 0:
+        return main_name, ''
     m = _BY.search(L[i])
     how = re.sub(r'\s+', ' ', m.group(1)) if m else ''
     if re.search(r'제출|신청|회신|보고|조사|설문|응답|등록|추천|모집|공모|참가', re.sub(r'^\s*[\[(【〔][^\])】〕]*[\])】〕]', '', title)):
