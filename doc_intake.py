@@ -501,6 +501,11 @@ def _group(L, i, pos):
     return '', '', ''
 
 
+def josa(t, a, b):
+    """받침이 있으면 a, 없으면 b: ('팀', '이', '가') → '팀이'."""
+    return t + (a if (ord(t[-1]) - 0xAC00) % 28 else b)
+
+
 def group_name(t):
     """'[동부권 44교]' → '동부권'."""
     return re.sub(r'\s+', ' ', re.sub(r'[(（][^)）]*[)）]|\d+\s*(?:개\s*)?(?:교|명|개)|[\[\]<>〈〉【】]', ' ', t)).strip()

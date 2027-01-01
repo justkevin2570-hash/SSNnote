@@ -203,3 +203,12 @@ def test_step_before_the_deadline_is_checked(line, want):
     assert p.items[0].when == '2027-01-15' and p.items[0].checked and p.items[0].sure
     got = [(i.name, i.sure, i.doc) for i in p.items[1:] if i.checked]
     assert got == ([(want, True, False)] if want else [])
+
+
+def test_table_whose_doer_is_a_team():
+    """「담당 기관」이 '연구회 → 도교육청'이면 내는 쪽은 화살표 앞이다. '도교육청 → 학교'는 교육청이 할 일."""
+    plan = ['연번\t추진 내용\t추진 일정\t담당 기관', '1\t지원 계획 안내\t2026. 12. 31.(목)\t도교육청 → 학교', '2\t[연구회] 운영계획서 제출\t2027. 1. 15.(금) 17:00\t연구회 → 도교육청',
+            '3\t선정 결과 제출 안내\t2027. 1. 27.(수)\t도교육청 → 학교', '4\t심사 결과 보고\t2027. 2. 3.(수)\t도교육청', '5\t[연구회] 결과보고서 및 정산서 제출\t2027. 12. 30.(목) 17:00\t연구회 ➡ 도교육청']
+    r, p = read(['  가. 제출기한: 2027. 1. 15.(금) 17:00까지'], '연구회 지원 계획 및 신청 안내', attached={'계획.hwp': plan})
+    assert [(i.name, i.when, i.checked, i.why) for i in p.items] == [('연구회 지원 계획 및 신청', '2027-01-15 17:00', True, ''),
+                                                                    ('결과보고서 및 정산서 제출', '2027-12-30 17:00', True, '연구회가 낼 것이에요')]

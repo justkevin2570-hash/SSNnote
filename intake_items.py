@@ -185,6 +185,7 @@ _WHO_COL = re.compile(r'^(?:추진\s*|수행\s*|담당\s*)?(?:주\s*체|담\s*�
 _OUT = re.compile(r'제\s*출(?!처|\s*받)|회\s*신|보\s*고(?!회|\s*받)|정\s*산|송\s*부')
 _ASKED = re.compile(r'신\s*청(?!\s*(?:접수|자|학교|수요|서\s*(?:접수|심사)))')
 _SCHOOL = re.compile(r'(?<!초등)(?<!초)(?<!중)학교|단위학교|고등학교|교내|전체\s*기관|각\s*급|^고$')
+_TEAM = re.compile(r'연구회|동아리|공동체|(?<![가-힣])팀|신청(?:자|팀|교)|참[가여](?:자|팀|교)|지원자|대상자|(?:운영|선정|거점|시범)교(?![가-힣])|교사|교원')     # 학교 안에서 내는 쪽
 _NOT_US = re.compile(r'교육지원청|초등학교|중학교|유치원|대학')
 _AFTER = re.compile(r'결과|정산|실적|만족도|이수|최종|완료')
 _TIMES = re.compile(r'(?:제?\s*[1-9]\s*차|[1-4]\s*/?\s*분기|상반기|하반기|[12]\s*학기|중간|최종|(?:3|4|5|6|7|8|9|10|11|12|1|2)월분)')
@@ -203,6 +204,7 @@ class _Cand:
 
 
 def _short(t, n=60):
+    t = re.sub(r'^\s*\[[^\]]{1,12}\]\s*(?=\S.{3})', '', t)            # '[연구회] 결과보고서 제출'
     t = re.sub(r'^\s*(?:\d{1,2}[.)]|[가-하][.)]|[①-⑳○❍●•·*▪□■◦※–\-]|[ㅇo](?=\s))\s*', '', t).strip(' .')
     if len(t) <= n:
         return t
@@ -237,7 +239,9 @@ def _scan(L, src, path, issued, level=''):
                 texts = [(c, R[c]) for c in range(len(R)) if c not in (tc, wc) and len(R[c]) > 1 and re.search('[가-힣]', R[c])
                          and not re.match(r'비\s*고$', H[c] if c < len(H) else '')]
                 due_col = bool(_DUE_COL.match(H[tc]))
-                ours = _SCHOOL.search(who) if wc is not None else None
+                doer = re.split(r'\s*→\s*', I.tidy(who))[0].strip()      # '연구회 → 도교육청'에서 내는 쪽은 앞
+                team = None if wc is None or _SCHOOL.search(doer) else _TEAM.search(doer)
+                ours = team or _SCHOOL.search(doer) if wc is not None else None
                 if wc is not None and who and not ours:
                     done.add(k)                # 교육청이 할 일
                     continue
@@ -260,8 +264,8 @@ def _scan(L, src, path, issued, level=''):
                     w = exact[-1]
                     if issued and w.day < issued:
                         continue
-                    cands.append(_Cand(_short(text), w.iso, ev, clear, clear and not w.bad_weekday,
-                                       '적힌 요일이 달력과 달라요' if w.bad_weekday else '' if clear else '우리 학교가 낼 것인지 봐 주세요'))
+                    cands.append(_Cand(_short(text), w.iso, ev, clear, clear and not w.bad_weekday and not team,
+                                       '적힌 요일이 달력과 달라요' if w.bad_weekday else f'{I.josa(team.group(), "이", "가")} 낼 것이에요' if team and clear else '' if clear else '우리 학교가 낼 것인지 봐 주세요'))
                     continue
                 v = read_vague(when_s, issued)
                 if v:
