@@ -38,6 +38,7 @@ class Item:
     doc: bool = True                           # 회신 공문 초안을 만들지
     pick: bool = False                         # 이 가운데 하나는 골라야 넣을 수 있음
     event: bool = False
+    attend: bool = False                       # 내는 것이 아니라 그날 꼭 가야 하는 것 (출장 · 참석 · 연수)
     recurrence: str = ''
     main: bool = False
     dest: str = ''                             # 이것만 따로 내는 곳 (비면 공문의 제출할 곳)
@@ -317,7 +318,8 @@ def topic(name):
     return re.sub(r'\s*(?:신청|제출|보고|회신|안내|계획)+\s*$', '', name).strip() or name
 
 
-_NO_PAPER = re.compile(r'자료\s*집계|구글|네이버|설문|온라인|누리집|홈페이지|시스템|URL|QR|링크|전자\s*우편|이메일|메일')
+_NO_PAPER = re.compile(r'자료\s*집계|구글|네이버|설문|온라인|누리집|홈페이지|시스템|나라장터|교데통|데이터\s*취합|URL|QR|링크|전자\s*우편|이메일|메일')
+_SYSTEM = re.compile(r'시스템|교데통|데이터\s*취합')
 
 
 def build(doc, r, path='', attached=None) -> Plan:
@@ -361,11 +363,19 @@ def build(doc, r, path='', attached=None) -> Plan:
     apart = _each(L, due, r) if len(due) > 1 and not r.sure else []
     if r.sure and r.deadline:
         name, how = _own_name(L, r.deadline.line, r.title, main_name)
+        if name == main_name and not _ASKS.search(main_name):         # 제목은 '○○ 운영 계획 안내'인데 표에서 「붙임2 · 붙임3」를 내라고 함
+            what = _named_files(L, r, list(attached or {}))
+            if what and '\t' in (L[r.deadline.line] if r.deadline.line >= 0 else '') and not any(_similar(x.name, main_name) for x in what):
+                name = (what[0].name[:66] + (' 등' if len(what) > 1 else '') + ' 제출')
+        both = _SUBMIT_AND_GO.match(name)
+        name = f'{both[1]} {both[2]}' if both else name                # '○○ 명단 제출 및 임시회 참석' → '○○ 명단 제출'
+        if not how and _SYSTEM.search(r.method) and r.method not in r.dest and '공문' not in r.method and len(r.method) <= 30:
+            how = r.method
         items.append(Item(name, r.deadline.when, ev=bev(r.deadline.line, r.deadline.when), doc=paper and not _NO_PAPER.search(how), main=True, how=how))
         for t in r.tasks[1:]:
             f = next((o for o in r.options if o.when == t.when), None)
             items.append(Item(t.name, t.when, t.checked, t.checked, ev=bev(t.line, t.when), event=bool(f and f.event),
-                              why='' if t.checked or f and f.event else '낼 것인지 봐 주세요',
+                              why='' if t.checked or f and f.event else '그럴 일이 있을 때만 내요' if I._UNDO.search(t.name) else '낼 것인지 봐 주세요',
                               doc=paper and bool(re.search('제출|회신|보고', t.name + L[t.line] if t.line >= 0 else t.name)) and not (f and (f.event or f.step))))
     elif apart:                                # 낼 것마다 이름이 따로 있으면 저마다 업무 하나
         for f, a in zip(due, apart):
@@ -446,6 +456,7 @@ def build(doc, r, path='', attached=None) -> Plan:
     region = _events(items, r, main_name, attached or {})
     if not events and not any(i.event for i in items):
         items += _attached_events(r, main_name, attached or {}, issued)
+    _must_go(items, L, r, main_name)
 
     plan = Plan(items, ask, notes, unread, materials=materials(r.body, r.attach_names))
     plan.forms = find_forms(attached or {}, r.attach_names)
@@ -472,6 +483,16 @@ def build(doc, r, path='', attached=None) -> Plan:
     for it in items:                           # 낼 것마다 딸린 파일도 받은 서식과 잇는다
         if it.submits:
             it.submits = [_match_form(x.name, r.body, r.attach_names, plan.forms, files) for x in it.submits]
+    named = _named_files(L, r, files) if files else []
+    if named and not r.form_drop and {x.path for x in named} != {x.path for x in plan.main_submits if x.path}:
+        plan.main_submits = named
+    elif not plan.main_submits and not plan.forms and len(files) == 1 and _FILL.search(r.body) and not _NOT_FORM.search(_stem(files[0])):
+        plan.main_submits = [Submit(_form_name(r.attach_names[0]) if len(r.attach_names) == 1 else _stem(files[0]), files[0])]       # 하나뿐인 붙임이 서식
+    for l in L:                                # '- 학교별 전경 사진을 참석자 명단과 함께 제출'
+        m = _TOGETHER.search(l)
+        if m and (plan.main_submits or plan.forms) and '\t' not in l and not any(_alike(m[1], x.name) > .7 for x in plan.main_submits + plan.forms):
+            plan.main_submits = (plan.main_submits or list(plan.forms)) + [Submit(m[1].strip())]
+    plan.materials = [x.name for x in plan.main_submits] if plan.main_submits else plan.materials
     if r.form_drop and attached is not None:   # 표의 우리 학교 줄이 「붙임 2」를 가리키면 그 서식만
         files = list(attached)
         no = lambda f: next((n for n in r.form_nos | r.form_drop if _file_of(n, r.attach_names, files) == f), 0)
@@ -523,7 +544,7 @@ def build(doc, r, path='', attached=None) -> Plan:
 
 # ── 꼭 내지 않아도 되는 공문 ──
 WISH_SCHOOL, WISH, IF_NONE, IF_SAME = '희망하는 학교만', '희망하는 경우만', '해당 없으면 내지 않아도 돼요', '바뀐 것이 없으면 내지 않아도 돼요'
-_SKIP = r'(?:생략|제출\s*(?:불\s*필요|(?:하지|안)\s*(?:않|아니|함|해)|안\s*함)|미\s*제출(?!\s*시))'
+_SKIP = r'(?:생략|제출\s*(?:불\s*(?:필\s*)?요|(?:하지|안)\s*(?:않|아니|함|해)|안\s*함)|미\s*제출(?!\s*시))'
 _DO = r'(?:신청|제출|지원|참여|참가|응모|등록|회신|보고)'
 _WANT = r'(?:희망\s*(?:하는|하시는)?|원하(?:는|시는))'
 _WISH_WHO = re.compile(_WANT + r'\s*(?P<who>학교|(?:[가-힣]{2,6})?기관(?:\s*,\s*법인)?(?:\s*(?:및|·|,)\s*단체)?|교(?=에서|는|에\s*한)|(?:단위\s*)?(?:연구회|동아리|교직원|교원|교사|선생님|팀|분|자))'
@@ -533,6 +554,7 @@ _WISH_IF = re.compile(r'(?:희망\s*(?:시(?=[\s,에])|할\s*경우|하는\s*경
 _NONE = re.compile(r'해당\s*(?:사항|자|학생|교사)?\s*(?:이|가)?\s*없[^\t]{0,14}?(?:간주|생략|제출\s*(?:하지|안)\s*(?:않|아니|함|해)|미\s*제출(?!\s*시))')
 _NOT_OURS = re.compile(r'해당(?:하지|되지)\s*(?:않|아니)[^\t]{0,16}?' + _SKIP)
 _SAME = re.compile(r'(?:변동|변경)\s*(?:사항|내용)?\s*(?:이|가)?\s*없[^\t]{0,12}?' + _SKIP)
+_SAME_WHO = re.compile(r'(?:미\s*변경|변경(?:이)?\s*없는|변동(?:이)?\s*없는)\s*(?:기관|학교|경우)\s*(?:에서는|은|는|에는)?\s*' + _SKIP)
 _NONE_TOO = re.compile(r'없[^\t]{0,10}?(?:에도|라도|더라도|도)\s*[^\t]{0,12}?(?:제출|회신|보고)(?!\s*(?:생략|하지|안))')
 
 
@@ -545,7 +567,7 @@ def only_if(line):
         return WISH, m.group()
     if (m := _NONE.search(line) or _NOT_OURS.search(line)) and not _NONE_TOO.search(line):
         return IF_NONE, m.group()
-    if m := _SAME.search(line):
+    if m := _SAME.search(line) or _SAME_WHO.search(line):
         return IF_SAME, m.group()
     return '', ''
 
@@ -584,6 +606,40 @@ def _events(items, r, main_name, attached):
         f.cell = next((c for c in map(str.strip, (r.view or r.body).split('\n')[f.line].split('\t'))
                        if any(w.begin == f.when or w.iso == f.when for w in I.read_dates(c))), f.when)
     return f
+
+
+_ASKS = re.compile(r'제출|신청|회신|보고|조사|설문|응답|등록|추천|모집|공모|참가|참석|현황|자료|정비|실적|결과|의견|수요|정산|명단')
+_SUBMIT_AND_GO = re.compile(r'(.{2,}?)\s(\S+\s*제출)\s*(?:및|,|·)\s*(.{2,}(?:참석|참가|이수|출장))$')
+_GO = re.compile(r'(?:참\s*석|출\s*장|참\s*가|참\s*여|이\s*수|수\s*강)(?:을|를)?\s*(?:할\s*수\s*있도록|하도록|하여\s*주시|해\s*주시|하시기|바랍|요망|조치)')
+_GO_IF = re.compile(r'희망|원하는|원할|많은|많이|적극|관심|홍보|신청|독려|권장|가능한\s*(?:경우|학교)|필요\s*시')
+_GO_LIST = re.compile(r'신청|희망|수강|참[석가여]\s*(?:대상)?자|참[석가]\s*(?:교사|교원|학생|인원|여부|명단)')
+
+
+def _must_go(items, L, r, main_name):
+    """꼭 가야 하는 출장 · 참석 · 연수면 그 날짜를 업무로 체크한다. 신청이나 참석자 명단부터 내는 공문은 그것만 체크하고 행사는 참고로 둔다."""
+    events = [it for it in items if it.event]
+    if len(events) != 1 or events[0].checked:
+        return
+    said = [s for l in L if '\t' not in l for s in re.split(r'(?<=다)\.\s*', l) if _GO.search(s)]
+    if not any(not _GO_IF.search(s) and (not re.search(r'안내\s*(?:하여|해|바랍)', s) or re.search(r'반드시|필히|필수|꼭', s)) for s in said):
+        return
+    ev, due = events[0], [it for it in items if not it.event and it.when]
+    both = _SUBMIT_AND_GO.match(main_name)
+    if due:
+        if _GO_LIST.search(' '.join([it.name for it in due] + [L[r.deadline.line]] if r.deadline and r.deadline.line >= 0 else [it.name for it in due])) :
+            return
+        ev.name = (f'{both[1]} {both[3]}' if both else _go_name(ev.name))[:80]
+        ev.checked = ev.attend = ev.sure = True
+        return
+    if any(it.pick for it in items):           # 낼 것이 있는데 기한을 못 찾은 공문
+        return
+    items[:] = [it for it in items if it.event or not it.main]
+    ev.name, ev.checked, ev.attend, ev.event, ev.main = _go_name(ev.name), True, True, False, True
+
+
+def _go_name(name):
+    name = re.sub(r'\s*[(（](?:\S+\s*)?(?:일\s*시|기\s*간|일\s*정|일\s*자)[)）]$', '', name)
+    return name if re.search(r'참석|참가|참여|이수|출장|수강', name) else re.sub(r'\s*(?:운영|개최|실시)$', '', name) + ' 참석'
 
 
 _MEET = re.compile(r'연수|설명회|협의회|회의|컨설팅|워크숍|워크샵|간담회|세미나|포럼|출장')
@@ -643,6 +699,9 @@ def _own_name(L, i, title, main_name):
         m = re.match(r'(.{3,30}?(?:제출|신청|회신))\s*[:：]', I._MARK.sub('', L[k], count=1).strip()) if k is not None else None
         if m and not re.search(r'기한|방법', m.group(1)):
             return f'{topic(main_name)} {m.group(1)}'[:80], how
+    what = re.match(r'(.{2,24}?(?:제출|신청|회신))\s*(?:방법|기한|기간|서식|[·,]|\s|및)+$', up)
+    if what:                                   # '가. 참석자 명단 제출 방법 및 기한' 아래의 '- 제출기한: 3. 9.'
+        return f"{re.sub(r'\s*(?:참석|참가|참여)$', '', topic(main_name))} {what.group(1)}"[:80], how
     up = re.sub(r'(?:을|를)?\s*(?:확인|작성|기재|입력|제출)$', '', up).strip()
     return (_with_verb(up)[:80] if len(up) > 3 and not re.search(r'기한|방법|사항|업무$|안내$', up) else main_name), how
 
@@ -756,6 +815,8 @@ def materials(body, attach_names=()):
         m = re.search(r'제\s*출\s*(?:할\s*)?(자\s*료|서\s*류|물|서\s*식|내\s*용)\s*(?:[:：\t]\s*(.*))?$', l)
         if not m or l.count('\t') > 1:
             continue
+        if '\t' in l and i + 1 < len(L) and '\t' in L[i + 1] and re.search(r'기준일|기\s*한|비\s*고|방\s*법|제출처', m.group(2) or ''):
+            continue                           # 표의 제목 줄 ('제출자료 | 조사 기준일')
         if (m.group(2) or '').strip():
             out = [m.group(2)] if '용' in m.group(1) else re.split(r',|\s\d\)\s*|(?<=부)\s*[.및]\s*', m.group(2))
         else:
@@ -768,8 +829,45 @@ def materials(body, attach_names=()):
     out = [c for c in map(_clean_material, out) if 1 < len(c) <= 70 and not re.match(r'붙\s*임|별첨|서식\s*\d*$|공문|파일$', c) and not re.search('참조|참고|(?:다|요|제출|작성|입력)$', c)]
     if not out:
         out = [c for c in (re.sub(r'\s*[(（<]?(?:서식|양식|작성\s*서식)\s*\d*[)）>]?\s*$', '', _clean_material(n)).strip() for n in attach_names
-                           if re.search(r'서식|양식|신청서|보고서|제출', n) and not re.search('요령|예시|방법|매뉴얼', n)) if c]
+                           if re.search(r'서식|양식|신청서|보고서|제출', n) and not _NOT_FORM.search(n)) if c]
     return list(dict.fromkeys(out))[:9]
+
+
+_REF = re.compile(r'붙\s*임\s*_?(\d{1,2})(?:\s*([~∼～])\s*(\d{1,2})|((?:\s*[,·및]\s*(?:붙\s*임\s*)?\d{1,2}(?!\s*부))+))?\s*[\])）】>]*(?=(?P<then>.{0,14}))')
+
+
+def refs(text):
+    """'[붙임 1, 2]' → [1, 2]. '붙임3을 참고하여'처럼 읽기만 하는 것은 뺀다."""
+    out = []
+    for m in _REF.finditer(text):
+        if re.match(r'.{0,8}참\s*[조고]|.{0,10}(?:매뉴얼|요령|예시)', m['then'].split('붙')[0]):
+            continue
+        out += range(int(m[1]), int(m[3]) + 1) if m[3] and int(m[3]) - int(m[1]) < 20 else [int(m[1])] + [int(x) for x in re.findall(r'\d+', m[4] or '')]
+    return list(dict.fromkeys(out))
+
+
+_SAYS_WHAT = re.compile(r'제\s*출\s*(?:할\s*)?(?:자\s*료|서\s*류|물|서\s*식|대\s*상|내\s*용)\s*[:：\t](.+)$')
+
+
+def _named_files(L, r, files):
+    """본문이 「붙임 n」으로 콕 집어 낸 파일들: 표의 우리 줄 → '제출대상: [붙임 1, 2]'. 못 찾으면 []."""
+    at = r.deadline.line if r.deadline else -1
+    row = L[at] if 0 <= at < len(L) and '\t' in L[at] else ''
+    k = at + 1
+    while row and k < len(L) and '\t' in L[k] and refs(L[k]) and not I.read_dates(L[k]):       # 기한 칸이 합쳐진 아래 줄도 함께 낸다
+        row, k = row + '\t' + L[k], k + 1
+    told = [row] + [m.group(1) for l in L if l.count('\t') < 2 for m in [_SAYS_WHAT.search(l)] if m]
+    for t in told:
+        nos = refs(t)
+        got = [(n, f) for n in nos for f in [_file_of(n, r.attach_names, files)] if f and not _NOT_FORM.search(_stem(f))]
+        if nos and len(got) == len(nos):
+            name = lambda n, f: _form_name(r.attach_names[n - 1]) if n <= len(r.attach_names) else _stem(f)
+            return [Submit(re.sub(r'(?<=..)\s*(?:서식|양식)$', '', name(n, f)), f) for n, f in got]
+    return []
+
+
+_FILL = re.compile(r'붙\s*임\s*\d*\s*[\])）】>]?\s*(?:의\s*)?(?:서\s*식|양\s*식)|(?:서\s*식|양\s*식)\s*[(（\[]?\s*붙\s*임|붙\s*임\S*\s*[^.\n]{0,12}?작성(?:하여|하시어|후)')
+_TOGETHER = re.compile(r'(?:^|[-·○◦※)]|\s)\s*([가-힣A-Za-z· ]{2,24}?(?:사진|파일|영상|동의서|증빙\s*자료|사본|원본))\s*(?:[(（][^)）]{0,16}[)）])?\s*(?:을|를)\s*([^.\n]{2,20}?)(?:과|와)\s*함께\s*(?:제출|송부|회신)')
 
 
 _LEAD_YEAR = re.compile(r'^\s*20\d\d\s*(?:학년도|년도|년(?!\s*\d+\s*월\s*\d+\s*일)|\.(?!\s*\d))\s*')
@@ -782,7 +880,7 @@ def without_year(name) -> str:
 
 # ── 제출할 파일 찾기 ───────────────────────────────────────────
 _FORM = re.compile(r'서식|양식|신청서|보고서|정산서|계획서|추천서|확인서|동의서|서약서|명단|명렬|조사표|점검표|현황표|작성용|제출용')
-_NOT_FORM = re.compile(r'요령|예시|방법|매뉴얼|안내서|길라잡이|가이드')
+_NOT_FORM = re.compile(r'요령|예시|방법|[매메]뉴얼|안내서|길라잡이|가이드')
 _FORM_HEAD = re.compile(r'^\s*[\[(<（【〈≪「]?\s*((?:제출\s*)?(?:서\s*식|양\s*식|별\s*지|붙\s*임)\s*(?:제\s*)?\d{0,2}(?:\s*-\s*\d+)?(?:\s*호)?)\s*[\])>）】〉≫」]?\s*[.:：]?\s*(.{0,60})$')
 
 
@@ -891,6 +989,11 @@ def _match_form(name, body, names, forms, files):
         if f:
             hit = next((x for x in forms if x.path == f and (not x.where or _alike(name, x.name) > .7)), None)
             return Submit(name, f, hit.where if hit else '')
+    bare = _flat(re.sub(r'\s*(?:작성\s*)?(?:서식|양식)$', '', name))
+    if len(bare) > 5 and bare != _flat(name):       # '… 기초자료 서식' = 「붙임 … 기초자료」
+        hit = [f for i, n in enumerate(names, 1) if _flat(n) == bare for f in [_file_of(i, names, files)] if f]
+        if len(hit) == 1:
+            return Submit(re.sub(r'\s*(?:작성\s*)?(?:서식|양식)$', '', name), hit[0])
     same = [x for x in forms if _tail(name) and _tail(name) in _flat(x.name)]
     best = max(same, key=lambda x: _alike(name, x.name), default=None)
     if best and _alike(name, best.name) > .6:
@@ -903,7 +1006,7 @@ _STAGE = re.compile('결과|정산|중간|최종|변경|만족도')
 
 def submits_for(item, plan):
     """이 업무로 낼 파일들 [Submit]. 첫 제출은 본문의 「제출 자료」, 나중 것은 이름이 맞는 서식."""
-    if item.event or not (item.when or item.pick):
+    if item.event or item.attend or not (item.when or item.pick):
         return []
     if item.submits is not None:
         return list(item.submits)

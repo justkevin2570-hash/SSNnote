@@ -35,7 +35,7 @@ def test_merged_cells_pick_our_row():
     assert [s.path.count('붙임1') for s in p.main_submits] == [1] and [f.path.count('붙임1') for f in p.forms] == [1]
     assert len(r.attach_names) == 3 and r.body == MERGED                       # 원문은 그대로
     r, p = run(MERGED, MID)
-    assert got(p) == [('2026-12-24', True)] and '교육지원청' in r.dest and not r.dest_sure
+    assert got(p) == [('2026-12-24', True)] and '교육지원청' in r.dest and r.dest_sure
     r, p = run(MERGED, '교무부-31')                                            # 어느 학교인지 모르면 고르게 한다
     assert got(p) == [] and p.ask
 
@@ -155,8 +155,8 @@ AREAS = ['\t[동쪽권 5교] 가람, 나루, 다솔\t[서쪽권 4교] 라온, �
 @pytest.mark.parametrize('school, day, hall', [('라온고등학교-7', '2026-12-22 14:00', '나래회관'), ('가람고등학교-7', '2026-12-21 14:00', '가온회관(1층)')])
 def test_only_our_area_event(body, school, day, hall):
     _, p = run(body, school, att={'/x/1. 계획.hwpx': AREAS}, title='[출장] 컨설팅 참석 안내')
-    ev, = [i for i in p.items if i.event]
-    assert ev.when == day and '쪽권' in ev.name and not ev.why and not ev.checked
+    ev, = p.items                              # 꼭 가야 하는 출장: 우리 지역의 날짜가 업무로 체크된다
+    assert ev.when == day and '쪽권' in ev.name and not ev.why and ev.checked and ev.attend
     assert hall in dict(p.gist)['일시']
 
 
@@ -197,7 +197,7 @@ def test_arrow_list_gives_our_date_and_place():
             '1차 (교감)\t(동쪽) 1. 11.(월) 14:00~16:00 가온회관 (서쪽) 1. 12.(화) 10:00~12:00 나래회관',
             '2차 (초·중·고 담당 교원)\t초\t(동쪽) 1. 13.(수) 10:00~12:00 가온회관', '\t중·고\t(동쪽) 1. 13.(수) 14:00~16:00 가온회관 (서쪽) 1. 14.(목) 14:00~16:00 나래회관']
     r, p = run(body, att={'/x/1. 운영 계획.hwp': plan}, title='[안내, 제출] 2027. 마음 연수 안내')
-    assert got(p) == [('2027-01-05', True)] and not p.ask and (r.dest, r.dest_sure) == ('교육지원청', False)
+    assert got(p) == [('2027-01-05', True)] and not p.ask and (r.dest, r.dest_sure) == ('교육지원청', True)
     assert p.items[0].name == '2027. 마음 연수 참석자 명단 제출'
     assert [(i.name, i.when, i.checked, i.why) for i in p.items if i.event] == [
         ('2027. 마음 연수 (1차 동쪽)', '2027-01-11 14:00', False, '16:00에 끝나요'), ('2027. 마음 연수 (1차 서쪽)', '2027-01-12 10:00', False, '12:00에 끝나요'),
@@ -277,3 +277,106 @@ def test_place_is_doubted_when_our_row_is_unknown():
 
 def test_tidy_keeps_table_cells():
     assert I.tidy('공립학교\t->\t행정지원과') == '공립학교\t→\t행정지원과'
+
+
+# ── 학교 · 교육지원청 · 다른 부서의 기한이 함께 적힌 공문 ─────────
+CELL = '2. 현황을 제출하여 주시기 바랍니다.\n제출서류\t제출기한\t비고\n추진현황(붙임1)집행현황(붙임2)\t%s\n붙임  1. 추진현황 1부.\n      2. 집행현황 1부.  끝.'
+
+
+@pytest.mark.parametrize('body, day, dest', [
+    ('제출방법\t제출기한\t비고\n각급학교/기관→교육지원청\t2027. 1. 7.(목)\t\n교육지원청→시설과\t2027. 1. 11.(월)', '2027-01-07', '교육지원청'),
+    ('  가. 학      교 → 교육지원청: 2027. 1. 15.(금)까지\n  나. 교육지원청 → 도교육청: 2027. 1. 29.(금)까지', '2027-01-15', '교육지원청'),
+    ('제출 대상\t제출 기한\n해당 학교\t＊학교(유치원) → 교육지원청: 2027. 1. 12.(화) ＊교육지원청 → 도교육청: 2027. 1. 14.(목)', '2027-01-12', '교육지원청'),
+    ('  1) 본청 각과 → 재무과 제출: 2027. 1. 13.(수)까지\n  2) 초·중·고·특·각종학교 → 관할 교육지원청 제출: 2027. 1. 13.(수)까지\n  3) 교육지원청 → 재무과 제출: 2027. 1. 19.(화)까지', '2027-01-13', '교육지원청'),
+    ('제출기관\t제출처\t제출기한\n각급학교 (유·초·중·고)\t교육지원청 지원센터\t2027. 1. 14.(목)\n교육지원청(관내 각급학교 포함) 및 직속기관\t도교육청 노무과\t2027. 1. 15.(금)', '2027-01-14', '교육지원청 지원센터')])
+def test_school_row_among_offices(body, day, dest):
+    r, p = run('2. 현황을 제출하여 주시기 바랍니다.\n' + body + '\n끝.')
+    assert got(p) == [(day, True)] and not p.ask and (r.dest, r.dest_sure) == (dest, True)
+
+
+def test_public_and_private_in_one_cell():
+    att = {f'/x/{HIGH}_첨부_붙임{i}_{n}.xlsx': ['가\t나'] for i, n in ((1, '추진현황'), (2, '집행현황'))}
+    r, p = run(CELL % '공립학교(유치원) → 해당지역청: 2027. 1. 8.(금)까지 사립학교(유치원) → 기획과: 2027. 1. 8.(금)까지 해당지역청, 기획과 → 2027. 1. 12.(화)까지', att=att)
+    assert got(p) == [('2027-01-08', True)] and not p.ask
+    assert r.dest_options == ['교육지원청', '△△교육청 기획과'] and [x[:2] for x in r.dest_labels] == ['공립', '사립'] and not r.dest_sure
+    assert [s.name for s in M.submits_for(p.items[0], p)] == ['추진현황', '집행현황']
+    r, p = run('2. 결과를 제출하여 주시기 바랍니다.\n구분\t제출처\t제출기한\n유·초·중\t교육지원청\t2027. 1. 20.(수)\n(공립)고·특\t가람과\n(사립)고·특\t나래과\n교육지원청\t다솔과\t2027. 1. 27.(수)\n끝.')
+    assert got(p) == [('2027-01-20', True)] and r.dest_options == ['△△교육청 가람과', '△△교육청 나래과'] and p.dest_state == 'ask'
+
+
+def test_public_and_private_in_a_list():
+    r, p = run('2. 제출하여 주시기 바랍니다.\n  가. 공립학교 → 교육지원청: 2027. 1. 19.(화)까지\n  나. 사립학교 → 기획과: 2027. 1. 19.(화)까지\n  다. 교육지원청 → 시설과: 2027. 1. 21.(목)까지  끝.')
+    assert got(p) == [('2027-01-19', True)] and r.dest_options == ['교육지원청', '△△교육청 기획과'] and p.dest_state == 'ask'
+
+
+@pytest.mark.parametrize('title, name', [('학교계획 작성 매뉴얼 및 제출 기한 안내', '학교계획 제출'), ('계약현황 제출 안내(수정)', '계약현황 제출')])
+def test_title_leftovers(title, name):
+    assert I.task_name(title) == name
+
+
+def test_notice_date_beside_the_deadline_is_not_the_deadline():
+    r, p = run('2. 다음과 같이 제출하여 주시기 바랍니다.\n제출 대상\t제출 기한 및 방법\n- 고등학교로 내신서를 제출한 교사\t-고등학교 배정 발표 예정 일시: 2027. 1. 15.(금) 14:00 -발표 확인 후 도교육청 중등과로 공문 제출 - 제출 기한: 2027. 1. 19.(화) 12:00\n끝.')
+    assert got(p) == [('2027-01-19 12:00', True)] and not p.ask and r.dest == '도교육청 중등과'
+
+
+def test_other_office_and_basis_dates():
+    r, p = run('2. 각 기관(학교)에서는 발주계획을 2027. 1. 20.(수)까지 나라장터에 등록하여 주시기 바랍니다.\n3. 시설과는 발주계획을 작성하여 2027. 1. 15.(금)까지 재무과로 통보하여 주시기 바랍니다.  끝.')
+    assert got(p) == [('2027-01-20', True)] and not p.ask and r.dest == '나라장터' and not p.items[0].doc
+    r, p = run('2. 붙임 서식에 따라 2027. 1. 15.(금)까지 제출하여 주시기 바랍니다.\n  - 제출 대상: 2026. 12. 31.(기준일) 현재 겸직 중인 교원  끝.')
+    assert got(p) == [('2027-01-15', True)] and not p.ask and len(p.items) == 1
+
+
+# ── 꼭 가야 하는 출장 · 참석 · 연수 ─────────────────────────────
+WHEN = '\n  가. 일    시: 2027. 1. 14.(목) 13:20 ~\n  나. 장    소: 대회의실'
+
+
+@pytest.mark.parametrize('title, text, rows', [
+    ('담당자 협의회 안내', '2. 협의회를 개최하오니 해당 교사가 출장 참석할 수 있도록 협조하여 주시기 바랍니다.' + WHEN, [('담당자 협의회 참석', '2027-01-14 13:20', True)]),
+    ('겨울 캠프 운영 안내', '2. 선정된 학생이 참가할 수 있도록 지도하여 주시기 바랍니다.\n  가. 기간: 2027. 1. 20.(수) ~ 1. 22.(금)', [('겨울 캠프 참석', '2027-01-20', True)]),
+    ('학생연합회 명단 제출 및 및 임시회 참석 안내', '2. 명단을 제출하여 주시기 바랍니다.\n  가. 제출기한: 2027. 1. 6.(수)까지\n3. 학생대표가 참석할 수 있도록 협조하여 주시기 바랍니다.' + WHEN,
+     [('학생연합회 명단 제출', '2027-01-06', True), ('학생연합회 임시회 참석', '2027-01-14 13:20', True)])])
+def test_must_go_is_a_task(title, text, rows):
+    _, p = run(text + '\n끝.', title=title)
+    assert [(i.name, i.when, i.checked) for i in p.items] == rows and p.items[-1].attend and M.submits_for(p.items[-1], p) == []
+
+
+@pytest.mark.parametrize('text', ['2. 희망하는 교사는 참석하여 주시기 바랍니다.', '2. 많은 분들이 참여할 수 있도록 안내바랍니다.', '2. 참고하시기 바랍니다.',
+                                  '2. 참석하여 주시기 바랍니다.\n  가. 참석자 명단 제출기한: 2027. 1. 6.(수)까지'])
+def test_optional_events_stay_unchecked(text):
+    _, p = run(text + WHEN + '\n끝.', title='설명회 안내')
+    assert [i.checked for i in p.items if i.when.startswith('2027-01-14')] == [False]
+
+
+# ── 낼 파일 · 이름 ──────────────────────────────────────────────
+def files(names):
+    return {f'/x/{HIGH}_첨부_붙임{i}_{n.replace(" ", "_")}.xlsx': ['가\t나'] for i, n in enumerate(names, 1)}
+
+
+@pytest.mark.parametrize('body, names, want', [
+    ('제출자료\t조사 기준일\n서식1. 보조금\t2026. 1. 1. ~ 2026. 12. 31. 기준', ['작성요령', '지원현황(서식1~3)'], ['지원현황']),
+    ('  가. 제출 자료: (붙임) 수당 산출 기초자료 서식', ['수당 산출 기초자료'], ['수당 산출 기초자료']),
+    ('제출 서식\t- [붙임2] 엑셀 서식(시트 1,2,3) (※ 가람고: 시트 1,4)', ['지원 계획', '정산서 및 소요액 신청서'], ['정산서 및 소요액 신청서']),
+    ('  가. 제출대상: [붙임 1, 2]', ['담당자 정비 서식', '보안서약서', '활용 매뉴얼'], ['담당자 정비', '보안서약서']),
+    ('  가. 제출 방법: 시스템', ['수요 조사표(제출서식)', '데이터 취합 제출 메뉴얼'], ['수요 조사표']),
+    ('  가. 붙임 양식에 따라 작성하여 제출', ['무허가 건물 현황'], ['무허가 건물 현황']),
+    ('  가. 학교별 전경 사진(이미지 파일)을 참석자 명단과 함께 제출', ['추진 계획', '참석자 명단(서식)'], ['참석자 명단', '학교별 전경 사진'])])
+def test_files_to_hand_in(body, names, want):
+    b = '2. 다음과 같이 제출하여 주시기 바랍니다.\n  가. 제출기한: 2027. 1. 15.(금)\n' + body + '\n붙임  ' + '\n      '.join(f'{i}. {n} 1부.' for i, n in enumerate(names, 1)) + '  끝.'
+    _, p = run(b if len(names) > 1 else b.replace('붙임  1. ', '붙임  '), att=files(names))
+    assert [s.name for s in M.submits_for(p.items[0], p)] == want
+
+
+def test_names_come_from_the_right_line():
+    _, p = run('1. 관련\n  가. 법 제11조\n  나. 교육부 가람과-77(2026. 12. 3.)\n2. 의견이 있는 경우 2027. 1. 13.(수)까지 공문으로 회신하여 주시기 바랍니다.  끝.', title='특별법 제정안 의견 조회')
+    assert p.items[0].name == '특별법 제정안 의견 조회'
+    _, p = run('2. 선포식을 실시합니다.\n3. 행정사항\n  가. 참석자 명단 제출 방법 및 기한\n    - 제출방법: 공문 제출\n    - 제출기한: 2027. 1. 20.(수)  끝.', title='비전선포식 참석 안내')
+    assert p.items[0].name == '비전선포식 참석자 명단 제출'
+    _, p = run('2. 계획을 안내하오니 제출하여 주시기 바랍니다.\n해당기관\t제출기한\t제출서식\n초, 중, 고 → 교육지원청\t2027. 3. 17.(수)\t【붙임2】위촉 결과 【붙임3】운영 현황\n교육지원청 → 도교육청\t2027. 3. 19.(금)\n'
+               '붙임  1. 지킴이 운영 계획 1부.\n      2. 지킴이 위촉 결과 1부.\n      3. 지킴이실 운영 현황 1부.  끝.', att=files(['지킴이 운영 계획', '지킴이 위촉 결과', '지킴이실 운영 현황']), title='지킴이 운영 계획 안내')
+    assert p.items[0].name == '지킴이 위촉 결과 등 제출' and [s.name for s in M.submits_for(p.items[0], p)] == ['지킴이 위촉 결과', '지킴이실 운영 현황']
+
+
+def test_system_hand_in_and_no_change():
+    r, p = run('2. 실적을 제출하여 주시기 바랍니다.\n  가. 제출기한: 2027. 1. 22.(금)\n    ※ 별도 공문 제출 없음(교데통-데이터 취합에서 결재상신)  끝.')
+    assert p.items[0].how == '교데통-데이터 취합' and not p.items[0].doc
+    assert M.only_if('* 기 제출 기관 및 담당자 미변경 기관은 제출 불요')[0] == M.IF_SAME

@@ -469,7 +469,7 @@ class ItemRow(QObject):
     def task(self):
         """이름 · 제출할 파일 · 확인할 말."""
         name = self.name
-        if self.item.event:
+        if self.item.event and not self.item.attend:
             name = QWidget()
             h = QHBoxLayout(name)
             h.setContentsMargins(0, 0, 0, 0)
@@ -689,7 +689,7 @@ class IntakePane(QWidget):
             lv.insertWidget(at_title, row.name)
             self._dates = _stack(self.lbl_ask, row.block(), gap=10)
             self.lbl_ask.setContentsMargins(px(5), 0, 0, 0)
-            _pull(t.row('제출기한', self._dates, row.proof)[1])
+            _pull(t.row('날짜' if main[0].attend else '제출기한', self._dates, row.proof)[1])
             if not self.info and row.submits:
                 t.row('제출할 파일', row.files)
         self._dest_cell(solo)
@@ -709,7 +709,7 @@ class IntakePane(QWidget):
 
         self._list = None
         if not solo or events:                           # 아래 표: 업무
-            self._list = t = _Table(('넣기', '참고 일정' if solo else '업무 · 제출할 파일', '날짜' if solo else '제출기한') + (() if solo or not self._place else ('제출할 곳',)))
+            self._list = t = _Table(('넣기', ('일정' if any(it.attend for it in events) else '참고 일정') if solo else '업무 · 제출할 파일', '날짜' if solo else '제출기한') + (() if solo or not self._place else ('제출할 곳',)))
             t.g.setColumnStretch(1, 1)
             lv.addSpacing(px(14))
             if not solo:
@@ -727,7 +727,7 @@ class IntakePane(QWidget):
     def _dest_cell(self, solo):
         """제출할 곳: 고르는 칸 · 하나뿐인 업무 · 안내 공문이면 위 표에, 업무가 여럿이면 아래 표의 오른쪽 칸(self._place)에."""
         r, p = self._r, self._plan
-        need = not self.info
+        need = self._need = not self.info and any(not it.event and not it.attend for it in p.items)      # 참석만 하는 공문은 낼 곳이 없다
         self.ed_dest = _NameEdit(r.dest, 11.5, QFont.Medium)
         self.ed_dest.setPlaceholderText('없으면 비워 두세요')
         self.ed_dest.textChanged.connect(lambda: self._set_dest(None))
@@ -950,8 +950,8 @@ class IntakePane(QWidget):
                 name, it.name = row.name.text().strip(), row.full_name()
                 note = []
                 to = row.dest.text().strip() if row.dest else '' if self._split and not it.event or _online(it.how) else dest
-                if to and (self.info or it.when and not it.event):
-                    note.append(f"{'보낸 곳' if self.info else '제출할 곳'}: {to}")
+                if to and (not self._need or it.when and not it.event):
+                    note.append(f"{'제출할 곳' if self._need else '보낸 곳'}: {to}")
                 how = it.how or (self._r.method if i == 0 and it.submits is None else '')
                 if how:
                     note.append(f'제출방법: {how}')
