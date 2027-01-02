@@ -52,6 +52,7 @@ class Plan:
     ask: str = ''                              # 골라야 할 때 물어볼 말
     notes: list = field(default_factory=list)  # 날짜가 없어 업무로 넣지 않는 것 [(글, Evidence)]
     unread: list = field(default_factory=list)  # 못 읽은 붙임 [(파일 이름, 까닭)]
+    missed: list = field(default_factory=list)  # 화면에 안 나온 날짜 [date_check.Missed]
     no_sure: bool = False
     no_why: str = ''
     no_ev: Evidence = None
@@ -341,6 +342,8 @@ def build(doc, r, path='', attached=None) -> Plan:
         if isinstance(got, str):
             unread.append((name, got))
             continue
+        if getattr(got, 'note', ''):           # 일부만 읽은 파일
+            unread.append((name, got.note))
         got = [I.tidy(x) for x in got]
         if r.ours:                             # 본문처럼 붙임에서도 다른 기관의 줄은 뺀다
             mine = I.our_rows('\n'.join(got), r.level)
@@ -902,6 +905,13 @@ def _no_and_name(path):
 
 def _stem(path):
     return _no_and_name(path)[1]
+
+
+def file_label(path):
+    """'○○고등학교-7_첨부_…_붙임2. 일정.pdf' → '붙임2. 일정.pdf'."""
+    n, name = _no_and_name(path)
+    name = re.sub(r'^첨부_(?:[^_]*(?:청|원|부|센터)_)?(?:[^_]*(?:과|팀|센터|담당관)_)?(?=.)', '', name)
+    return (f'붙임{n}. ' if n else '') + name + os.path.splitext(path)[1]
 
 
 def _alike(a, b):

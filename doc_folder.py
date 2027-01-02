@@ -152,6 +152,7 @@ def group(paths):
 # ── 읽기 (뒤에서 도는 스레드에서 부름) ──────────────────────────
 def load(g: Group, read_all, done_dir='') -> list:
     """Group → [Entry]. read_all(파일들) → {경로: 줄 목록 또는 못 읽은 까닭}. 붙임의 글은 여기서 버린다."""
+    import date_check
     import intake_items
     good, why = [], None
     for f in filter(_is_odt, g.files):
@@ -182,6 +183,7 @@ def load(g: Group, read_all, done_dir='') -> list:
             got = read_all(files)
             try:
                 plan = intake_items.build(doc, r, path, got)
+                plan.missed = date_check.missed(r, doc, plan, got)
             except Exception as e:
                 print(f'[intake] 정리 실패: {type(e).__name__}')
                 plan = intake_items.build(doc, r, path)

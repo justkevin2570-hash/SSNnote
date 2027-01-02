@@ -151,6 +151,13 @@ def _button(text, main=False):
     return paint(b, qss)
 
 
+def _small(text):
+    b = _button(text)
+    b.setFont(_ui_font(10.5, QFont.DemiBold))
+    return paint(b, lambda: f"QPushButton {{ background: {P.PAPER}; color: {P.DK}; border: 1px solid {P.DK}; border-radius: {px(3)}px; padding: {px(4)}px {px(11)}px; }}"
+                            f"QPushButton:hover, QPushButton:focus {{ background: {P.HV}; }}")
+
+
 def _check(text=''):
     c = QCheckBox(text)
     c.setFont(_ui_font(10.5))
@@ -622,15 +629,6 @@ class IntakePane(QWidget):
         if self.entry.own:
             c = _Card('우리 학교에서 쓴 공문 같아요', ask=True)
             cards.append(c)
-        if p.unread or not r.attach_ok:                  # 붙임은 문제가 있을 때만 알린다
-            c = _Card('붙임을 확인해 주세요', ask=True)
-            for name, why in p.unread[:12]:
-                c.v.addWidget(_label(f'·  {_breakable(name)}   (읽지 못했어요: {why})', 10.5, 'TEXT'))
-            if not r.attach_ok:
-                c.note(r.attach_note)
-            if p.unread:
-                c.note('읽지 못한 붙임에 기한이 더 있을 수 있어요. 열어서 봐 주세요')
-            cards.append(c)
         for c in cards:
             lv.addWidget(c)
             lv.addSpacing(px(10))
@@ -719,10 +717,67 @@ class IntakePane(QWidget):
             self._put_rows(events)
             lv.addWidget(t)
         self.lbl_ask.setVisible(bool(p.ask))
+        self._look = self._look_table()
+        if self._look:
+            lv.addSpacing(px(14))
+            lv.addWidget(self._look)
         if not r.end_found:
             lv.addSpacing(px(10))
             lv.addWidget(_label('본문의 끝을 찾지 못해 확실한 곳까지만 읽었어요', 10.5, 'ASK'))
         lv.addStretch(1)                                 # 남는 높이는 모두 맨 아래로 (줄 사이가 벌어지지 않게)
+
+    def _look_table(self):
+        """「직접 볼 것」: 화면에 나오지 않은 날짜와 읽지 못한 · 빠진 붙임. 없으면 None."""
+        from intake_items import file_label
+        p, r = self._plan, self._r
+        rows = [] if self.entry.own else [(x.head, x.text, x) for x in p.missed[:8]]
+        at = {os.path.basename(f): f for f in self._files}
+        rows += [(file_label(name), why, at.get(name, '')) for name, why in p.unread[:12]]
+        if not r.attach_ok:
+            rows.append(('빠진 붙임', r.attach_note, ''))
+        if not rows:
+            return None
+        t = _Table()
+        h = _label('직접 볼 것', 11.5, 'ASK', QFont.DemiBold, wrap=False)
+        h.setAlignment(Qt.AlignCenter)
+        t.cell(h, 0, cols=3, name='Top')
+        t.n += 1
+        wide = min(max(self._wide(12, QFont.Bold, a) for a, _, _ in rows), px(190)) + px(26)
+        self.look = []                                   # 보이는 줄들 [(칸들, 근거)]
+        for head, text, what in rows:
+            a = _label(_breakable(head), 12, 'TEXT', QFont.Bold)
+            buttons, proof = QWidget(), None
+            b = QHBoxLayout(buttons)
+            b.setContentsMargins(0, 0, 0, 0)
+            b.setSpacing(px(10))
+            b.addStretch()
+            cells = [t.cell(a, 0), t.cell(_label(_breakable(text), 11, 'TEXT', QFont.Medium), 1), t.cell(buttons, 2)]
+            cells[0].setFixedWidth(wide)
+            t.n += 1
+            if isinstance(what, str):
+                if what:
+                    go = _small('열기')
+                    go.clicked.connect(lambda _, f=what: QDesktopServices.openUrl(QUrl.fromLocalFile(f)))
+                    b.addWidget(go)
+            else:
+                proof = _Proof(what.ev)
+                b.addWidget(proof.btn)
+                go = _small('업무로 추가')
+                go.clicked.connect(lambda _, x=what, k=len(self.look): self._add_missed(x, k))
+                b.addWidget(go)
+                t.wide(proof, 3)
+            self.look.append((cells, proof))
+        t.g.setColumnStretch(1, 1)
+        return t
+
+    def _add_missed(self, x, k):
+        """「직접 볼 것」의 날짜를 업무로: 위의 날짜 칸에 이어지고 이 줄은 사라진다."""
+        cells, proof = self.look[k]
+        for c in cells + [proof]:
+            c.hide()
+        self.look[k] = None
+        self._look.setVisible(any(self.look))
+        self._add_row(x.name, x.when, x.ev, ask_date=not x.when)
 
     def _dest_cell(self, solo):
         """제출할 곳: 고르는 칸 · 하나뿐인 업무 · 안내 공문이면 위 표에, 업무가 여럿이면 아래 표의 오른쪽 칸(self._place)에."""
@@ -848,13 +903,17 @@ class IntakePane(QWidget):
             r.set_no_year(on)
 
     def _add_own(self):
-        from intake_items import Item
         first = self.rows[0]
         if self.info and not first.item.when:            # 안내 공문: 「기한 없음」 자리에 날짜를 넣는다
             first.open_date()
             return
         main = next((r for r in self.rows if r.item.main), first)
-        item = Item(main.full_name(), date.today().isoformat(), pick=False, doc=True)
+        self._add_row(main.full_name(), '', None, ask_date=True)
+
+    def _add_row(self, name, when, ev, ask_date):
+        from intake_items import Item
+        first = self.rows[0]
+        item = Item(name, when or date.today().isoformat(), ev=ev, pick=False, doc=ev is None)
         if first.solo:                                   # 하나뿐이던 공문: 제출기한 칸에 이어 적는다
             first.show_check()                           # 둘이 되었으니 하나를 뺄 수 있게
             row = self._new_row(item)
@@ -864,7 +923,7 @@ class IntakePane(QWidget):
         row.set_when(row.item.when)
         QApplication.processEvents()
         self._scroll.ensureWidgetVisible(row.lbl)
-        if row.lbl.isVisible():
+        if ask_date and row.lbl.isVisible():
             row.open_date()
 
     # ── 고르기 ───────────────────────────────────────────────
@@ -888,7 +947,7 @@ class IntakePane(QWidget):
     def chosen(self):
         """업무로 넣을 것들 [ItemRow]."""
         got = [r for r in self.rows if r.ready()]
-        if self.info and any(r.item.event for r in got):  # 행사 날짜를 골랐으면 「기한 없음」 업무는 따로 만들지 않는다
+        if self.info and any(r.item.event or r.item.when for r in got):  # 행사 날짜를 골랐으면 「기한 없음」 업무는 따로 만들지 않는다
             got = [r for r in got if r.item.when]
         return got
 

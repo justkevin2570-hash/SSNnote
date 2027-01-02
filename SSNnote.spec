@@ -54,6 +54,7 @@ a = Analysis(
         'ui.popup_toggle',      # 메뉴 단추 다시 누르면 닫기 (main.py 함수 안에서 불러옴)
         'doc_intake',           # 공문 정리 (함수 안에서 불러옴)
         'intake_items',
+        'date_check',
         'doc_gist',
         'doc_folder',
         'attach_read',

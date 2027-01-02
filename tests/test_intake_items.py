@@ -26,7 +26,7 @@ def test_pdf_text_and_reasons(tmp_path):
     (tmp_path / 'a.hwp').write_bytes(b'broken')
     (tmp_path / 'a.pdf').write_bytes(b'%PDF')
     (tmp_path / 'a.exe').write_bytes(b'MZ')
-    for f, why in ((os.path.join(FIX, 'scan.pdf'), '글자가 없는'), (os.path.join(FIX, 'locked.hwp'), '암호'), (tmp_path / 'a.hwp', '깨졌'),
+    for f, why in ((os.path.join(FIX, 'scan.pdf'), '스캔한 그림'), (os.path.join(FIX, 'locked.hwp'), '암호'), (tmp_path / 'a.hwp', '깨졌'),
                    (tmp_path / 'a.pdf', '읽을 수 없'), (tmp_path / 'a.exe', '읽지 않는')):
         with pytest.raises(A.CantRead, match=why):
             A.read(str(f))

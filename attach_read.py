@@ -20,13 +20,19 @@ class CantRead(Exception):
     """못 읽은 까닭 (화면에 그대로 보여 줄 글. 문서 내용은 넣지 않는다)."""
 
 
+class Lines(list):
+    """읽은 줄들. 일부만 읽었으면 note에 그 까닭."""
+    note = ''
+
+
+PICTURES = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.tif', '.tiff', '.webp', '.heic')
 KINDS = ('.hwp', '.hwpx', '.odt', '.pdf', '.html', '.htm', '.xlsx', '.xlsm', '.xls')
 
 
 def read(path) -> list:
     ext = os.path.splitext(path)[1].lower()
     if ext not in KINDS:
-        raise CantRead('읽지 않는 종류의 파일이에요')
+        raise CantRead('그림 파일이라 읽지 못했어요' if ext in PICTURES else '읽지 않는 종류의 파일이에요')
     try:
         if os.path.getsize(path) > MAX_FILE:
             raise CantRead('파일이 너무 커요')
@@ -39,7 +45,10 @@ def read(path) -> list:
         raise CantRead('파일을 열 수 없어요') from None
     except Exception:                          # 깨진 파일 등. 오류 글에 문서 내용이 섞일 수 있어 버린다
         raise CantRead('파일 내용을 읽을 수 없어요') from None
-    out = []
+    out = Lines()
+    out.note = getattr(lines, 'note', '') or ('내용이 많아서 앞부분만 읽었어요' if len(lines) > MAX_LINES else '')
+    if ext in ('.hwp', '.hwpx', '.odt') and not ''.join(lines).strip():
+        raise CantRead('글자가 없는 파일이에요')
     for l in lines[:MAX_LINES]:
         l = l.replace('\xa0', ' ').replace('\u3000', '  ')
         out.append(re.sub(r'[\u200b\ufeff\r\x00-\x08]', '', re.sub(r'[\ue000-\uf8ff\U000f0000-\U0010ffff]', '·', l)).rstrip())
@@ -241,17 +250,31 @@ def _pdf(path, until):
     r = pypdf.PdfReader(path)
     if r.is_encrypted and not r.decrypt(''):
         raise CantRead('암호가 걸린 파일이에요')
-    out = []
+    out, blank = Lines(), []
     for i, page in enumerate(r.pages):
         if i >= 80:
+            out.note = '앞의 80쪽만 읽었어요'
             break
         _check(until)
-        for l in (page.extract_text() or '').split('\n'):   # 글자마다 떨어져 나온 빈칸 정리
+        text = page.extract_text() or ''
+        if len(re.sub(r'\s', '', text)) < 10 and _has_picture(page):
+            blank.append(i + 1)
+        for l in text.split('\n'):   # 글자마다 떨어져 나온 빈칸 정리
             l = re.sub(r'(?<=[(（])\s+|\s+(?=[)）:])', '', re.sub(r'(?<=\S) {2,}', ' ', l))
             out.append(re.sub(r'(?<=[)）]) (?=까지)|(?<=\d) (?=[년월일](?![가-힣]))', '', l))
     if len(re.sub(r'\s', '', ''.join(out))) < 20:
-        raise CantRead('글자가 없는 PDF(스캔한 그림)예요')
+        raise CantRead('스캔한 그림이라 읽지 못했어요')
+    if blank and not out.note:
+        out.note = f"{', '.join(map(str, blank[:5]))}{' 등' if len(blank) > 5 else ''}쪽은 그림이라 읽지 못했어요"
     return out
+
+
+def _has_picture(page):
+    try:
+        x = page['/Resources'].get_object().get('/XObject')
+        return any(o.get_object().get('/Subtype') == '/Image' for o in x.get_object().values()) if x else False
+    except Exception:
+        return False
 
 
 # ── html ───────────────────────────────────────────────────────

@@ -720,3 +720,23 @@ def test_ordinary_document_has_no_such_words(win, tmp_path):  # noqa: F811
     _, d = _drop(*win[:2], [official(tmp_path, 1)])
     assert d.pane.btn_only is None
     d.close()
+
+
+def test_look_table(win, tmp_path):  # noqa: F811
+    """「직접 볼 것」: 안 나온 날짜를 업무로 더하면 그 줄이 사라지고, 못 읽은 붙임은 남는다. 알릴 것이 없으면 표도 없다."""
+    w, app, db = win
+    root = tmp_path / '공문'
+    at = next(i for i, l in enumerate(DOC) if '제출기한' in l) + 1
+    official(root, 61, lines=DOC[:at] + ['P:  ※ 변동사항은 1. 22.(금) 오전까지 담당자에게 연락 바람'] + DOC[at:])
+    (root / f'{S}-61_붙임1. 일정.png').write_bytes(b'x')
+    d = _press(w, app)
+    p = d.pane
+    assert p._look.isVisible() and [x.when[:10] for x in p._plan.missed] == ['2027-01-22']
+    n, k = len(p.chosen()), len(p.look)
+    add = next(b for b in p._look.findChildren(type(d.btn_add)) if b.text() == '업무로 추가')
+    add.click()
+    assert len(p.chosen()) == n + 1 and p.look[0] is None and add.isHidden() is False and not add.isVisible() and p._look.isVisible() == (k > 1)
+    d.btn_add.click()
+    assert '2027-01-22' in [t['deadline'][:10] for t in db.get_tasks(w.window_id)]
+    official(root, 62)
+    assert not [x for x in _press(w, app).pane._plan.missed]

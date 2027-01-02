@@ -143,6 +143,7 @@ def run(result_path: str) -> int:
             import attach_read
             import db
             import doc_intake
+            import date_check
             import intake_items
             import window
             from ui.intake_dialog import IntakeDialog
@@ -158,7 +159,7 @@ def run(result_path: str) -> int:
                 attach_read.read(os.path.join(d, 'b.pdf'))
                 raise AssertionError('빈 PDF를 알아채지 못함')
             except attach_read.CantRead as e:
-                assert '글자가 없는' in str(e), str(e)
+                assert '스캔한 그림' in str(e), str(e)
             doc = doc_intake.Official('점검 안내', '1. 붙임과 같이 제출하여 주시기 바랍니다.  끝.', '점검과-1(2030. 5. 1.)', '○○청', datetime.date(2030, 5, 1))
             r = doc_intake.analyze(doc)
             p = intake_items.build(doc, r, 'a.odt', {'a.xlsx': attach_read.read(os.path.join(d, 'a.xlsx'))})
